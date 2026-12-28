@@ -27,7 +27,7 @@ pub(in crate::rlv2) mod rogue_1 {
             if !f.entry.recalled && f.source_zone != f.entry.next_zone {
                 // f.player is the accepted, in-flight player. The separate
                 // current snapshot can predate the just-consumed reward/choice.
-                rogue_1_endings::note_archive_floor(f.state, f.pkg, f.current, f.player, f.source_zone)?;
+                crate::rlv2::archive::relics::note_floor(f.state, f.pkg, f.current, f.player, f.source_zone)?;
             }
             rogue_1_battle::cross_zone(f.state, f.player)?;
             if !f.entry.recalled && !f.entry.retained && f.source_zone != f.entry.next_zone {
@@ -104,7 +104,6 @@ pub(in crate::rlv2) mod rogue_1 {
         Ok(scene.map(str::to_owned))
     }
     fn before_save_player(v: &mut NodeVisit<'_, '_, '_>, player: &mut Value) -> RuleResult {
-        rogue_1_endings::note_archive_landing(v.state, v.pkg, v.current, v.landing.kind)?;
         monthly::visit_node(v.state, v.pkg, v.landing.kind);
         rogue_1_opening::refresh_mission(v.state, v.pkg, player);
         Ok(())
@@ -170,9 +169,6 @@ pub(in crate::rlv2) mod rogue_2 {
         let (zone, next_zone, now, detail, theme, pool) = (f.source_zone, f.entry.next_zone, f.now, f.detail, f.theme, f.pool);
         let mut events = Vec::new();
         let mut floor_pushes = Vec::new();
-        if zone == 3 {
-            run_counter_add(state, &["passedZone3"], 1);
-        }
         floor_pushes.extend(crate::rlv2::exploration::policy::rogue_2_difficulty::enter_floor(state, pkg, current, next_zone, now)?);
         state.save_part("module", &current["module"])?;
         state.save_part("inventory", &current["inventory"])?;
@@ -256,7 +252,7 @@ pub(in crate::rlv2) mod rogue_2 {
         rogue_2_story::take_scene(v.state, v.detail, v.current, &v.landing.zone_key, &v.landing.index)
     }
     fn before_queue(v: &mut NodeVisit<'_, '_, '_>, event: &Value) -> RuleResult {
-        rogue_2_archive::node(v.state, v.landing.kind, &event["content"]["scene"])
+        rogue_2_archive::node(v.state, v.pkg, v.landing.kind, &event["content"]["scene"])
     }
     fn after_queue(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
         rogue_2_commission::enter(&mut v.current["player"], v.landing.kind, v.key_edge);
@@ -511,7 +507,7 @@ pub(in crate::rlv2) mod rogue_4 {
         state: &mut PlayerState, pkg: &Package, current: &mut Value, plan: &LandingPlan,
         key_spent: bool, scene: bool, now: i64,
     ) -> RuleResult {
-        rogue_4_mechanics::move_cost(current);
+        rogue_4_mechanics::move_cost(state, current);
         if key_spent {
             run_counter_add(state, &["sarkaz", "openRoad"], 1);
         }

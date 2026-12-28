@@ -267,7 +267,7 @@ pub(super) mod guarantee {
     // 目标保障仅改变已抽中星级内的候选，不提高该星级概率。next5 含义未确认，一次性五星记录仅存于 dnExt。
 
     use super::super::{
-        FIVE_STAR, GachaTables, PoolInfo, SIX_STAR, avail_chars, char_rarity, gacha_pity_scope,
+        FIVE_STAR, GachaTables, PoolInfo, SIX_STAR, avail_chars, char_rarity, live_gacha_pity_scope,
         static_up_list,
     };
     use dtnext_rules_core::ext::{ext_get, ext_get_i64, ext_get_str, ext_set};
@@ -347,7 +347,7 @@ pub(super) mod guarantee {
         }
         let count = state.get_i64(&["gacha", "normal", &pool.pool_id, "cnt"]);
         let fresh_origin = ext_get_i64(state, &["gacha", "freshOriginV3"]) == Some(1);
-        let scope = gacha_pity_scope(tables, &pool.pool_id)?;
+        let scope = live_gacha_pity_scope(tables, state, &pool.pool_id)?;
         let fresh_scope = ext_get_str(state, &["gacha", "pityV3", &scope, "source"]).as_deref()
             == Some("fresh")
             && ext_get_i64(state, &["gacha", "pityV3", &scope, "nonHit"]) == Some(0);

@@ -148,7 +148,6 @@
     "body": {
       "mode": "optional-object",
       "fields": [
-        {"name": "buy_count", "wire": ["buyCount"], "ty": "i64", "source": "compat"},
         {"name": "cost_ap", "wire": ["costAp"], "ty": "i64"},
         {"name": "ts", "command": {"via": "skip"}, "wire": ["ts"], "ty": "i64"}
       ]
@@ -239,13 +238,12 @@
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
-    "type_source": "internal",
     "body": {
       "mode": "strict-object",
       "fields": [
         {
           "name": "room_slot_id",
-          "command": {"name": "slot_id"},
+          "command": {"via": "skip"},
           "wire": ["roomSlotId"],
           "ty": "string",
           "required": true
@@ -253,20 +251,20 @@
         {"name": "stock_index", "command": {"via": "skip"}, "wire": ["stockIndex"], "ty": "i64"},
         {
           "name": "target_formula_id",
-          "command": {"name": "strategy"},
+          "command": {"via": "skip"},
           "wire": ["targetFormulaId"],
           "ty": "string"
         },
         {
           "name": "solution_count",
-          "command": {"name": "stock_limit"},
+          "command": {"via": "skip"},
           "wire": ["solutionCount"],
           "ty": "i64"
         }
       ]
     },
     "handler": "building::change_sale_solution",
-    "response_fields": ["delta"]
+    "response_fields": [{"name": "change", "kind": "bool", "fixed": false}, "delta"]
   },
   {
     "path": "/building/changeStrategy",
@@ -507,9 +505,9 @@
     "response_fields": [
       {"name": "normal", "kind": "i64"},
       {"name": "assist", "kind": "i64"},
-      {"name": "private_related", "wire": "privateRelated", "kind": "i64", "source": "compat"},
+      {"name": "private_related", "wire": "private", "kind": "i64"},
       "delta",
-      "compat_optional_push_message"
+      "optional_push_message"
     ]
   },
   {
@@ -557,13 +555,12 @@
   {
     "path": "/building/getClueBox",
     "method": "POST",
-    "request": "BuildingGetClueBoxRequest",
-    "response": "BuildingGetClueBoxResponse",
+    "request": "BuildingMeetingClueUpdateWaitingClueRequest",
+    "response": "BuildingMeetingClueUpdateWaitingClueResponse",
     "envelope": "delta",
     "priority": 1,
     "state": "implemented",
     "source": "client-observed",
-    "type_source": "internal",
     "body": {"mode": "optional-object"},
     "handler": "building::get_clue_box",
     "response_fields": [{"name": "clue_box", "wire": "box", "kind": "json"}, "delta"]
@@ -571,16 +568,15 @@
   {
     "path": "/building/getClueFriendList",
     "method": "POST",
-    "request": "BuildingGetClueFriendListRequest",
-    "response": "BuildingGetClueFriendListResponse",
+    "request": "BuildingGetFriendSortListInfoRequest",
+    "response": "BuildingGetFriendSortListInfoResponse",
     "envelope": "delta",
     "priority": 1,
     "state": "implemented",
     "source": "client-observed",
-    "type_source": "internal",
     "body": {"mode": "optional-object"},
     "handler": "social::get_clue_friend_list",
-    "response_fields": ["json_result", "delta"]
+    "response_fields": ["json_result", {"name": "star_friend_list", "wire": "starFriendList", "kind": "json"}, "delta"]
   },
   {
     "path": "/building/getDailyClue",
@@ -599,13 +595,12 @@
   {
     "path": "/building/getInfoShareReward",
     "method": "POST",
-    "request": "BuildingMeetingClueGetInfoShareRewardRequest",
-    "response": "BuildingMeetingClueGetInfoShareRewardResponse",
+    "request": "BuildingMeetingClueReceiveInfoShareRewardRequest",
+    "response": "BuildingMeetingClueReceiveInfoShareRewardResponse",
     "envelope": "delta",
     "priority": 1,
     "state": "implemented",
     "source": "client-observed",
-    "type_source": "internal",
     "body": {"mode": "optional-object"},
     "handler": "social::get_info_share_reward",
     "response_fields": ["list", "delta"]
@@ -613,28 +608,29 @@
   {
     "path": "/building/getInfoShareVisitorsNum",
     "method": "POST",
-    "request": "BuildingGetInfoShareVisitorsNumRequest",
-    "response": "BuildingGetInfoShareVisitorsNumResponse",
-    "envelope": "delta",
+    "request": "BuildingMeetingClueGetInfoShareVisitorsRequest",
+    "response": "BuildingMeetingClueGetInfoShareVisitorsResponse",
+    "envelope": "plain",
     "priority": 1,
     "state": "implemented",
     "source": "client-observed",
-    "type_source": "internal",
     "body": {"mode": "optional-object"},
     "handler": "social::get_info_share_visitors_num",
-    "response_fields": [{"name": "num", "kind": "i64"}, "delta"]
+    "response_fields": [{"name": "num", "kind": "i64"}]
   },
   {
     "path": "/building/getMeetingroomReward",
     "method": "POST",
-    "request": "BuildingGetMeetingroomRewardRequest",
-    "response": "BuildingGetMeetingroomRewardResponse",
+    "request": "BuildingMeetingClueGetMeetingRoomRewardRequest",
+    "response": "BuildingMeetingClueGetMeetingRoomRewardResponse",
     "envelope": "delta",
     "priority": 1,
     "state": "implemented",
     "source": "client-observed",
-    "type_source": "internal",
-    "body": {"mode": "optional-object"},
+    "body": {
+      "mode": "optional-object",
+      "fields": [{"name": "types", "wire": ["type"], "ty": "i64-list", "command": {"via": "skip"}}]
+    },
     "handler": "building::get_meetingroom_reward",
     "response_fields": ["rewards", "delta"]
   },
@@ -647,14 +643,7 @@
     "priority": 1,
     "state": "implemented",
     "source": "client-observed",
-    "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {"name": "uid", "command": {"via": "skip"}, "wire": ["uid"], "ty": "string"},
-        {"name": "friend_id", "command": {"via": "skip"}, "wire": ["friendId"], "ty": "string"}
-      ]
-    },
+    "body": {"mode": "optional-object"},
     "handler": "building::get_message_board_content",
     "response_fields": [
       "this_week_visitors",
@@ -689,14 +678,13 @@
     "method": "POST",
     "request": "BuildingGetRecentVisitorsRequest",
     "response": "BuildingGetRecentVisitorsResponse",
-    "envelope": "delta",
+    "envelope": "plain",
     "priority": 1,
     "state": "implemented",
     "source": "client-observed",
-    "type_source": "internal",
     "body": {"mode": "optional-object"},
     "handler": "social::get_recent_visitors",
-    "response_fields": [{"name": "visitors", "kind": "json"}, "delta"]
+    "response_fields": [{"name": "visitors", "kind": "json"}]
   },
   {
     "path": "/building/getThumbnailUrl",
@@ -739,7 +727,6 @@
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
-    "type_source": "internal",
     "body": {"mode": "optional-object"},
     "handler": "building::put_clue_to_the_board_auto",
     "response_fields": [{"name": "count", "kind": "i64"}, "delta"]
@@ -755,8 +742,8 @@
     "state": "implemented",
     "source": "client-observed",
     "body": {
-      "mode": "optional-object",
-      "fields": [{"name": "clues", "wire": ["clues"], "ty": "string-list"}, "compat_id"]
+      "mode": "strict-object",
+      "fields": [{"name": "clues", "wire": ["clues"], "ty": "string-list", "required": true, "command": {"name": "clue_ids"}}]
     },
     "handler": "building::receive_clue_to_stock",
     "response_fields": ["delta"]
@@ -788,20 +775,16 @@
   {
     "path": "/building/sendClue",
     "method": "POST",
-    "request": "BuildingMeetingClueAutoSendClueRequest",
-    "response": "BuildingMeetingClueAutoSendClueResponse",
+    "request": "BuildingMeetingClueSendClueRequest",
+    "response": "BuildingMeetingClueSendClueResponse",
     "envelope": "delta",
     "priority": 1,
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
     "body": {
-      "mode": "optional-object",
-      "fields": [
-        {"name": "friend_id", "wire": ["friendId"], "ty": "string", "source": "compat"},
-        {"name": "clue_id", "wire": ["clueId"], "ty": "string", "source": "compat"},
-        "compat_id"
-      ]
+      "mode": "strict-object",
+      "fields": ["friend_id", {"name": "clue_id", "wire": ["clueId"], "ty": "string", "required": true}]
     },
     "handler": "social::send_clue",
     "response_fields": ["delta"]
@@ -809,17 +792,16 @@
   {
     "path": "/building/sendClueAuto",
     "method": "POST",
-    "request": "BuildingMeetingClueSendClueAutoRequest",
-    "response": "BuildingMeetingClueSendClueAutoResponse",
+    "request": "BuildingMeetingClueAutoSendClueRequest",
+    "response": "BuildingMeetingClueAutoSendClueResponse",
     "envelope": "delta",
     "priority": 1,
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
-    "type_source": "internal",
     "body": {"mode": "optional-object"},
     "handler": "social::send_clue_auto",
-    "response_fields": ["delta"]
+    "response_fields": [{"name": "count", "kind": "i64"}, {"name": "sopt_add", "wire": "soptAdd", "kind": "i64"}, "delta"]
   },
   {
     "path": "/building/sendEmoji",
@@ -944,7 +926,7 @@
       "fields": [
         {
           "name": "room_slot_id_list",
-          "command": {"via": "or-default", "name": "room_slot_ids"},
+          "command": {"via": "skip"},
           "wire": ["roomSlotIdList"],
           "ty": "string-list"
         }

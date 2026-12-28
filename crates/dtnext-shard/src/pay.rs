@@ -292,7 +292,7 @@ impl ShardWorker {
     }
 
     /// 直购请求没有订单号，只能领取当前账号同 SKU 尚未展示的已付款收据。
-    /// 不选择月卡，避免在只支持 items 的直购响应中丢失补签奖励。
+    /// 普通月卡走专用确认入口，组合包附带的月卡补签奖励随 items 一并展示。
     pub(super) fn shop_claim_paid_good(
         &mut self,
         uid: &str,
@@ -331,13 +331,20 @@ impl ShardWorker {
             if outcome.result != 0 {
                 return Err(RuleError::bad_request("已付款订单暂未发货，请稍后确认").into());
             }
-            render(dtnext_rules::BuyOutcome {
+            let notice = outcome.subscription_notice();
+            let mut items = outcome.items;
+            items.extend(outcome.check_in_items);
+            let mut reply = render(dtnext_rules::BuyOutcome {
                 accepted: true,
-                items: outcome.items,
+                items,
                 reward_items: Vec::new(),
                 selected_char: None,
                 skin_id: None,
-            }, part.as_bytes())
+            }, part.as_bytes())?;
+            if let Some(notice) = notice {
+                reply.attach_pushes(vec![notice], true)?;
+            }
+            Ok(reply)
         })
     }
 }

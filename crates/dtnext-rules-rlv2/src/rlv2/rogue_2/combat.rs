@@ -123,7 +123,7 @@ pub(in crate::rlv2) fn enter_nonbattle(
         let zone_key = zone.to_string();
         let path = ["rlv2", "run", "echoWish", &zone_key];
         if crate::ext::ext_get_i64(state, &path).unwrap_or(0) == 0 {
-            let mut candidates = super::super::rogue_2_archive::pool(state, pkg, detail, current, "relic");
+            let mut candidates = crate::rlv2::archive::relics::pool(state, detail, current, THEME);
             candidates.retain(|id| !has_relic(current, id));
             if let Some(id) = pick_n(
                 random::keyed(state, current, "echo-wish", &zone.to_string()),
@@ -189,9 +189,8 @@ pub(in crate::rlv2) fn start_values(
     player: &mut Value,
     fight: &crate::rlv2::battle::setup::Start<'_>,
 ) -> RuleResult<(Value, Value)> {
-    if variation(current, fight.zone, 4) && player["property"]["hp"]["current"].i64_or_zero() > 1
-    {
-        add_hp(player, "current", -1);
+    if variation(current, fight.zone, 4) {
+        inventory::spend_hp_keep_one(state, THEME, player, 1);
     }
     let mut rng = SeededRng::new(random::keyed(state, current, "battle", &format!("combat|{}", fight.id)));
     let face = super::super::dice::dice_face_count(
@@ -551,7 +550,6 @@ pub(in crate::rlv2) fn finish_treasure_roll(
 
 pub(in crate::rlv2) fn wish_rewards(
     state: &mut PlayerState,
-    pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     chosen: &[Value],
@@ -564,7 +562,7 @@ pub(in crate::rlv2) fn wish_rewards(
         Vec::new()
     };
     if roll >= 6 || roll < 2 {
-        let mut pool = super::super::rogue_2_archive::pool(state, pkg, detail, current, "relic");
+        let mut pool = crate::rlv2::archive::relics::pool(state, detail, current, THEME);
         pool.retain(|id| {
             !has_relic(current, id)
                 && !chosen
@@ -616,7 +614,7 @@ pub(in crate::rlv2) fn rewards(
             state, pkg, detail, current, THEME, battle_id, "provisions", &mut rewards,
         )?;
     }
-    let mut relics = super::super::rogue_2_archive::pool(state, pkg, detail, current, "relic");
+    let mut relics = crate::rlv2::archive::relics::pool(state, detail, current, THEME);
     relics.retain(|id| !id.contains("_final_") && !has_relic(current, id));
     let extra_rewards = |key: &str| {
         super::super::rogue_2_difficulty::held_buffs(pkg, current)

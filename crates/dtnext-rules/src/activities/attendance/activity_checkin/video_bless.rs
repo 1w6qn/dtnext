@@ -30,7 +30,7 @@ pub(super) fn video_claim(
     require_type(event.package, event.id, "CHECKIN_VIDEO")?;
     let mut checkin = video(state, event)?;
     let mut items = Vec::new();
-    if checkin.take_day(index as usize, "该视频签到档位尚未开放")? {
+    if checkin.take_day("history", index as usize, "该视频签到档位尚未开放")? {
         let config = &checkin.config;
         let row = required_field(required_field(config, "checkInList")?, &index.to_string())?;
         items = event.grant_dynamic(state, config, required_field(row, "itemList")?)?;
@@ -57,14 +57,9 @@ pub(super) fn bless<'a>(state: &mut PlayerState, event: Event<'a>) -> RuleResult
         if index == history.len() {
             history.push(serde_json::json!({"state": 2, "charId": null}));
         }
-        if history[index]["state"].as_i64() != Some(2) {
-            continue;
-        }
         let absolute = festival["absoluteTime"].as_i64().or_internal("新春祝辞日期缺失")?;
-        let relative = festival["relativeDate"].as_u64().or_internal("新春祝辞累计登录门槛缺失")?;
-        if now <= end && (game_day_key(now) == game_day_key(absolute) || days as u64 >= relative) {
-            history[index]["state"] = Value::from(1);
-        }
+        let relative = festival["relativeDate"].as_i64().or_internal("新春祝辞累计登录门槛缺失")?;
+        unlock_special_day(&mut history[index]["state"], now, end, days, absolute, relative);
     }
     Ok(checkin)
 }
@@ -80,7 +75,7 @@ pub(super) fn bless_claim(
     let index = checkin_index(index)? as usize;
     let flag = is_festival.filter(|flag| matches!(flag, 0 | 1)).or_bad_request("isFestival 必须为 0 或 1")?;
     let mut checkin = bless(state, event)?;
-    if flag == 0 && !checkin.take_day(index, "该新春签到档位尚未开放")? {
+    if flag == 0 && !checkin.take_day("history", index, "该新春签到档位尚未开放")? {
         checkin.save(state)?;
         return Ok(response_field("items", &[]));
     }

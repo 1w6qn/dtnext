@@ -1,16 +1,10 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
-use super::{playing, stage_belongs, unlocked, TrapUnlock, COIN, FAVOR, ID, TYPE};
+use super::{playing, stage_belongs, unlocked, TrapUnlock, COIN, ID, TYPE};
 use crate::activities::shared::sidestory;
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
     stage_belongs(stage) && playing(package, now) && sidestory::stage_valid(package, stage, now)
-}
-
-pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
-    sidestory::battle::stage_favor_bonus(&FAVOR, char_id, || {
-        stage_open(package, stage, started_at)
-    })
 }
 
 pub(super) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
@@ -72,10 +66,11 @@ pub(crate) fn record_clear(
     stage: &str,
     started_at: i64,
     rank: i64,
+    runs: i64,
 ) -> RuleResult<Vec<TrapUnlock>> {
     if !stage_open(package, stage, started_at) {
         return Ok(Vec::new());
     }
-    crate::activities::missions::stage_records::record_clear(state, package, started_at, stage, rank)?;
+    crate::activities::missions::stage_records::record_clear(state, package, started_at, stage, rank, runs)?;
     super::refresh_traps(state, package, started_at)
 }

@@ -81,11 +81,8 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Rul
         ] {
             for entry in entries(data.list(list)) {
                 let id = some_or!(entry.str(id_field).filter(|id| !id.is_empty()), continue);
-                let path = [section, key, id, "unlock"];
-                if entry.i64(time_field).unwrap_or(0) <= now
-                    && state.get_i64_or_zero(&path) <= 0
-                {
-                    state.set_i64(&path, now)?;
+                if entry.i64(time_field).unwrap_or(0) <= now {
+                    crate::home::unlock_appearance(state, [section, key, id], now)?;
                 }
             }
         }

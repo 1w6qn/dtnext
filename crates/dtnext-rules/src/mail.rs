@@ -369,6 +369,70 @@ pub struct MailTemplate {
     pub archive_extra: Option<MailArchiveItem>,
 }
 
+pub fn prepare_reward_mail(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    gacha: Option<&crate::GachaTables>,
+    now: i64,
+) -> RuleResult<Option<(PlayerState, Vec<(i64, MailTemplate)>)>> {
+    use crate::mission::collection;
+
+    let gifts = gacha.map(|tables| tables.pending_limited_gifts(state, now)).unwrap_or_default();
+    let compensation = match package {
+        Some(pkg) => crate::checkin::pending_newbie_compensation(state, pkg, now)?
+            .map(|(at, days)| (pkg, at, days)),
+        None => None,
+    };
+    if gifts.is_empty() && compensation.is_none() && !collection::has_pending_refunds(state) {
+        return Ok(None);
+    }
+    let mut prepared = state.fork();
+    let mut deliveries = Vec::new();
+    for refund in collection::take_refunds(&mut prepared)? {
+        deliveries.push((refund.created_at, MailTemplate {
+            mail_type: TYPE_FROM_SYSTEM.to_owned(),
+            from: RHODES_ISLAND_SENDER_ID.to_owned(),
+            subject: format!("{}积分折返", refund.name),
+            content: "活动超出上限的积分已按 1:20 兑换为龙门币。".to_owned(),
+            items: vec![MailReward::new("4001", refund.count, "GOLD")],
+            ..Default::default()
+        }));
+    }
+    if let Some((pkg, created_at, days)) = compensation {
+        let items = days.take(&mut prepared, pkg)?.into_iter()
+            .map(|item| MailReward::new(item.id, item.count, item.item_type))
+            .collect();
+        deliveries.push((created_at, MailTemplate {
+            mail_type: TYPE_FROM_SYSTEM.to_owned(),
+            from: RHODES_ISLAND_SENDER_ID.to_owned(),
+            subject: "新人适应补给包物品补发".to_owned(),
+            content: "博士，您已购买的旧版新人适应补给包已下架，未领取的登录奖励已随信送达。".to_owned(),
+            items,
+            ..Default::default()
+        }));
+    }
+    for pool in gifts {
+        let created_at = pool.end_time.checked_add(1).or_internal("限定寻访关闭时间无效")?;
+        // 有效期从关闭时起算，首次打开邮箱的时间不延长补领窗口。
+        let expire_at = created_at.checked_add(90 * 86_400).or_internal("限定寻访补发期限无效")?;
+        pool.mark_limited_gift_claimed(&mut prepared)?;
+        if now >= expire_at { continue; }
+        let character = package.and_then(|p| p.character(&pool.limited_char_id))
+            .or_internal("限定赠送干员配置缺失或无效")?;
+        let name = character.nonempty_str("Name").or_internal("限定赠送干员名称缺失")?;
+        deliveries.push((created_at, MailTemplate {
+            mail_type: TYPE_FROM_SYSTEM.to_owned(),
+            from: "penguin_logistics".to_owned(),
+            subject: "【限定寻访】奖励补发".to_owned(),
+            content: format!("博士，您在限定寻访中尚未领取的干员{name}的简历已随信送达，请在有效期内查收。"),
+            expire_at,
+            items: vec![MailReward::new(&pool.limited_char_id, 1, "CHAR")],
+            ..Default::default()
+        }));
+    }
+    Ok(Some((prepared, deliveries)))
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MailSeed {
     #[serde(default)]
@@ -442,12 +506,30 @@ pub fn attachment_expiry(
         )?;
         return Ok(None);
     }
-    let immediate_pack = kind == "ITEM_PACK" && id == crate::halfidle::ELITE_PACK;
-    if !immediate_pack
-        && (dtnext_rules_core::item::is_consumable_type(kind)
-            || catalog_type
-                .as_deref()
-                .is_some_and(dtnext_rules_core::item::is_consumable_type))
+    if kind == "ITEM_PACK" {
+        let bundle = RewardBundle::new(id, count, kind);
+        if bundle.opens_on_grant(Some(package))? {
+            RuleError::internal_if(item.expires_at.is_some(), "即开礼包不能附加有效期限")?;
+            for nested in bundle.unpack(package)? {
+                RuleError::internal_if(
+                    dtnext_rules_core::item::is_consumable_type(&nested.item_type),
+                    "礼包内的消耗品需要作为独立邮件附件指定期限",
+                )?;
+                RuleError::internal_if(
+                    matches!(nested.item_type.as_str(), "STICKER" | "MAGAZINE_LEAF") && nested.count != 1,
+                    "唯一收藏品礼包只能发放一份",
+                )?;
+            }
+            return Ok(None);
+        }
+        if item.expires_at.is_none()
+            && package.contains_key(dtnext_rules_core::tables::ITEM_TABLE, "ItemTimeLimit", id) == Some(false)
+        {
+            return Ok(Some(-1));
+        }
+    }
+    if dtnext_rules_core::item::is_consumable_type(kind)
+        || catalog_type.as_deref().is_some_and(dtnext_rules_core::item::is_consumable_type)
     {
         RuleError::internal_if(
             catalog_type.as_deref() != Some(kind),

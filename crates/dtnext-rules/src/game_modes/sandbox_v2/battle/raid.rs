@@ -404,19 +404,19 @@ fn move_raids(ctx: &mut Context<'_>, dungeon: &str) -> Result<()> {
             && node != home
             && has_rampart.iter().any(|id| id == node)
         {
-            cleared.push((id.clone(), kind));
+            cleared.push((id.clone(), kind, rush["groupKey"] == "crazy_crabs"));
         }
     }
     for id in escaped {
         rushes.remove(&id);
         object_mut(&mut ctx.private["world"]["raid"]["thiefLoot"]).remove(&id);
     }
-    for (id, _) in &cleared {
+    for (id, _, _) in &cleared {
         rushes.remove(id);
     }
     if dungeon == "main" {
-        for (_, kind) in cleared {
-            record_clear(ctx, kind);
+        for (_, kind, crabs) in cleared {
+            record_clear(ctx, kind, crabs);
         }
     }
     Ok(())
@@ -598,27 +598,16 @@ pub(super) fn record_crabs(ctx: &mut Context<'_>, output: &Value) -> Result<()> 
     if !ctx.ordinary_mode() || ctx.save["main"]["enemy"]["enemyRush"][ID].is_object() {
         return Ok(());
     }
-    let kills = output["enemyDeathDetail"].object_values()
-        .filter_map(Value::as_object)
-        .flatten()
-        .filter(|(id, _)| matches!(id.as_str(), "enemy_7006_xbcrab" | "enemy_7006_xbcrab_2"))
-        .map(|(_, count)| num(count).clamp(0, 100))
-        .sum::<i64>();
-    let captured = output["catchedAnimals"].object_values()
-        .filter_map(Value::as_object)
-        .flatten()
-        .filter(|(id, _)| {
-            matches!(
-                id.as_str(),
-                "enemy_7038_xbcrabb"
-                    | "enemy_7038_xbcrabb_2"
-                    | "sandbox_1_animal_5"
-                    | "sandbox_1_animal_6"
-            )
+    // 岩壳蟹和结晶岩壳蟹被击败时各掉落一份蟹钳，猎获另记在战斗明细。
+    let count = ["enemy_7006_xbcrab", "enemy_7006_xbcrab_2"]
+        .into_iter()
+        .map(|enemy| {
+            num(&output["entityDroppedThisLevel"][enemy])
+                + num(&output["enemyDeathDetail"]["1"][enemy])
+                + num(&output["enemyDeathDetail"]["2"][enemy])
         })
-        .map(|(_, count)| num(count).clamp(0, 100))
         .sum::<i64>();
-    let progress = (num(&ctx.private["world"]["raid"]["crabs"]) + kills + captured).min(100);
+    let progress = (num(&ctx.private["world"]["raid"]["crabs"]) + count).min(100);
     if progress == 0 {
         return Ok(());
     }
@@ -636,7 +625,10 @@ pub(super) fn record_crabs(ctx: &mut Context<'_>, output: &Value) -> Result<()> 
     Ok(())
 }
 
-fn record_clear(ctx: &mut Context<'_>, kind: RushKind<'_>) {
+fn record_clear(ctx: &mut Context<'_>, kind: RushKind<'_>, crabs: bool) {
+    if crabs {
+        ctx.private["world"]["raid"]["crabs"] = json!(0);
+    }
     world::record_raid(ctx, kind.value, kind.name);
     if !ctx.ordinary_mode() {
         return;
@@ -736,7 +728,7 @@ pub(super) fn settle(
                 result.cleared_sources.push(source);
             }
             if dungeon == "main" {
-                record_clear(ctx, kind);
+                record_clear(ctx, kind, group_id == "crazy_crabs");
                 let gold = object_mut(&mut ctx.private["world"]["raid"]["thiefLoot"])
                     .remove(id)
                     .as_ref()
@@ -750,9 +742,6 @@ pub(super) fn settle(
                 );
                 for (item, count) in loot(ctx.package, ctx.topic, &group_id, roll, gold) {
                     *result.rewards.entry(item).or_default() += count;
-                }
-                if group_id == "crazy_crabs" {
-                    ctx.private["world"]["raid"]["crabs"] = json!(0);
                 }
                 for boss in bosses {
                     if !flag(&ctx.save["status"]["isChallenge"]) {

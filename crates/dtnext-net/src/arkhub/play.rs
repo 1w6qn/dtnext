@@ -4,7 +4,7 @@ mod duel;
 mod shop;
 
 pub(super) use capture::{encounter_packet, walk_for_encounter};
-pub(super) use creatures::{creature_brief, creature_change, discovered, write_squads};
+pub(super) use creatures::{creature_brief, creature_change, creature_data, discovered, write_squads};
 pub(super) use duel::{joined_packet, poll_duel, resume_duel, table_duel};
 
 use serde_json::{json, Value};

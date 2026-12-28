@@ -2758,6 +2758,21 @@
             }
         }
     },
+    "serverRules": {
+        "classicMissions": {
+            "unlockTime": 1652947200,
+            "runes": [
+                ["enemy_dsmant_1", "enemy_atk_1", "global_squadnum_1"],
+                ["enemy_dsurch_1", "global_costrecovery_1", "level_hidden_dsurch_1"],
+                ["enemy_dslntc_bmod_2", "enemy_atk_2"],
+                ["char_debuff_2", "char_cost_ranged_2"],
+                ["enemy_atk_3", "char_hp_2", "char_cost_healersupport_1"],
+                ["enemy_hp_3", "char_atk_2", "char_cdtime_2"],
+                ["enemy_dslntc_amod_3", "global_costrecovery_2", "global_skillrecovery_1"],
+                ["enemy_dsmant_bmod_3", "enemy_hp_3"]
+            ]
+        }
+    },
     "playerDataDelta": {
         "modified": {
             "crisis": {

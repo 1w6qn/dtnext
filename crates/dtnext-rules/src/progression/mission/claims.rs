@@ -29,14 +29,6 @@ fn confirm_one(
     if mission_id.starts_with("newguide_") {
         return guide_v3::confirm(state, pkg, now, mission_id, out);
     }
-    if mission_id.starts_with("1vautochessActivity_") {
-        let granted = crate::autochess_verify1::progression::confirm_missions(
-            state, pkg, now, ActivityClaim::Single(mission_id),
-        )?;
-        append_granted(out, granted.items, granted.reward_items);
-        out.changed |= granted.changed;
-        return Ok(());
-    }
     let Some(meta) = load_mission(pkg, mission_id) else {
         return confirm_data_only_mission(state, pkg, now, mission_id, out);
     };
@@ -66,6 +58,7 @@ fn confirm_one(
                 }
             }
             mark_claimed(state, &meta.ty, &meta.id)?;
+            crate::special_operator::sync_mission_group(state, pkg, &meta.ty, &meta.mission_group)?;
             out.changed = true;
             Ok(())
         }
@@ -179,7 +172,11 @@ pub fn confirm_mission_group(
     if group_id == mission_only::ID {
         return mission_only::confirm_group(state, pkg, now);
     }
-    common::confirm_group(state, pkg, now, group_id, &RULES)
+    let outcome = common::confirm_group(state, pkg, now, group_id, &RULES)?;
+    if outcome.changed {
+        crate::open_server::on_guide_group_claim(state, pkg, now, group_id)?;
+    }
+    Ok(outcome)
 }
 
 // 官服 confirmMultiGroupMissionList 也可能传入 missionIds，回执须复用此次发货的 charGet。

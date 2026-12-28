@@ -3,6 +3,82 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/building/getClueBox",
+      "request": "BuildingMeetingClueUpdateWaitingClueRequest",
+      "response": "BuildingMeetingClueUpdateWaitingClueResponse",
+      "evidence": "BUILDING_GET_CLUE_BOX 对应 BuildingMeetingSession.UpdateWaitingClue。响应 box 在嵌套 Clue 类之后声明。"
+    },
+    {
+      "path": "/building/getClueFriendList",
+      "request": "BuildingGetFriendSortListInfoRequest",
+      "response": "BuildingGetFriendSortListInfoResponse",
+      "evidence": "ServiceCode.BUILDING_FRIEND_GET_SORT_LIST 绑定会客室好友排序，BuildingGetFriendSortListInfoResponse 含 result 和 starFriendList。"
+    },
+    {
+      "path": "/building/getInfoShareReward",
+      "request": "BuildingMeetingClueReceiveInfoShareRewardRequest",
+      "response": "BuildingMeetingClueReceiveInfoShareRewardResponse",
+      "evidence": "BUILDING_RECEIVE_INFO_SHARE_REWARD 对应 BuildingMeetingSession 中的 ReceiveInfoShareReward 请求，list 在嵌套 VisitorInfo 类之后。"
+    },
+    {
+      "path": "/building/getInfoShareVisitorsNum",
+      "request": "BuildingMeetingClueGetInfoShareVisitorsRequest",
+      "response": "BuildingMeetingClueGetInfoShareVisitorsResponse",
+      "evidence": "ServiceCode.BUILDING_GET_INFO_SHARE_VISITOR_NUM 对应 GetInfoShareVisitors，响应仅含 num。"
+    },
+    {
+      "path": "/building/getMeetingroomReward",
+      "request": "BuildingMeetingClueGetMeetingRoomRewardRequest",
+      "response": "BuildingMeetingClueGetMeetingRoomRewardResponse",
+      "evidence": "ServiceCode.BUILDING_GET_MEETING_ROOM_REWARD 对应 BuildingMeetingSession._UpdateSocialReward 构造的 GetMeetingRoomReward 请求。"
+    },
+    {
+      "path": "/building/getRecentVisitors",
+      "request": "BuildingGetRecentVisitorsRequest",
+      "response": "BuildingGetRecentVisitorsResponse",
+      "evidence": "BuildingGetRecentVisitorsResponse 的 visitors 在嵌套 Visitor 类之后声明，未继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/building/getThumbnailUrl",
+      "request": "BuildingDIYGetPresetThumbnailUrlRequest",
+      "response": "BuildingDIYGetPresetThumbnailUrlResponse",
+      "evidence": "ServiceCode.BUILDING_GET_DIY_PRESET_THUMBNAIL_URL 对应基建预设，BuildingDIYGetPresetThumbnailUrlRequest 的 solutionId 为 List<int>，响应为 url 列表。"
+    },
+    {
+      "path": "/building/putClueToTheBoardAuto",
+      "request": "BuildingMeetingClueAutoEquipCluesRequest",
+      "response": "BuildingMeetingClueAutoEquipCluesResponse",
+      "evidence": "ServiceCode.BUILDING_AUTO_EQUIP_CLUES 和 AutoEquipClues 响应的 count 对应快捷置入。"
+    },
+    {
+      "path": "/building/sendClue",
+      "request": "BuildingMeetingClueSendClueRequest",
+      "response": "BuildingMeetingClueSendClueResponse",
+      "evidence": "BuildingMeetingSession.GiveClue 构造 SendClue 请求并赋值 friendId、clueId，后缀匹配会误选 AutoSendClue。"
+    },
+    {
+      "path": "/building/sendClueAuto",
+      "request": "BuildingMeetingClueAutoSendClueRequest",
+      "response": "BuildingMeetingClueAutoSendClueResponse",
+      "evidence": "BuildingMeetingSession.AutoGiveClue 构造 AutoSendClue 请求，响应含 count、soptAdd。"
+    },
+    {
+      "path": "/charRotation/setPresetRandom",
+      "request": "CharRotationSetPresetRandomizedRequest",
+      "response": "CharRotationSetPresetRandomizedResponse",
+      "envelope": "delta",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {"name": "enabled", "ty": "bool"},
+        {"name": "instId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"}
+      ],
+      "evidence": "PC 2.8.01 CharRotationSetPresetRandomizedRequest/Response，见 e52c46d2 的客户端映射。旧参考树缺少此接口。"
+    },
+    {
       "path": "/shop/getCashGoodPurchaseResult",
       "envelope": "delta",
       "request": "ShopCashGoodPurchaseRequest",
@@ -2343,6 +2419,14 @@
       ],
       "response_fields": [{"name":"playerDataDelta","ty":"PlayerDataDelta"}],
       "evidence": "PC dump SetFriendPrivateRequest/Response, PlayerSetting.friendPrivate."
+    },
+    {
+      "path": "/social/setCardShowMedal",
+      "request": "SetCardShowMedalRequest",
+      "request_fields": [
+        {"name": "medalBoardList", "ty": "List<SetCardShowMedalItemData>"}
+      ],
+      "evidence": "PC 2.8.01 SetCardShowMedalRequest，见 ad91bc6a 的客户端映射。多勋章板改用 medalBoardList。"
     },
     {
       "path": "/social/getNameCardWithStatus",
@@ -6337,6 +6421,12 @@
       "evidence": "客户端 Torappu/Building/BuildingChangeManufactRequest.cs（roomSlotId/targetFormulaId/solutionCount）与 BuildingChangeManufactResponse.cs（change:bool，基类 PlayerDeltaResponse）；类名省略了 Solution，4 词路径对 3 词类名，启发式 suffix/prefix 均不命中。"
     },
     {
+      "path": "/building/changeSaleSolution",
+      "request": "BuildingChangeShopRequest",
+      "response": "BuildingChangeShopResponse",
+      "evidence": "客户端 BuildingShopHomeState 调用销售站服务。Torappu/BuildingChangeShopRequest.cs 声明房间、货架、配方和数量，BuildingChangeShopResponse.cs 在 PlayerDeltaResponse 上增加 change 布尔字段。"
+    },
+    {
       "path": "/building/completeUpgradeRoom",
       "request": "BuildingUpgradeCompleteRoomRequest",
       "response": "BuildingUpgradeCompleteRoomResponse",
@@ -6407,6 +6497,21 @@
       "request": "VoucherSkinUseRequest",
       "response": "VoucherSkinUseResponse",
       "evidence": "客户端 ServiceCode shop/useVoucherSkin（:533）对应 Torappu/VoucherSkinUseRequest.cs（goodId/skinId/itemId:string、instId:int）与 VoucherSkinUseResponse.cs（: PlayerDeltaResponse，无自有字段）；类名把路径词序倒装为 VoucherSkin+Use，启发式未命中，原映射 null/null。"
+    },
+    {
+      "path": "/crisis/battleStart",
+      "unmatched": true,
+      "evidence": "ServiceCode.CRISIS_BATTLE_START 是旧危机合约开战。参考树仅保留 CrisisStartBattleBaseRequest 抽象基类和 CrisisV2 派生类，HandBookAddonStageBattleStartRequest 属于悖论模拟。"
+    },
+    {
+      "path": "/crisis/battleFinish",
+      "unmatched": true,
+      "evidence": "ServiceCode.CRISIS_BATTLE_FINISH 是旧危机合约结算。参考树未找到 V1 结算 DTO，HandBookAddonStageBattleFinishResponse 属于悖论模拟。"
+    },
+    {
+      "path": "/crisis/getInfo",
+      "unmatched": true,
+      "evidence": "ServiceCode.CRISIS_GET_INFO 与 CRISIS_V2_GET_INFO 属于两套危机合约。参考树仅有 CrisisV2GetInfoRequest 和 CrisisV2GetInfoResponse。"
     },
     {
       "path": "/crisis/getGoodList",
@@ -7170,6 +7275,24 @@
         }
       ],
       "evidence": "Torappu/GetRewardMedalRequest.cs（medalId/group）与 GetRewardMedalResponse.cs（items）；pushMessage 是 PlayerDeltaResponse.cs 上明确声明的继承字段，其带 new List<T>() 的初始化器被旧扫描器漏抽取，故显式补齐后校验。"
+    },
+    {
+      "path": "/rlv2/battleFinish",
+      "request": "RoguelikeFinishBattleRequest",
+      "response": "RoguelikeFinishBattleResponse",
+      "evidence": "ServiceCode.ROGUELIKE_BATTLE_FINISH 对应 RoguelikeSquadState.RoguelikeFinishBattleServiceConfig 绑定的请求和响应。当前请求还含 rlv2Data，区别于旧版 /roguelike/battleEnd。"
+    },
+    {
+      "path": "/rlv2/moveAndBattleStart",
+      "request": "RoguelikeStartBattleRequest",
+      "response": "DefaultStartBattleResponse",
+      "evidence": "ServiceCode.ROGUELIKE_BATTLE_START 对应 RoguelikeSquadState.RoguelikeStartBattleServiceConfig 绑定的请求和响应，请求的 to、stageId、squad 与抓包一致。"
+    },
+    {
+      "path": "/rlv2/moveTo",
+      "request": "RoguelikeMoveToRequest",
+      "response": "RoguelikeMoveToResponse",
+      "evidence": "ServiceCode.ROGUELIKE_MOVE_TO 与 RoguelikeMoveToRequest.to、RoguelikeMoveToResponse 的增量响应均与抓包一致。"
     },
     {
       "path": "/rlv2/bankPut",

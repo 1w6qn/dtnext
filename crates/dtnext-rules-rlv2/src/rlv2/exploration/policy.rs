@@ -65,7 +65,7 @@ mod rogue_6 {
         let mut pushes = scrap::on_new_floor(state, pkg, current, now)?;
         super::rogue_6_relics::triggers::finish_cache(state, pkg, current, player, now, &mut pushes)?;
         if !recalled {
-            super::rogue_6_relic_archive::record_floor_clear(state, pkg, current, zone);
+            super::collection::record_zone3_roster(state, pkg, current, zone)?;
             pushes.extend(super::expedition::on_new_floor(state, pkg, current, player, now)?);
         }
         player["cursor"] = super::rogue_6_mechanics::enter_floor(state, pkg, current, next_zone, map_seed, extra, recalled, chased, &mut pushes)?;
@@ -84,7 +84,7 @@ mod rogue_6 {
             super::monthly::record_completed_grid_zone(state, pkg, current, zone)?;
             super::training::pass_zone(state, current, zone)?;
             if zone > 0 {
-                super::collection::pass_zone(state, pkg, now)?;
+                super::collection::pass_zone(state, pkg, current, zone, now)?;
             }
         }
         run_counter_add(state, &["passedZones"], 1);

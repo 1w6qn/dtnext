@@ -14,9 +14,11 @@ pub struct SocialOutboxEntry {
     pub event: serde_json::Value,
 }
 
+pub const OUTBOX_BATCH: usize = 32;
+
 player_operation! {
-    SocialOutbox {}
-    [Skip -> Vec<SocialOutboxEntry>] |worker, uid, _now| worker.social_outbox(uid)
+    SocialOutbox { blocked: std::collections::BTreeSet<String> }
+    [Skip -> Vec<SocialOutboxEntry>] |worker, uid, _now| worker.social_outbox(uid, &blocked)
 }
 
 player_operation! { |uid, now|
@@ -41,6 +43,14 @@ player_operation! {
 }
 
 player_operation! {
+    ClueHoldings {}
+    [Skip -> Option<std::collections::BTreeSet<String>>] |worker, uid, now| {
+        let Some(player) = worker.find_player_mut(uid)? else { return Ok(None) };
+        Ok(dtnext_rules::clue::held_clue_types(&mut player.player, now)?)
+    }
+}
+
+player_operation! {
     SocialFriendLimit {}
     [Skip -> Option<usize>] |worker, uid, _now| worker.social_friend_limit(uid)
 }
@@ -57,19 +67,8 @@ player_operation! { |uid, now|
     MessageBoardSnapshot {} [Skip] => message_board_snapshot();
     SetCardShowMedal { boards: Vec<dtnext_rules::MedalBoardChoice> } [Ordinary] =>
         request(persist::OP_SET_CARD_SHOW_MEDALS).commit_action(|player, package| {
-            let previous = player.player.version();
             dtnext_rules::set_card_show_medals(&mut player.player, package, &boards)?;
-            let view = (player.player.version() != previous)
-                .then(|| player.own_medal_boards_wire_view())
-                .flatten();
-            let part = if let Some(mut view) = view {
-                let part = view.take_delta_fields(&[]);
-                player.player.clear_dirty();
-                part
-            } else {
-                player.take_delta_part()
-            };
-            Ok(crate::ShardReply::plain(response::social_set_card_show_medal_body(part.as_bytes())))
+            Ok(player.delta_reply(response::social_set_card_show_medal_body))
         });
     ReceiveSocialPoint {} [Ordinary] =>
         request(persist::OP_RECEIVE_SOCIAL_POINT_V2).commit_action(|player, package| {

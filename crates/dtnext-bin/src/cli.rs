@@ -14,6 +14,12 @@ fn history_platform(name: &str) -> Result<AssetPlatform, &'static str> {
 #[command(name = "dtnext", version, about = "DoctorateNext game server (M1)")]
 #[command(group(clap::ArgGroup::new("snapshot_source").args(["inspect_save_snapshot", "export_save_replay"])))]
 #[command(group(clap::ArgGroup::new("replay_source").args(["export_save_replay", "decode_save_replay"])))]
+#[command(group(clap::ArgGroup::new("save_command")
+    .args(["inspect_save_snapshot", "export_save_replay", "decode_save_replay"])
+    .conflicts_with_all([
+        "config", "listen", "seed_save", "package", "frozen_time", "custom_content",
+        "history_activity", "prepare_resources", "asset_profile", "check_asset_distribution",
+    ])))]
 pub(super) struct Args {
     /// 桌面私有命令：只读已提交分区、创建备份或写入全新测试副本。不会覆盖任何已有档。
     #[arg(long, hide = true, exclusive = true)]
@@ -22,16 +28,16 @@ pub(super) struct Args {
     #[arg(long, exclusive = true)]
     pub(super) preview_player_import: Option<std::path::PathBuf>,
     /// 只读指定 redb 快照中的玩家概览；不启动服务或重放 WAL。
-    #[arg(long, conflicts_with_all = ["config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
+    #[arg(long)]
     pub(super) inspect_save_snapshot: Option<std::path::PathBuf>,
     /// 读取快照或导出录像的玩家 UID。
     #[arg(long, requires = "snapshot_source", default_value = "1")]
     pub(super) snapshot_uid: String,
     /// 从已提交的只读快照导出指定关卡的 Journal。
-    #[arg(long, requires_all = ["replay_stage", "replay_out"], conflicts_with_all = ["save_display_catalog", "preview_maxed_save", "config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
+    #[arg(long, requires_all = ["replay_stage", "replay_out"])]
     pub(super) export_save_replay: Option<std::path::PathBuf>,
     /// 只从 stdin 接收原生录像 base64，并导出 Journal；不连接游戏服务。
-    #[arg(long, requires = "replay_out", conflicts_with_all = ["inspect_save_snapshot", "save_display_catalog", "preview_maxed_save", "config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
+    #[arg(long, requires = "replay_out")]
     pub(super) decode_save_replay: bool,
     #[arg(long, requires = "replay_source")]
     pub(super) replay_stage: Option<String>,
@@ -44,10 +50,10 @@ pub(super) struct Args {
     #[arg(long, requires = "replay_source")]
     pub(super) replay_out: Option<std::path::PathBuf>,
     /// 从指定内容包读取存档浏览所需的显示名称，不启动服务。
-    #[arg(long, conflicts_with_all = ["inspect_save_snapshot", "config", "listen", "package", "history_activity", "prepare_resources"])]
+    #[arg(long, exclusive = true)]
     pub(super) save_display_catalog: Option<std::path::PathBuf>,
     /// 预览内容包的满配开局，不创建账号或启动服务。
-    #[arg(long, conflicts_with_all = ["inspect_save_snapshot", "save_display_catalog", "config", "listen", "seed_save", "package", "history_activity", "prepare_resources", "resource_release"])]
+    #[arg(long, exclusive = true)]
     pub(super) preview_maxed_save: Option<std::path::PathBuf>,
     /// 配置文件路径（TOML）；缺省使用内置默认值
     #[arg(long, short = 'c')]
@@ -56,7 +62,7 @@ pub(super) struct Args {
     #[arg(long, requires = "config", conflicts_with_all = ["listen", "frozen_time", "seed_save", "package", "prepare_resources", "resource_release", "asset_profile", "check_asset_distribution"])]
     pub(super) check_config: bool,
     /// 离线读取唯一集成战略数据文件并校验，不启动服务或访问存档。
-    #[arg(long)]
+    #[arg(long, exclusive = true)]
     pub(super) inspect_rlv2_data: bool,
     /// Provision an account offline from one JSON object on stdin; stop the service first.
     #[arg(long, requires = "config", conflicts_with_all = ["check_config", "listen", "launcher_stdin", "resource_release", "package", "history_activity", "prepare_resources"])]
@@ -76,12 +82,14 @@ pub(super) struct Args {
     /// 从所选本机发行生成寻访目录和完整原包抽取详情 JSON；裸内容包仅能关联表内轮播图。
     #[arg(long, requires = "package", conflicts_with_all = ["config", "listen", "seed_save",
         "launcher_stdin", "history_activity", "history_list", "check_custom_content", "prepare_resources",
-        "resource_release", "check_asset_distribution", "inspect_stage_drops", "custom_content"])]
+        "resource_release", "check_asset_distribution", "inspect_stage_drops", "custom_content",
+        "asset_profile", "frozen_time"])]
     pub(super) export_gacha_catalog: bool,
     /// 离线核对 data/drop.json 与指定已校验资源发行、关卡及业务时间。
     #[arg(long, requires_all = ["package", "drop_stage"], conflicts_with_all = [
         "config", "listen", "seed_save", "launcher_stdin", "history_activity", "history_list",
-        "check_custom_content", "prepare_resources", "resource_release", "check_asset_distribution"
+        "check_custom_content", "prepare_resources", "resource_release", "check_asset_distribution",
+        "asset_profile"
     ])]
     pub(super) inspect_stage_drops: bool,
     /// 要核对的关卡 ID，可用逗号分隔。
@@ -196,7 +204,7 @@ pub(super) struct Args {
     #[arg(long, requires = "config", conflicts_with_all = ["history_list", "history_activity"])]
     pub(super) resource_release: Option<String>,
     /// 校验已保存的资源分发配置并打印生效版本，不启动服务或更新内容包。
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["listen", "seed_save", "package", "frozen_time"])]
     pub(super) check_asset_distribution: bool,
     /// 检查资源配置时只输出 JSON 冲突报告，便于另存或脚本读取。
     #[arg(long, requires = "check_asset_distribution")]

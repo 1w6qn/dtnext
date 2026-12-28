@@ -40,8 +40,6 @@ const PENDING_ORDER_ENABLED: &[&str] = &["building", "fixedTradeOrders"];
 pub const TRADE_INIT: ActivationFlag = ActivationFlag(&["building", "initTradeOrders"]);
 pub const LONG_ORDER_MOOD: ActivationFlag = ActivationFlag(&["building", "tradeLongOrderMood"]);
 pub const TRADE_ORDER_RARITY: ActivationFlag = ActivationFlag(&["building", "tradeOrderRarity"]);
-pub const TRADE_ORDER_DURATION_SCOPE: ActivationFlag =
-    ActivationFlag(&["building", "tradeOrderDurationScope"]);
 
 activation_switch!(PENDING_ORDER_ENABLED, fixed_orders_enabled, enable_fixed_orders);
 
@@ -67,7 +65,7 @@ impl TradingConstants {
 
     pub(crate) fn station_level_and_limit(&self, state: &mut PlayerState, slot: &str) -> (i64, i64) {
         // 存档中的 stockLimit 已含干员加成。
-        let level = state.get_i64(&["building", "roomSlots", slot, "level"]).unwrap_or(1);
+        let level = crate::construction::completed_room_level(state, slot, "TRADING").unwrap_or_default();
         let limit = state.get_i64(&tr_path(slot, "stockLimit"))
             .unwrap_or_else(|| self.order_limit(level)).max(1);
         (level, limit)
@@ -240,16 +238,14 @@ fn pick_from(table: &[(i64, i64)], value: f64) -> i64 {
 }
 
 fn pick_count(rarity: i64, alpha: i64, beta: i64, value: f64) -> i64 {
-    if beta >= 1 {
-        return pick_from(WARMUP_BETA_DISTRIBUTION, value);
-    }
-    if alpha >= 2 {
-        return pick_from(WARMUP_ALPHA_ALPHA_DISTRIBUTION, value);
-    }
-    if alpha == 1 {
-        return pick_from(WARMUP_ALPHA_DISTRIBUTION, value);
-    }
-    pick_from(DISTRIBUTION[(rarity - 1) as usize], value)
+    // PRTS 的暖机峰值只覆盖三级站，低等级沿用该档分布，不能抽到未解锁的订单。
+    let distribution = match rarity {
+        3 if beta >= 1 => WARMUP_BETA_DISTRIBUTION,
+        3 if alpha >= 2 => WARMUP_ALPHA_ALPHA_DISTRIBUTION,
+        3 if alpha == 1 => WARMUP_ALPHA_DISTRIBUTION,
+        _ => DISTRIBUTION[(rarity - 1) as usize],
+    };
+    pick_from(distribution, value)
 }
 
 fn order_seconds(count: i64) -> i64 {
@@ -273,7 +269,6 @@ struct TradeOrderTraits {
     against_extra: i64,
     long_bonus: i64,
     force_two: bool,
-    duration_uses_final_count: bool,
     warmup_alpha: i64,
     warmup_beta: i64,
     use_order_rarity: bool,
@@ -301,10 +296,8 @@ fn trade_order_traits(
     let package = some_or!(package, return TradeOrderTraits::default());
     let mut traits = TradeOrderTraits {
         use_order_rarity: TRADE_ORDER_RARITY.enabled(state),
-        duration_uses_final_count: TRADE_ORDER_DURATION_SCOPE.enabled(state),
         ..TradeOrderTraits::default()
     };
-    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let mut pepe = false;
     let mut closure = false;
     for inst in crate::room::room_members(state, slot_id) {
@@ -312,7 +305,7 @@ fn trade_order_traits(
         let Some(operator) = Operator::read(state, &key) else { continue };
         let ap = crate::mood::read_building_ap(state, &key).unwrap_or(crate::mood::MAX_AP as f64);
         let warmup_sec = state.get_i64_or_zero(&["building", "chars", &key, "warmupSec"]);
-        let buffs = operator.buffs(package, "TRADING", ap <= 0.0, highest_per_slot);
+        let buffs = operator.buffs(package, "TRADING", ap <= 0.0);
         let mut warmup_alpha = false;
         let mut warmup_beta = false;
         for buff in buffs {
@@ -411,7 +404,8 @@ fn generate_order(
         traits.warmup_beta,
         roll(uid, inst_id),
     );
-    let duration_count = count;
+    // 尤里卡和违约索赔修改交付与报酬，获取时长继承原订单。
+    *max_point = order_seconds(count);
     let forced = fixed && traits.force_two;
     let mut special = None;
     if forced {
@@ -425,13 +419,6 @@ fn generate_order(
     } else {
         0
     };
-    // 未启用周期修正时，强制交付两件的订单仍沿用技能生效前的周期。
-    let duration_count = if fixed && !(traits.force_two && traits.duration_uses_final_count) {
-        duration_count
-    } else {
-        count
-    };
-    *max_point = order_seconds(duration_count);
     let mut order = json!({
         "instId": inst_id,
         "delivery": [{ "id": "3003", "type": "MATERIAL", "count": count }],
@@ -722,7 +709,7 @@ pub fn order_envelope(
     let mut gains = TradeOrderTraits::default();
     for inst in state.object_keys(&["troop", "chars"])? {
         let operator = Operator::read(state, &inst)?;
-        let skills = |room| operator.buffs(package, room, false, true);
+        let skills = |room| operator.buffs(package, room, false);
         // 放宽同站条件和同组互斥，动态降上限与负加成均不计。
         let mut bonus = 0_i64;
         for buff in skills("TRADING") {
@@ -885,6 +872,9 @@ impl TradeWork {
         }
         // 缺少队列或时间模型时不补单。
         let (level, limit) = constants.station_level_and_limit(state, slot);
+        if level == 0 {
+            return None;
+        }
         Some(Self {
             level,
             limit,
@@ -1136,9 +1126,7 @@ fn strategy_locked(
     slot_id: &str,
     strategy: &str,
 ) -> bool {
-    let level = state.get_i64_or_zero(&["building", "roomSlots", slot_id, "level"]);
-    let completed = state.get_i64(&["building", "roomSlots", slot_id, "state"])
-        .map_or(level, |status| crate::construction::completed_slot_level(status, level));
+    let completed = crate::construction::completed_room_level(state, slot_id, "TRADING").unwrap_or_default();
     !matches!(strategy, "O_GOLD" | "O_DIAMOND")
         || (strategy == "O_DIAMOND" && (constants.diamond_rate.is_none()
             || completed < constants.strategy_unlock_level.max(1)))
@@ -1152,59 +1140,15 @@ pub fn change_strategy_with_constants(
     slot_id: &str,
     strategy: &str,
 ) -> RuleResult<StrategyOutcome> {
-    let result = change_sale_solution(state, constants, slot_id, Some(strategy), None)?;
+    let room_found = !slot_id.is_empty() && state.contains(&["building", "rooms", "TRADING", slot_id]);
+    let changed = room_found
+        && !strategy_locked(state, constants, slot_id, strategy)
+        && state.set_value(&tr_path(slot_id, "strategy"), Value::from(strategy))?;
     Ok(StrategyOutcome {
-        room_found: result.room_found,
-        changed: result.changed,
-        strategy: result.strategy,
+        room_found,
+        changed,
+        strategy: strategy.to_owned(),
     })
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SaleSolutionOutcome {
-    pub room_found: bool,
-    pub changed: bool,
-    pub strategy_locked: bool,
-    pub strategy: String,
-    pub stock_limit: Option<i64>,
-}
-
-/// BuildingChangeShopRequest 的 targetFormulaId 表示策略，solutionCount 表示库存上限。
-/// 站级不足时忽略开采协力策略，库存上限仍可生效。
-pub fn change_sale_solution(
-    state: &mut PlayerState,
-    constants: &TradingConstants,
-    slot_id: &str,
-    strategy: Option<&str>,
-    stock_limit: Option<i64>,
-) -> RuleResult<SaleSolutionOutcome> {
-    let mut out = SaleSolutionOutcome {
-        room_found: false,
-        changed: false,
-        strategy_locked: false,
-        strategy: strategy.unwrap_or_default().to_string(),
-        stock_limit,
-    };
-    if slot_id.is_empty() || state.get(&["building", "rooms", "TRADING", slot_id]).is_none() {
-        return Ok(out);
-    }
-    out.room_found = true;
-    if let Some(strategy) = strategy.filter(|value| !value.is_empty()) {
-        out.strategy_locked = strategy_locked(state, constants, slot_id, strategy);
-        let path = tr_path(slot_id, "strategy");
-        if !out.strategy_locked && state.get_str(&path).as_deref() != Some(strategy) {
-            state.set_value(&path, Value::from(strategy))?;
-            out.changed = true;
-        }
-    }
-    if let Some(limit) = stock_limit.filter(|value| *value >= 0) {
-        let current = state.get_i64(&tr_path(slot_id, "stockLimit")).unwrap_or(-1);
-        if current != limit {
-            state.set_i64(&tr_path(slot_id, "stockLimit"), limit)?;
-            out.changed = true;
-        }
-    }
-    Ok(out)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1295,7 +1239,6 @@ impl DeliveryOutcome {
 
 #[derive(Clone, Copy)]
 enum DeliveryMode {
-    Sale,
     Batch,
     Single(Option<i64>),
 }
@@ -1359,22 +1302,6 @@ fn settle_one(
     }))
 }
 
-pub fn settle_sale(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    _constants: &TradingConstants,
-    slot_ids: &[String],
-    now: i64,
-) -> RuleResult<DeliveryOutcome> {
-    deliver(
-        state,
-        package,
-        now,
-        slot_ids.iter().map(String::as_str),
-        DeliveryMode::Sale,
-    )
-}
-
 pub fn delivery_order(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1434,7 +1361,7 @@ fn deliver<'a>(
                 Some(index)
             }
             DeliveryMode::Single(None) => Some(0),
-            DeliveryMode::Sale | DeliveryMode::Batch => None,
+            DeliveryMode::Batch => None,
         };
         let mut remaining = Vec::new();
         for (index, order) in stock.into_iter().enumerate() {
@@ -1447,9 +1374,6 @@ fn deliver<'a>(
             remaining.push(order);
         }
         if !receipts.is_empty() {
-            if matches!(mode, DeliveryMode::Sale) {
-                state.set_i64(&tr_path(slot, "lastUpdateTime"), now)?;
-            }
             state.set_value(&tr_path(slot, "stock"), Value::Array(remaining))?;
         }
     }

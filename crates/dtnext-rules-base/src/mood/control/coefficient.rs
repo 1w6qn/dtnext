@@ -86,7 +86,7 @@ impl ControlSkills<'_> {
             self.meeting_faction_rate(desc, &percentages)?
         } else if self.current_scope && id.starts_with("control_mp&meet_spd") {
             let partner = keyword_text(desc)?;
-            conditional_rate(self.has_partner(holder, partner), &percentages)?
+            conditional_rate(self.has_partner(holder, partner, false), &percentages)?
         } else if id.starts_with("control_prod_bd_spd") {
             let every = desc.find("每有")?;
             let base = parse_percent_values(&desc[..every])
@@ -143,6 +143,7 @@ impl ControlSkills<'_> {
             let (kind, term) = parse_faction_term(desc)?;
             let matched = self.members.iter().any(|(inst, char_id)| {
                 *inst != holder
+                    && !self.occupancy.dispersed_control.contains(inst)
                     && self
                         .occupancy
                         .matches_faction(self.package, char_id, kind, term)

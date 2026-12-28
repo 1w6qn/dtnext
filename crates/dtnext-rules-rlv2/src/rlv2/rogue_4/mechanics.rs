@@ -1,4 +1,7 @@
 use dtnext_rules_core::prelude::*;
+use std::collections::BTreeSet;
+use crate::rlv2::archive::relics::unavailable;
+use super::weights::AlchemyPool;
 use super::super::runtime::pending::PendingQueue;
 use super::super::*;
 
@@ -140,12 +143,7 @@ pub(in crate::rlv2) fn add_fragment(
         "weight": weight, "value": row.require_i64("Value")?, "ei": -1,
     }));
     update_weight(current);
-    if current["game"]["mode"].as_str() == Some("NORMAL") {
-        state.set_value(
-            &["rlv2", "outer", THEME, "collect", "fragment", id],
-            json!({"state":2,"progress":null}),
-        )?;
-    }
+    super::super::settle::note_discovery(state, "fragment", id)?;
     Ok(index)
 }
 
@@ -352,12 +350,9 @@ pub(in crate::rlv2) fn check_move(current: &Value) -> RuleResult {
     }
 }
 
-pub(in crate::rlv2) fn move_cost(current: &mut Value) {
-    if weight_state(current) == 1
-        && current["player"]["property"]["hp"]["current"].i64_or_zero()
-            > 1
-    {
-        add_hp(&mut current["player"], "current", -1);
+pub(in crate::rlv2) fn move_cost(state: &mut PlayerState, current: &mut Value) {
+    if weight_state(current) == 1 {
+        inventory::spend_hp_keep_one(state, THEME, &mut current["player"], 1);
     }
 }
 
@@ -490,7 +485,8 @@ pub(in crate::rlv2) fn resolve_exchange(
         let mut rng = SeededRng::new(random::keyed(
             state, &current, THEME, &format!("exchange|{instance}|{}", head["index"]),
         ));
-        let reward = reward_candidates(pkg, &current, tier, 1, &mut rng)?
+        let unavailable = unavailable(state, &detail, &current, THEME);
+        let reward = reward_candidates(pkg, &current, &unavailable, tier, 1, &mut rng)?
             .into_iter().next().or_bad_request("当前没有可交换的同档收藏品")?;
         let option = format!("choice_ro4_sacrifice1_{}", tier + 2);
         let scene = format!("scene_ro4_sacrifice1_{}", tier);
@@ -528,11 +524,12 @@ pub(in crate::rlv2) fn resolve_exchange(
 pub(in crate::rlv2) fn reward_candidates(
     pkg: &Package,
     current: &Value,
+    unavailable: &BTreeSet<&str>,
     tier: i64,
     count: usize,
     rng: &mut SeededRng,
 ) -> RuleResult<Vec<Value>> {
-    let mut candidates = relic_candidates(pkg, current, tier..=tier)?;
+    let mut candidates = relic_candidates(pkg, unavailable, tier..=tier)?;
     let mut items = Vec::new();
     for _ in 0..count.min(candidates.len()) {
         let index = super::super::rogue_4_challenge::choose_relic(pkg, current, &candidates, rng);
@@ -541,54 +538,46 @@ pub(in crate::rlv2) fn reward_candidates(
     Ok(items)
 }
 
-pub(in crate::rlv2) fn relic_upgrade(id: &str) -> Option<(&'static str, &'static str)> {
-    match id {
-        "rogue_4_relic_res_8" => Some(("BATTLE_SHOP", "node_update_9")),
-        "rogue_4_relic_res_9" => Some(("ALCHEMY", "node_update_12")),
-        "rogue_4_relic_res_16" => Some(("ALCHEMY", "node_update_14")),
-        _ => None,
+pub(in crate::rlv2) fn ordinary_relic(id: &str) -> bool {
+    // PRTS《想象实体图鉴》列有指定事件、分队、结局、诡谲断章或难度的专属来源。
+    match id.strip_prefix("rogue_4_relic_") {
+        Some("legacy_171" | "legacy_187" | "fight_23" | "fight_29" | "explore_2"
+            | "explore_3" | "explore_5" | "explore_6" | "explore_7" | "explore_8") => false,
+        Some(suffix) => !suffix.starts_with("final_")
+            && !suffix.starts_with("encounter_") && !suffix.starts_with("curse_"),
+        None => false,
     }
 }
 
 pub(in crate::rlv2) fn relic_candidates<'a>(
     pkg: &'a Package,
-    current: &Value,
+    unavailable: &BTreeSet<&str>,
     rarities: std::ops::RangeInclusive<i64>,
 ) -> RuleResult<Vec<&'a str>> {
     let detail = pkg.rogue_detail(THEME).or_bad_request("缺少萨卡兹主题数据")?;
     let rows = detail.list("Items").or_bad_request("缺少主题物品表")?;
     Ok(dtnext_data::record::key_values(Some(rows))
         .filter_map(|(id, item)| {
-            (item.i64("Type") == Some(9)
+            (content::item_type_name(&item) == Some("RELIC")
                 && item.i64("Rarity").is_some_and(|rarity| rarities.contains(&rarity))
-                && !id.starts_with("rogue_4_relic_final_")
-                && !id.starts_with("rogue_4_relic_encounter_")
-                && super::super::content::base_relic_id(pkg, THEME, id) == id
-                && !super::super::content::has_relic_family(pkg, current, id)
-                && relic_upgrade(id).is_none_or(|(ty, upgrade)| {
-                    super::super::rogue_4_upgrade::unlocked(current, ty, upgrade)
-                }))
+                && !unavailable.contains(id)
+                && ordinary_relic(id))
             .then_some(id)
         })
         .collect())
 }
 
-fn alchemy_tier(pkg: &Package, recipe: &Record<'_>) -> RuleResult<(&'static str, i64)> {
-    let tier = recipe.enum_name("PoolRarity", "enum__Torappu_AlchemyPoolRarityType")
-        .or_bad_request("原包解读配方的池档无效")?;
-    // Pool classes and item rarity are different native enums.
-    let name = match tier {
-        "NORMAL" => "NORMAL",
-        "RARE" => "RARE",
-        "SUPER_RARE" => "SUPER_RARE",
-        _ => return Err(RuleError::bad_request("原包解读配方没有有效的收藏品池档")),
-    };
-    let rarity = pkg.enum_value("enum__Torappu_RoguelikeGameItemRarity", name)
-        .or_bad_request("原包缺少收藏品稀有度枚举")?;
-    Ok((name, rarity))
+fn alchemy_tier(recipe: &Record<'_>) -> RuleResult<AlchemyPool> {
+    match recipe.enum_name("PoolRarity", "enum__Torappu_AlchemyPoolRarityType") {
+        Some("NORMAL") => Ok(AlchemyPool::Ordinary),
+        Some("RARE") => Ok(AlchemyPool::Advanced),
+        Some("SUPER_RARE") => Ok(AlchemyPool::Rare),
+        _ => Err(RuleError::bad_request("原包解读配方没有有效的收藏品池档")),
+    }
 }
 
 fn alchemy_items(
+    state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
     slots: [&Value; 2],
@@ -657,18 +646,15 @@ fn alchemy_items(
     )?;
     use super::super::rogue_4_weights;
     let relic_plan = if relic > 0.0 {
-        let (pool, rarity) = alchemy_tier(pkg, &recipe)?;
+        let pool = alchemy_tier(&recipe)?;
         let wants_two = recipe.list("FragmentTypeList")
             .is_some_and(|kinds| kinds.i64(0) == Some(WISH) && kinds.i64(1) == Some(WISH));
         let count = if wants_two { 2 } else { 1 };
-        let normal = relic_candidates(pkg, current, rarity..=rarity)?;
-        rogue_4_weights::require_alchemy_relics(pkg, current, &normal, pool, false, count)?;
+        let unavailable = unavailable(state, &detail, current, THEME);
+        let eligible = relic_candidates(pkg, &unavailable, 2..=4)?;
+        let normal = rogue_4_weights::alchemy_candidates(pkg, &eligible, pool, count)?;
         let special = if super::super::rogue_4_upgrade::unlocked(current, "ALCHEMY", "node_update_11") {
-            let rarity = pkg.enum_value("enum__Torappu_RoguelikeGameItemRarity", "SUPER_RARE")
-                .or_bad_request("原包缺少贵重收藏品稀有度")?;
-            let candidates = relic_candidates(pkg, current, rarity..=rarity)?;
-            rogue_4_weights::require_alchemy_relics(pkg, current, &candidates, pool, true, 2)?;
-            Some(candidates)
+            Some(rogue_4_weights::alchemy_candidates(pkg, &eligible, AlchemyPool::Ssr, 2)?)
         } else {
             None
         };
@@ -689,17 +675,17 @@ fn alchemy_items(
         let (pool, regular_count, normal, special) = relic_plan
             .or_bad_request("本次解读抽到原包缺少的收藏品池；未扣除思绪")?;
         let improved = super::super::rogue_4_upgrade::unlocked(current, "ALCHEMY", "node_update_15");
-        let (mut candidates, count, ssr) = match special {
-            Some(candidates) if rng_below(rng, 100) < if improved { 25 } else { 10 } => (candidates, 2, true),
-            _ => (normal, regular_count, false),
+        let (mut candidates, count, pool) = match special {
+            Some(candidates) if rng_below(rng, 100) < if improved { 25 } else { 10 } => (candidates, 2, AlchemyPool::Ssr),
+            _ => (normal, regular_count, pool),
         };
         let mut items = Vec::with_capacity(count);
         for _ in 0..count {
-            let index = rogue_4_weights::alchemy_relic_index(pkg, current, &candidates, pool, ssr, rng)?;
+            let index = rogue_4_weights::alchemy_relic_index(pkg, current, &candidates, pool, rng)?;
             let id = super::super::content::effective_relic_id(pkg, current, candidates.remove(index));
             items.push(json!({"id":id,"count":1}));
         }
-        return Ok((items, ssr, false));
+        return Ok((items, pool == AlchemyPool::Ssr, false));
     }
     use super::super::economy::NativeResource;
     let (resource, count) = if roll < relic + shield {
@@ -773,7 +759,7 @@ fn alchemy_inner(
     let mut rng = SeededRng::new(crate::rlv2::random::keyed(
         state, &current, "alchemy", &format!("{source_event}|{event}|{}|{}", pair[0], pair[1]),
     ));
-    let (items, ssr, failed) = alchemy_items(pkg, &current, slots, &mut rng)?;
+    let (items, ssr, failed) = alchemy_items(state, pkg, &current, slots, &mut rng)?;
     consume(&mut current, [first.as_str(), second.as_str()]);
     let extra = pkg.rogue_detail(THEME)
         .and_then(|detail| super::super::economy::NativeResource::Gold.id(&detail))
@@ -1002,6 +988,7 @@ pub(in crate::rlv2) fn battle_exp(stage: &str) -> i64 {
 pub(in crate::rlv2) fn battle_rewards(
     state: &mut PlayerState,
     pkg: &Package,
+    detail: &Record<'_>,
     current: &Value,
     battle_id: &str,
     node_type: i64,
@@ -1041,9 +1028,10 @@ pub(in crate::rlv2) fn battle_rewards(
     {
         tiers.push(2);
     }
+    let unavailable = unavailable(state, detail, current, THEME);
     let mut items = Vec::new();
     for tier in tiers {
-        let mut eligible = relic_candidates(pkg, current, tier..=tier)?;
+        let mut eligible = relic_candidates(pkg, &unavailable, tier..=tier)?;
         eligible.retain(|id| !items.iter().any(|item: &Value| item["id"] == *id));
         if !eligible.is_empty() {
             let index = super::super::rogue_4_weights::battle_relic_index(pkg, current, &eligible, &mut rng)?;
@@ -1054,7 +1042,9 @@ pub(in crate::rlv2) fn battle_rewards(
         rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
     }
     if !draw {
-        rewards = super::super::rogue_4_relics::battle_drops(state, pkg, current, battle_id, node_type, outcome, perfect, rewards)?;
+        rewards = super::super::rogue_4_relics::battle_drops(
+            state, pkg, current, &unavailable, battle_id, node_type, outcome, perfect, rewards,
+        )?;
         for _ in 0..extra_fragments {
             let Some(id) = super::super::rogue_4_weights::battle_fragment(pkg, current, &mut rng) else { break; };
             rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":id,"count":1,"sub":0}]}));

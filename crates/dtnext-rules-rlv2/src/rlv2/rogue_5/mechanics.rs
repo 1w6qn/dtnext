@@ -528,31 +528,31 @@ pub(in crate::rlv2) fn settle_stele(
     Ok(())
 }
 
+pub(in crate::rlv2) fn relic_key(id: &str) -> Option<(&str, usize)> {
+    let (group, n) = id.strip_prefix("rogue_5_relic_")?.rsplit_once('_')?;
+    Some((group, n.parse().ok()?))
+}
+
+// 指定事件和固定陈列另行投放，不占商店或关卡的随机名额。
+pub(in crate::rlv2) fn fixed_relic(id: &str) -> bool {
+    matches!(id, WHISTLE | TOWER | rogue_5_copper::relic_exchange::UPGRADED_LOCK)
+        || matches!(relic_key(id),
+            Some(("legacy", 87) | ("fight", 18) | ("farmer", 3 | 4) | ("explore", 5 | 10..=12)
+                | ("richg", 1) | ("cardg", 1 | 2) | ("res", 2) | ("custog", 1..=12)))
+}
+
+pub(in crate::rlv2) fn reserved_for_shop(id: &str) -> bool {
+    matches!(relic_key(id), Some(("legacy", 1..=9 | 12 | 151) | ("return", 23..=29)))
+}
+
 pub(in crate::rlv2) fn relic_pool(
-    state: &mut PlayerState,
-    detail: &Record<'_>,
-    current: &Value,
-    rare: bool,
+    state: &mut PlayerState, detail: &Record<'_>, current: &Value, rare: bool,
 ) -> Vec<String> {
-    let archive = state.get(&["rlv2", "outer", THEME, "collect", "relic"]).unwrap_or_default();
-    let held: BTreeSet<_> = current["inventory"]["relic"].as_object().into_iter()
-        .flat_map(|items| items.values().filter_map(|item| item["id"].as_str()))
-        .collect();
-    dtnext_data::record::key_values(detail.list("Items"))
-        .filter(|(id, row)| {
-            row.i64("Type") == Some(9)
-                && row.i64("Rarity").is_some_and(|r| r >= if rare { 3 } else { 2 })
-                && !held.contains(*id)
-                && !matches!(*id, TOWER | rogue_5_copper::relic_exchange::UPGRADED_LOCK)
-                && id.starts_with("rogue_5_")
-                && !id.contains("_boss_")
-                && !id.starts_with("rogue_5_relic_final_")
-                && !id.starts_with("rogue_5_relic_explore_")
-                && (row.str("UnlockCondDesc").is_none_or(|desc| desc.trim().is_empty())
-                    || archive[*id]["state"].i64_or_zero() >= 1)
-        })
-        .map(|(id, _)| id.to_owned())
-        .collect()
+    let mut pool = crate::rlv2::archive::relics::pool(state, detail, current, THEME);
+    if rare {
+        pool.retain(|id| detail.dict_record("Items", id).and_then(|row| row.i64("Rarity")).is_some_and(|rarity| rarity >= 3));
+    }
+    pool
 }
 
 pub(in crate::rlv2) fn pick_relics(
@@ -776,6 +776,22 @@ pub(in crate::rlv2) fn sky_shop(
     Ok(shop)
 }
 
+// PRTS《珍玩集册》按稀有度列出易与基础生命价，单独标价的藏品优先。
+fn sky_relic_price(detail: &Record<'_>, id: &str) -> RuleResult<i64> {
+    let item = detail.dict_record("Items", id).or_internal("易与收藏品缺少物品定义")?;
+    match id {
+        TOWER | "rogue_5_relic_legacy_12" => Ok(1),
+        "rogue_5_relic_legacy_158" | "rogue_5_relic_legacy_159" => Ok(2),
+        "rogue_5_relic_return_27" | "rogue_5_relic_return_28" | "rogue_5_relic_return_29" => Ok(0),
+        _ => match item.require_i64("Rarity")? {
+            2 => Ok(3),
+            3 => Ok(4),
+            4 => Ok(5),
+            _ => Err(RuleError::internal("易与收藏品稀有度无对应生命价")),
+        },
+    }
+}
+
 pub(in crate::rlv2) fn sky_shop_stock(
     state: &mut PlayerState,
     pkg: &Package,
@@ -818,19 +834,36 @@ pub(in crate::rlv2) fn sky_shop_stock(
             "priceCount": price, "origCost": price, "displayPriceChg": false
         })
     };
+    let locked = crate::rlv2::archive::relics::unavailable(state, detail, current, THEME);
     if first {
-        if ended(state, "any") && !has_relic(current, BOX) {
-            goods.push(good("g_final", BOX, 5));
+        if !locked.contains(BOX) {
+            goods.push(good("g_final", BOX, sky_relic_price(detail, BOX)?));
         }
-        if !has_relic(current, TOWER) {
-            goods.push(good("g_tower", TOWER, 3));
+        if !locked.contains(TOWER) {
+            goods.push(good("g_tower", TOWER, sky_relic_price(detail, TOWER)?));
         }
     }
     if let Some(item) = shop["goods"].array_items()
         .filter_map(|row| row["itemId"].as_str())
-        .find(|id| id.contains("_relic_") && !id.contains("_final_") && !has_relic(current, id))
+        .find(|id| id.starts_with("rogue_5_relic_") && !locked.contains(id))
     {
-        goods.push(good("g_relic", item, 3));
+        // 易与抽到国王、魔王、之手时，同系列尚可出售的藏品一起陈列。
+        let series = match relic_key(item) {
+            Some(("return", 23..=26)) => Some(23..=26),
+            Some(("return", 27..=29)) => Some(27..=29),
+            Some(("return", 30..=35)) => Some(30..=35),
+            _ => None,
+        };
+        if let Some(series) = series {
+            for n in series {
+                let id = format!("rogue_5_relic_return_{n}");
+                if !locked.contains(id.as_str()) {
+                    goods.push(good(&format!("g_relic_{n}"), &id, sky_relic_price(detail, &id)?));
+                }
+            }
+        } else {
+            goods.push(good("g_relic", item, sky_relic_price(detail, item)?));
+        }
     }
     let stock_seed = format!("sky-shop|{zone}|{node}|{}", round + 1);
     let mut rng = SeededRng::new(random::keyed(state, current, THEME, &stock_seed));
@@ -842,8 +875,8 @@ pub(in crate::rlv2) fn sky_shop_stock(
         goods.push(good("g_ticket", &ticket, 2));
     }
     let coin_seed = random::keyed(state, current, "shop-copper", &stock_seed);
-    if let Some((coin, _)) = super::super::rogue_5_copper::stock_coin(detail, coin_seed, false) {
-        goods.push(good("g_copper", &coin, 3));
+    if let Some((coin, price)) = super::super::rogue_5_copper::stock_coin(pkg, current, coin_seed, true) {
+        goods.push(good("g_copper", &coin, price));
     }
     // PRTS《岁的界园志异》只注明易与概率出售票券，690cf020 未提供概率。
     if rng_chance(&mut rng, 0.5) {
@@ -913,6 +946,10 @@ pub(in crate::rlv2) fn expedition_choice(
             let hp = player["property"]["hp"]["current"].i64_or_zero();
             RuleError::reject_if(hp <= cost, "目标生命不足")?;
             player["property"]["hp"]["current"] = json!(hp - cost);
+            collection::nonbattle_hp_loss(state, THEME, cost);
+            if super::combat::record_hp_cost(pkg, &mut current, cost) {
+                state.save_part("inventory", &current["inventory"])?;
+            }
         }
         current["troop"]["expedition"].as_array_mut().or_internal("先行一步队列无效")?
             .push(json!(inst));
@@ -1202,6 +1239,10 @@ pub(in crate::rlv2) fn battle_report(pkg: &Package, report: &Value, matched_batt
     for (key, count) in crate::rlv2::battle::facts::extra_events(report).filter_map(|(key, value)| {
         value.as_i64().filter(|count| *count > 0).map(|count| (key, count.min(1_000)))
     }) {
+        if let Some((SUI_BODY, Some(ratio))) = dtnext_rules_core::battle_stats::hp_ratio(key) {
+            facts.body_hp = Some(facts.body_hp.map_or(ratio, |old| old.min(ratio)));
+            continue;
+        }
         let mut parts = key.split(',');
         match (
             parts.next(),
@@ -1218,13 +1259,6 @@ pub(in crate::rlv2) fn battle_report(pkg: &Package, report: &Value, matched_batt
                 None,
             ) => {
                 facts.body_defeated = true;
-            }
-            (Some("ATTRIBUTE"), Some(SUI_BODY), Some("HP_RATIO"), Some(ratio), None) => {
-                if let Ok(ratio) = ratio.parse::<f64>() {
-                    if (0.0..=1.0).contains(&ratio) {
-                        facts.body_hp = Some(facts.body_hp.map_or(ratio, |old| old.min(ratio)));
-                    }
-                }
             }
             (Some("SIMPLE"), Some(id), Some(event), None, None)
                 if super::super::rogue_5_combat::record_battle_loot(&mut facts, traps, id, event, count) => {}

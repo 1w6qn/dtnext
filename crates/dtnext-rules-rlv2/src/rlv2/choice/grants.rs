@@ -17,13 +17,7 @@ impl SceneChoice<'_> {
         } else if let Some(rewards) = safe_house
             .or_else(|| rewards::encounter_fixed_rewards(self.id))
             .or_else(|| {
-                rewards::exchange_reward(
-                    draft.state,
-                    self.detail,
-                    &draft.current,
-                    self.id,
-                    self.now,
-                )
+                rewards::exchange_reward(draft.state, self.detail, &draft.current, self.id)
             })
         {
             rewards
@@ -37,7 +31,6 @@ impl SceneChoice<'_> {
         } else {
             choice_deterministic_items(
                 draft.state,
-                self.pkg,
                 &draft.current,
                 &draft.player,
                 self.theme,
@@ -45,14 +38,12 @@ impl SceneChoice<'_> {
                 &self.row,
                 self.id,
                 previewed_rewards,
-                self.now,
                 self.pool,
             )?
         };
         if self.theme == "rogue_2" {
             rewards::add_commission_rewards(
                 draft.state,
-                self.pkg,
                 self.detail,
                 &draft.current,
                 self.id,
@@ -82,16 +73,9 @@ impl SceneChoice<'_> {
             && self.row.func_icon.ends_with("_unknown");
         if random_support {
             // 内容包未提供开局支援的随机收藏品池。
-            let pool = self.rules.relics.pool(
-                draft.state,
-                self.pkg,
-                self.detail,
-                &draft.current,
-                self.theme,
-                "relic",
-                self.now,
-                rewards::PoolPhase::Support,
-            )?;
+            let pool = rewards::pool(
+                draft.state, self.detail, &draft.current, self.theme, "relic",
+            );
             if !pool.is_empty() {
                 let mut rng =
                     SeededRng::new(crate::rlv2::random::keyed(

@@ -39,9 +39,7 @@ impl SavePartition<'_> {
                 &mut value["current"],
             )
             .map_err(|e| Invalid(e.to_string()))?;
-            staged
-                .import_partition_with_delta(key, value)
-                .map_err(storage)?;
+            import_edited_partition(&mut staged, key, value)?;
         }
         if let Some(action) = &run_action {
             dtnext_rules::rlv2::edit::apply(&mut staged, pkg, at, action)

@@ -46,10 +46,6 @@ pub mod battle {
             })
         }
 
-        pub(crate) fn is_retro(&self) -> bool {
-            self.group == RETRO
-        }
-
         pub(crate) fn adjust_drops(&self, round: DropRound<'_>, drops: &mut Drops) {
             crate::activities::shared::sidestory::battle::clear_currency(
                 &mut drops.first, &mut drops.normal, |id| compass_group(id).is_some(),
@@ -108,6 +104,7 @@ pub mod battle {
                     activity_id: group.id,
                     stage_id: battle.stage,
                     complete_state: battle.rank,
+                    runs: battle.runs,
                     is_practice: false,
                     enemy_stats: &battle.stats["enemyStats"],
                     extra_info: &battle.stats["extraBattleInfo"],
@@ -463,6 +460,7 @@ pub(crate) mod mission_rules {
         pub activity_id: &'a str,
         pub stage_id: &'a str,
         pub complete_state: i64,
+        pub runs: i64,
         pub is_practice: bool,
         pub enemy_stats: &'a Value,
         pub extra_info: &'a Value,
@@ -558,7 +556,7 @@ pub(crate) mod mission_rules {
             } else {
                 current.saturating_add(advance(&meta))
             };
-            touched += usize::from(write_node(state, &meta, MISSION_STATE_ACTIVE, target, value)?);
+            touched += usize::from(set_node(state, &meta, MISSION_STATE_ACTIVE, target, value)?);
         }
         Ok(touched)
     }
@@ -604,10 +602,12 @@ pub(crate) mod mission_rules {
         let reaches = |index| param(index).parse().is_ok_and(|gate: i64| ctx.complete_state >= gate);
         let stage_matches = |index| param(index).split('^').any(|stage| stage == ctx.stage_id);
         match (meta.template.as_str(), param(0)) {
-            ("CompleteStageAct", "0") => i64::from(stage_matches(1)),
-            ("CompleteStageAct", "1") => i64::from(stage_matches(1) && reaches(3)),
+            ("CompleteStageAct", _) if stage_clear::matches_clear(meta, ctx.stage_id, ctx.complete_state) => {
+                ctx.runs
+            }
             ("StageWithCondition", "0") if stage_matches(1) => {
                 dtnext_rules_core::battle_stats::enemy_total(ctx.enemy_stats, "killed", |id| id == param(2))
+                    .saturating_mul(ctx.runs)
             }
             ("CompleteStageCondition", _) => i64::from(stage_records::battle_threshold(
                 meta, ctx.stage_id, ctx.complete_state, ctx.extra_info, ctx.enemy_stats,

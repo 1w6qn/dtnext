@@ -6,7 +6,6 @@ use super::{
     parse_percent_values, room_product_family, ControlSkills, GroupMaxima, CONTROL_MOOD_COST_PREFIX,
 };
 use crate::building_skills::{buff_group_key, ActiveBuff};
-use crate::mood::{keyword_text, parse_vup_values};
 
 #[derive(Default)]
 pub(super) struct Production {
@@ -57,14 +56,10 @@ impl Production {
     }
 
     fn record_power(&mut self, skills: &ControlSkills<'_>, desc: &str) {
-        let Some(name) = keyword_text(desc) else {
-            return;
-        };
-        if skills.room_has_operator("POWER", name) {
-            if let Some(count) = parse_vup_values(desc).first() {
-                self.extra_power_facilities = self.extra_power_facilities.max(*count as i64);
-            }
-        }
+        let extra = crate::room_speed::control_power_bonus(desc, |name| {
+            skills.room_has_operator("POWER", name)
+        });
+        self.extra_power_facilities = self.extra_power_facilities.max(extra);
     }
 }
 
@@ -75,6 +70,7 @@ impl ControlSkills<'_> {
         local_trade_threshold: bool,
     ) -> Production {
         let mut best = BTreeMap::<&'static str, GroupMaxima<'_>>::new();
+        let mut exclusive = BTreeMap::<(&'static str, i64), f64>::new();
         let mut production = Production::default();
         for (holder, _) in self.members {
             for buff in active.get(holder).into_iter().flatten() {
@@ -94,11 +90,22 @@ impl ControlSkills<'_> {
                 } else if self.current_scope && id.starts_with("control_pow_bot") {
                     production.record_power(self, desc);
                 } else if let Some((target, value)) = self.coefficient(buff, *holder) {
-                    best.entry(target)
-                        .or_default()
-                        .record(buff_group_key(id), value);
+                    if desc.contains("同种效果取最高") {
+                        // 同一持有者的条件追加先与基础值合并，再与其他持有者比较。
+                        *exclusive.entry((target, *holder)).or_default() += value;
+                    } else {
+                        let target = if buff.family().is("control_meeting&ord") {
+                            "MEETING_SPECIAL"
+                        } else {
+                            target
+                        };
+                        best.entry(target).or_default().record(buff_group_key(id), value);
+                    }
                 }
             }
+        }
+        for ((target, _), value) in exclusive {
+            best.entry(target).or_default().record(target, value);
         }
         for (target, groups) in best {
             production.speeds.insert(target, groups.total());

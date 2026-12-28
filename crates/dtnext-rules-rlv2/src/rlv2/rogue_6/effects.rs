@@ -175,21 +175,24 @@ pub(crate) struct PolicyImpact {
 }
 
 impl PolicyImpact {
-    /// 只改 `current.player.property`；自然物估价由零件模块应用，不计入源石锭。
-    pub(crate) fn apply_to_property(&self, property: &mut Value) {
-        fn debit(property: &mut Value, path: &str, loss: i64, floor: i64) {
+    /// 返回实际扣掉的目标生命。自然物估价由零件模块应用。
+    pub(crate) fn apply_to_property(&self, property: &mut Value) -> i64 {
+        fn debit(property: &mut Value, path: &str, loss: i64, floor: i64) -> i64 {
             if loss <= 0 {
-                return;
+                return 0;
             }
             if let Some(value) = property.pointer_mut(path) {
                 if let Some(before) = value.as_i64().filter(|before| *before > floor) {
-                    *value = json!(before.saturating_sub(loss).max(floor));
+                    let paid = loss.min(before - floor);
+                    *value = json!(before - paid);
+                    return paid;
                 }
             }
+            0
         }
         debit(property, "/gold", self.gold_loss, 0);
         debit(property, "/shield", self.shield_loss, 0);
-        debit(property, "/hp/current", self.hp_loss, 1);
+        debit(property, "/hp/current", self.hp_loss, 1)
     }
 }
 

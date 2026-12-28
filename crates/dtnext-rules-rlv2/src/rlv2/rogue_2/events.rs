@@ -53,7 +53,7 @@ pub(in crate::rlv2) fn royal_roll(
                 .or_bad_request("原包缺少诸王不再的成功场景")?;
             let next = scene.str("Id").filter(|id| *id == advertised_next)
                 .or_bad_request("诸王不再的成功场景编号不符")?;
-            let mut royal = super::super::rogue_2_archive::pool(state, pkg, detail, current, "relic");
+            let mut royal = crate::rlv2::archive::relics::pool(state, detail, current, THEME);
             let config = config.filter(|_| pkg.allows_custom_rlv2_rules());
             royal.retain(|id| royal_relic(pkg, id)
                 && config.and_then(|cfg| cfg.weight(PoolKind::ItemRelic, id)) != Some(0));
@@ -472,7 +472,7 @@ pub(in crate::rlv2) fn resolve_exchange(
         let offered = current["inventory"]["relic"][inst]["id"].str_or_empty();
         let rarity = exchange_rarity(&detail, offered).or_bad_request("该收藏品不可交换")?;
         let pool_config = active_pool_config(&mut candidate, THEME)?;
-        let all = super::super::rogue_2_archive::pool(&mut candidate, pkg, &detail, &current, "relic");
+        let all = crate::rlv2::archive::relics::pool(&mut candidate, &detail, &current, THEME);
         let pool: Vec<_> = all
             .into_iter()
             .filter(|id| {
@@ -608,7 +608,6 @@ pub(in crate::rlv2) fn confirm_return(
         {
             recruit::project_direct_upgrade(&source, operator);
             run_counter_add(state, &["upgradeChar"], 1);
-            run_counter_add(state, &["caerulaUpgrades"], 1);
             // PRTS《水月与深蓝之树》地区委托：归队进阶计入探索统计，但不推进「传授经验」。
         }
     }

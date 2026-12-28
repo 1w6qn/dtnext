@@ -170,12 +170,6 @@ pub(super) fn increment(state: &mut PlayerState, path: &[&str]) -> RuleResult {
     Ok(())
 }
 
-pub(super) fn claimed_milestones(state: &mut PlayerState, path: &[&str]) -> RuleResult<Vec<String>> {
-    let claimed = some_or!(state.get(path), return Ok(Vec::new()));
-    serde_json::from_value(claimed)
-        .map_err(|_| RuleError::internal("促融共竞里程碑领取记录无效"))
-}
-
 pub(super) fn grant_first_clear(
     state: &mut PlayerState,
     package: &Package,

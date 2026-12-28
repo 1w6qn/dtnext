@@ -9,7 +9,6 @@ mod activity {
     use dtnext_rules_core::activity::retro;
     use dtnext_state::{DungeonStageEntry, DungeonStageField};
     use dtnext_rules_core::squad::squad_char_stats;
-    use dtnext_rules_core::stage::resolve_stage;
     use super::super::stage::ap_protect_period;
     use super::{
         BattleStartOptions, FrozenActivities, ObsidianBattleEntry, StandardBattleStage, StartWrites,
@@ -17,33 +16,13 @@ mod activity {
     };
     use crate::act20side::{self, battle as cart};
     use crate::act3d0::battle as obsidian;
-    use crate::act46side::battle as snow_mountain;
-    use crate::activities::shared::sidestory::SideStory;
-    use crate::activities::shared::stages::{resolve_player_stage_at, stage_from_record, stage_record_at};
+    use crate::activities::shared::stages::resolve_player_stage_at;
     use crate::activity_checkin::year5;
     use crate::ext::ext_set;
-
-    pub(super) fn quest_record<'a>(
-        package: &'a Package,
-        stage: &str,
-        now: i64,
-        is_retro: bool,
-    ) -> Option<Record<'a>> {
-        if is_retro && crate::act9d0::uses_shared_stages(package, stage) {
-            package.retro_stage(stage)
-        } else {
-            stage_record_at(package, stage, now)
-        }
-    }
 
     pub(super) fn predefined_squad(stage: &str, record: &Record<'_>) -> bool {
         record.bool("IsPredefined") == Some(true)
             || (!crate::act11d0::stage_belongs(stage) && record.bool("IsHardPredefined") == Some(true))
-    }
-
-    pub(super) fn retro_allowed(requested: &str) -> bool {
-        !crate::act32side::stage_belongs(requested)
-            && SideStory::for_stage(requested).is_none_or(|story| story.allow_retro)
     }
 
     pub(super) struct Entry {
@@ -62,26 +41,13 @@ mod activity {
             options: &BattleStartOptions<'_>,
             interlock_stage: Option<StandardBattleStage>,
         ) -> RuleResult<Option<(StandardBattleStage, Self)>> {
-            if options.is_retro
-                && snow_mountain::stage_belongs(requested)
-                && !snow_mountain::retro_stage(package, requested, now)
-            {
+            let archived = retro::stage_archive(package, requested, now).is_some();
+            if options.is_retro && !archived {
                 return Ok(None);
             }
-            let act9d0_retro = crate::act9d0::uses_shared_stages(package, requested)
-                && (options.is_retro || crate::act9d0::retro_stage(package, requested, now));
+            let act9d0_retro = archived && crate::act9d0::uses_shared_stages(package, requested);
             let resolved = if let Some(stage) = interlock_stage {
                 Some((stage, None))
-            } else if act9d0_retro {
-                crate::act9d0::retro_stage(package, requested, now)
-                    .then(|| crate::act9d0::retro_id(package, requested, now))
-                    .flatten()
-                    .filter(|id| retro::block_open(state, id))
-                    .and_then(|_| package.retro_stage(requested))
-                    .and_then(|row| stage_from_record(package, requested, &row, now))
-                    .map(|stage| (stage, None))
-            } else if crate::act17side::is_stage(requested) {
-                resolve_stage(package, requested).map(|stage| (stage, None))
             } else {
                 resolve_player_stage_at(state, package, requested, now)
             };
@@ -165,16 +131,6 @@ mod activity {
         }
     }
 
-    pub(super) fn stage_available(
-        state: &mut PlayerState,
-        package: &Package,
-        now: i64,
-        stage: &StandardBattleStage,
-    ) -> bool {
-        crate::act13side::stage_available(state, package, now, &stage.stage_id) != Some(false)
-            && crate::open_server::v3::resource_zone_available(state, package, &stage.zone_id, now)
-    }
-
     pub(super) fn squad_allowed(
         state: &mut PlayerState,
         requested: &str,
@@ -193,8 +149,6 @@ mod activity {
 
     pub(super) struct ApProtection {
         pub(super) in_period: bool,
-        pub(super) waive_cost: bool,
-        pub(super) mark_protected: bool,
         pub(super) fail_return: i64,
     }
 
@@ -205,24 +159,16 @@ mod activity {
         entry: &DungeonStageEntry<'_>,
     ) -> ApProtection {
         let in_year5_chapter = stage.zone_id == year5::ZONE_ID;
-        // EP14 再战激励只在未通关时标记保护，仍在开战时扣除理智。
         let in_period = ap_protect_period(package, &stage.zone_id, now)
-            && (!in_year5_chapter || !rank_passed(entry.get(DungeonStageField::State)));
-        let mainss = crate::mainss::is_stage(package, &stage.stage_id);
-        let full_first_fail_refund = mainss && in_period && !rank_passed(entry.get(DungeonStageField::State));
-        let fail_return = if full_first_fail_refund || (in_year5_chapter && in_period) {
+            && !rank_passed(entry.get(DungeonStageField::State));
+        let fail_return = if in_period {
             stage.ap_cost
         } else if in_year5_chapter {
             stage.ap_fail_return.min(stage.ap_cost.saturating_sub(1))
         } else {
             stage.ap_fail_return
         };
-        ApProtection {
-            in_period,
-            waive_cost: in_period && !in_year5_chapter && !mainss,
-            mark_protected: (in_period && !mainss) || full_first_fail_refund,
-            fail_return,
-        }
+        ApProtection { in_period, fail_return }
     }
 
     /// 基础凭证会覆盖 pendingBattle，护送任务和门票必须在它之后写入。
@@ -246,17 +192,19 @@ fn apply_start(
     stage_entry: Option<DungeonStageEntry<'_>>,
 ) -> RuleResult {
     if let Some(mut entry) = stage_entry {
-        stage_progress::apply_start(&mut entry);
-        if writes.is_practice {
-            let practice_times = entry.get(DungeonStageField::PracticeTimes).saturating_add(1);
-            entry.set(DungeonStageField::PracticeTimes, practice_times);
+        if !writes.stage.is_campaign() {
+            stage_progress::apply_start(&mut entry);
+            if writes.is_practice {
+                let practice_times = entry.get(DungeonStageField::PracticeTimes).saturating_add(1);
+                entry.set(DungeonStageField::PracticeTimes, practice_times);
+            }
+            state.put_dungeon_stage_entry(entry)?;
         }
-        state.put_dungeon_stage_entry(entry)?;
         ext_set(
             state,
             &["battle", LAST_BATTLE],
             json!({
-                "stageId": writes.stage_id,
+                "stageId": writes.stage.stage_id,
                 "battleId": writes.battle_id,
                 "ts": writes.ts,
                 "replayOrigin": archive::origin(Some(package)),
@@ -270,7 +218,7 @@ fn apply_start(
         &["battle", PENDING_BATTLE],
         json!({
             "entry": "standard",
-            "stageId": writes.stage_id,
+            "stageId": writes.stage.stage_id,
             "battleId": writes.battle_id,
             "isPractice": writes.is_practice,
             "apCharged": writes.ap_charged,
@@ -384,7 +332,7 @@ pub(super) fn quest_start(
         if stage.is_campaign() {
             return Ok(StandardBattleStartOutcome::rejected());
         }
-        let record = activity::quest_record(package, &stage.stage_id, now, options.is_retro);
+        let record = stage_record_at(package, &stage.stage_id, now);
         if let Some(record) = record {
             // 剧情关走独立结算；能否演习/代理由能力字段决定，不能从费用为零推断。
             if record.bool("IsStoryOnly") == Some(true)
@@ -394,7 +342,7 @@ pub(super) fn quest_start(
                 return Ok(StandardBattleStartOutcome::rejected());
             }
             let predefined = activity::predefined_squad(&stage.stage_id, &record);
-            if !standard_squad_valid(state, squad, predefined) {
+            if !standard_squad_valid(state, package, squad, predefined) {
                 return Ok(StandardBattleStartOutcome::rejected());
             }
         }
@@ -447,7 +395,7 @@ pub fn campaign_battle_start(
         || (options.is_replay
             && (record.bool("CanBattleReplay") != Some(true)
                 || load_battle_replay(state, stage_id).is_empty()))
-        || !standard_squad_valid(state, squad, predefined)
+        || !standard_squad_valid(state, package, squad, predefined)
     {
         return Ok(StandardBattleStartOutcome::rejected());
     }
@@ -471,12 +419,26 @@ pub fn campaign_battle_start(
 }
 
 pub(super) struct BattleFee {
-    no_cost: bool,
     in_ap_protect_period: bool,
     pub(super) ap_charged: i64,
     pub(super) ap_fail_return: i64,
     is_ap_protect: i64,
     ap_debit: i64,
+}
+
+impl BattleFee {
+    pub(super) fn include(
+        &mut self, state: &mut PlayerState, package: &Package, now: i64, linked: &[StandardBattleStage],
+    ) -> RuleResult {
+        for stage in linked {
+            let progress = state.dungeon_stage_entry_with_defaults(&stage.stage_id)?;
+            let fee = battle_fee(&progress, package, now, stage, false, ApMode::Standard, false);
+            self.ap_charged = self.ap_charged.checked_add(fee.ap_charged).or_internal("兼容环境理智消耗溢出")?;
+            self.ap_fail_return = self.ap_fail_return.checked_add(fee.ap_fail_return).or_internal("兼容环境理智返还溢出")?;
+            self.ap_debit = self.ap_charged;
+        }
+        Ok(())
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -486,44 +448,29 @@ pub(super) fn battle_fee(
     ap_mode: ApMode,
     is_interlock: bool,
 ) -> BattleFee {
-    let no_cost = entry.get(DungeonStageField::NoCostCount) == 1;
     let protection = activity::ap_protection(package, now, stage, entry);
     let in_ap_protect_period = protection.in_period;
-    let ap_protected = no_cost || protection.waive_cost || stage.ap_cost == 0 || use_practice_ticket;
-    let is_six_star_run = ap_mode == ApMode::SixStar;
-    let deferred_ap = matches!(ap_mode, ApMode::Sequential | ApMode::Multiple);
-    let ap_charged = if (ap_protected || is_six_star_run) && !deferred_ap { 0 } else { stage.ap_cost };
-    let mut ap_fail_return = if no_cost {
-        stage.ap_cost
-    } else if now >= policy::FREE_PRACTICE_AND_REFUND && !stage.is_campaign() && !is_interlock {
+    let shield = now < policy::FREE_PRACTICE_AND_REFUND && entry.get(DungeonStageField::NoCostCount) > 0;
+    let ap_charged = if use_practice_ticket || ap_mode == ApMode::SixStar { 0 } else { stage.ap_cost };
+    let is_ap_protect = i64::from(ap_charged > 0 && (shield || in_ap_protect_period));
+    let full_refund = now >= policy::FREE_PRACTICE_AND_REFUND && !stage.is_campaign() && !is_interlock;
+    let mut ap_fail_return = if shield || full_refund {
         ap_charged
     } else {
-        protection.fail_return
+        protection.fail_return.clamp(0, ap_charged)
     };
-    if stage.ap_cost == 0 || use_practice_ticket || is_six_star_run {
-        ap_fail_return = 0;
-    }
-    let is_ap_protect =
-        if (no_cost || protection.mark_protected)
-            && stage.ap_cost > 0 && !use_practice_ticket && !is_six_star_run {
-            1
-        } else {
-            0
-        };
-    let ap_debit = if ap_mode == ApMode::Multiple {
+    // 剿灭开战检查整关理智，提交战报后才按歼灭档位实扣。
+    let ap_debit = if stage.is_campaign() {
+        0
+    } else if ap_mode == ApMode::Multiple {
         ap_fail_return = ap_charged;
         0
     } else if ap_mode == ApMode::Sequential {
-        ap_fail_return = if is_ap_protect != 0 {
-            ap_charged
-        } else {
-            ap_fail_return.clamp(0, ap_charged)
-        };
         ap_charged - ap_fail_return
     } else {
         ap_charged
     };
-    BattleFee { no_cost, in_ap_protect_period, ap_charged, ap_fail_return, is_ap_protect, ap_debit }
+    BattleFee { in_ap_protect_period, ap_charged, ap_fail_return, is_ap_protect, ap_debit }
 }
 
 fn stage_start_squad_allowed(
@@ -560,7 +507,6 @@ fn battle_start_checked(
     let is_interlock = interlock_stage.is_some();
     let requested = stage_id.trim();
     if requested.is_empty()
-        || (options.is_retro && !activity::retro_allowed(requested))
         || (use_practice_ticket && options.is_replay)
     {
         return Ok(StandardBattleStartOutcome::rejected());
@@ -583,7 +529,7 @@ fn battle_start_checked(
             return Ok(StandardBattleStartOutcome::rejected());
         }
     }
-    if !activity::stage_available(state, package, now, &stage) {
+    if !crate::open_server::v3::resource_zone_available(state, package, &stage.zone_id, now) {
         return Ok(StandardBattleStartOutcome::rejected());
     }
     if !stage_conditions_satisfied(state, &stage.unlock_conditions) {
@@ -606,7 +552,7 @@ fn battle_start_checked(
         }
     }
     let practice_cost = if use_practice_ticket {
-        let Some(record) = activity::quest_record(package, &stage.stage_id, now, options.is_retro)
+        let Some(record) = stage_record_at(package, &stage.stage_id, now)
             .filter(|record| record.bool("CanPractice") == Some(true))
         else {
             return Ok(StandardBattleStartOutcome::rejected());
@@ -625,8 +571,31 @@ fn battle_start_checked(
     let is_six_star_run = ap_mode == ApMode::SixStar;
     let deferred_ap = matches!(ap_mode, ApMode::Sequential | ApMode::Multiple);
     let progress = state.dungeon_stage_entry_with_defaults(&stage.stage_id)?;
-    let BattleFee { no_cost, in_ap_protect_period, ap_charged, ap_fail_return, is_ap_protect, ap_debit } =
-        battle_fee(&progress, package, now, &stage, use_practice_ticket, ap_mode, is_interlock);
+    let permit = if !use_practice_ticket && !is_six_star_run && !is_interlock
+        && progress.get(DungeonStageField::HasBattleReplay) == 1
+    {
+        permit::quote(state, package, &stage, now)?
+    } else {
+        None
+    };
+    let mut fee = battle_fee(&progress, package, now, &stage, use_practice_ticket, ap_mode, is_interlock);
+    if permit.is_some() {
+        fee.ap_charged = 0;
+        fee.ap_fail_return = 0;
+        fee.ap_debit = 0;
+        fee.is_ap_protect = 0;
+    }
+    let linked = if ap_mode == ApMode::Standard && !use_practice_ticket && !options.is_replay
+        && !is_interlock && !stage.is_campaign() && addon_char_id.is_none()
+        && entry.obsidian_entry.is_none() && entry.escort_task.is_none()
+    {
+        let linked = compatibility::quote(state, package, &stage, now)?;
+        fee.include(state, package, now, linked.paid())?;
+        linked
+    } else {
+        compatibility::Links::default()
+    };
+    let BattleFee { in_ap_protect_period, ap_charged, ap_fail_return, is_ap_protect, ap_debit } = fee;
     if ap_charged > 0 && !stage.is_campaign() && ap_mode != ApMode::Multiple {
         policy::require_refund(package)?;
     }
@@ -639,7 +608,7 @@ fn battle_start_checked(
             policy::require_favor(package, COMPLETE_STATE)?;
         }
     }
-    if ap_charged > 0 && dtnext_rules_core::item::current_ap(state, Some(package), now) < stage.ap_cost {
+    if ap_charged > 0 && dtnext_rules_core::item::current_ap(state, Some(package), now) < ap_charged {
         return Ok(StandardBattleStartOutcome::rejected());
     }
     let activities = if is_six_star_run {
@@ -653,24 +622,15 @@ fn battle_start_checked(
     if deferred_ap && !continuous::debit_ap(state, Some(package), now, ap_debit)? {
         return Ok(StandardBattleStartOutcome::rejected());
     }
-    let compatibility = if ap_mode == ApMode::Standard && !use_practice_ticket && !options.is_replay
-        && !options.is_retro && !is_interlock && !stage.is_campaign() && addon_char_id.is_none()
-        && entry.obsidian_entry.is_none() && entry.escort_task.is_none()
-    {
-        compatibility::quote(state, package, &stage, now).filter(|quote| {
-            quote.supports_sync()
-                && stage_start_squad_allowed(state, package, &quote.lower.stage_id, squad)
-        })
-    } else { None };
     let login_time = dtnext_rules_core::report::login_time_of(state);
     apply_start(
         state,
         package,
         &StartWrites {
-            stage_id: &stage.stage_id,
+            stage: &stage,
             battle_id,
             is_practice: use_practice_ticket,
-            ap_charged,
+            ap_charged: if stage.is_campaign() { ap_debit } else { ap_charged },
             ap_fail_return,
             practice_cost,
             login_time,
@@ -684,15 +644,12 @@ fn battle_start_checked(
         if deferred_ap { 0 } else { ap_debit },
         (entry.escort_task.is_none() && !is_six_star_run).then_some(progress),
     )?;
-    if let Some(compatibility) = compatibility {
-        compatibility.freeze(state)?;
+    if let Some(permit) = permit {
+        permit.charge(state, now)?;
     }
+    compatibility::freeze(state, &linked)?;
     if is_six_star_run {
         ext_set(state, &["battle", PENDING_BATTLE, "sixStarSimulation"], json!(true))?;
-    }
-    if ap_mode == ApMode::Sequential && no_cost {
-        state.set_dungeon_stage(&stage.stage_id, DungeonStageField::NoCostCount, 0)?;
-        ext_set(state, &["battle", PENDING_BATTLE, "continuousApShield"], json!(true))?;
     }
     entry.save_setup(state, package, now, &stage.stage_id, options, activities)?;
     Ok(StandardBattleStartOutcome {

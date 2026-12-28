@@ -106,7 +106,9 @@ impl Route {
         for (i, &(id, target)) in floor.nodes.values().enumerate() {
             let to = &target["pos"];
             let edge = edges.iter().find(|e| e["x"] == to["x"] && e["y"] == to["y"]);
-            let vertical_unlock = to["x"] == pos["x"] && edge.is_some_and(|e| e["key"] == true);
+            let vertical_unlock = to["x"] == pos["x"]
+                && to["y"].as_i64().zip(pos["y"].as_i64()).is_some_and(|(a, b)| a.abs_diff(b) == 1)
+                && edge.is_some_and(|e| e["key"] == true);
             if (!vertical_unlock && to["x"].as_i64() != x.and_then(|x| x.checked_add(1))) || target.get("fts").is_some()
             {
                 continue;

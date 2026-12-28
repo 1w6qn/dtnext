@@ -33,6 +33,25 @@ mod battle {
         matches!(meta.ty.as_str(), "DAILY" | WEEKLY_MISSION_TYPE)
     }
 
+    fn any_stage(event: &mut MissionExecutor<'_>, rank: i64, runs: i64, kills: i64) -> RuleResult<usize> {
+        let mut touched = 0;
+        for (template, amount) in [
+            (MissionTemplate::CompleteStageAnyType, runs),
+            (MissionTemplate::EnemyKillInAnyStage, kills),
+        ] {
+            if amount > 0 {
+                touched += event.apply(template, |_, meta| {
+                    (rank >= int_or(param_at(meta, 2), 2)).then_some(Accumulate(amount))
+                })?;
+            }
+        }
+        Ok(touched)
+    }
+
+    pub(crate) fn on_campaign_sweep(state: &mut PlayerState, pkg: &Package, kills: i64) -> RuleResult<usize> {
+        any_stage(&mut MissionExecutor::new(state, pkg), dtnext_rules_core::stage::PASS_STATE, 1, kills)
+    }
+
     pub(crate) fn advance_battle(
         state: &mut PlayerState,
         pkg: &Package,
@@ -59,23 +78,22 @@ mod battle {
             return Ok(touched);
         }
 
-        // 代理指挥+只提交一场战报，日周常使用已经扣除接管、降档的成功场数。
-        let runs = |meta: &MissionDef| if periodic(meta) { ctx.complete_times.max(1) } else { 1 };
+        let runs = ctx.runs();
         if passed {
-            touched += event.apply(MissionTemplate::CompleteMainStage, |_, meta| {
-                (param_at(meta, 1) == ctx.stage_id).then_some(Accumulate(1))
+            touched += event.apply(MissionTemplate::CompleteMainStage, |state, meta| {
+                let required = param_at(meta, 1);
+                (required == ctx.stage_id
+                    || dtnext_rules_core::mission::mainline_stage_cleared(state, required))
+                    .then_some(Maximum(1))
             })?;
         }
         touched += event.apply(MissionTemplate::CompleteAnyStage, |_, meta| {
-            (meets_rank(meta) && contains_stage(meta, &ctx.stage_id))
-                .then_some(Accumulate(1))
+            (meets_rank(meta) && contains_stage(meta, &ctx.stage_id)).then_some(Maximum(1))
         })?;
-        touched += event.apply(MissionTemplate::CompleteStageAnyType, |_, meta| {
-            meets_rank(meta).then(|| Accumulate(runs(meta)))
-        })?;
+        touched += any_stage(&mut event, rank, runs, ctx.total_kills())?;
         for (template, hit) in [
             (MissionTemplate::StageWithAssistChar, passed && ctx.assist_friend),
-            (MissionTemplate::StageWithReplay, ctx.is_replay),
+            (MissionTemplate::StageWithReplay, passed && ctx.is_replay && !ctx.auto_replay_cancelled),
             (MissionTemplate::TakeOverReplay, ctx.auto_replay_cancelled),
             (MissionTemplate::CompleteCampaign, passed && ctx.campaign),
         ] {
@@ -89,7 +107,7 @@ mod battle {
             if periodic(meta) && meta.param.len() == 2 {
                 return (passed).then(|| {
                     let count = boss_kills.get_or_insert_with(&main_boss_kills);
-                    Accumulate(count.saturating_mul(runs(meta)))
+                    Accumulate(count.saturating_mul(runs))
                 });
             }
             // 两参数表示任意关，带关卡列表的变体只统计列表内的单场最高击杀。
@@ -98,10 +116,6 @@ mod battle {
         })?;
         touched += event.apply(MissionTemplate::BattleWithEnemyKill, |_, meta| {
             contains_stage(meta, &ctx.stage_id).then_some(Maximum(ctx.kills))
-        })?;
-        touched += event.apply(MissionTemplate::EnemyKillInAnyStage, |_, meta| {
-            meets_rank(meta)
-                .then(|| Accumulate(ctx.kills.saturating_mul(runs(meta))))
         })?;
         if passed {
             touched += unlock_ready_missions(state, pkg, rules)?;
@@ -127,7 +141,7 @@ use dtnext_rules_core::mission::{
 };
 pub use battle::on_cost_ap;
 use dtnext_rules_core::mission::{BattleMissionCtx, ensure_group_marker};
-pub(crate) use battle::advance_battle;
+pub(crate) use battle::{advance_battle, on_campaign_sweep};
 pub(crate) use claims::{
     claim_reward, confirm_group, confirm_standard, exchange_rewards, mark_group_claimed,
     mark_progress_claimed, ClaimReward, PeriodClaim, MISSION_CLAIM_RULE,
@@ -162,7 +176,7 @@ impl MissionRules {
 }
 
 // 本体迁入 tmpl 后，顶层仍可能保留切换职业前的副本。
-pub(super) fn operator_profiles(row: ObjectRow<'_>) -> impl Iterator<Item = ProfileRow<'_>> {
+pub(crate) fn operator_profiles(row: ObjectRow<'_>) -> impl Iterator<Item = ProfileRow<'_>> {
     let others = row.member("tmpl").into_iter()
         .flat_map(|templates| templates.entries())
         .filter_map(move |(id, _)| ProfileRow::template(row, id))
@@ -179,11 +193,9 @@ pub(super) fn has_specialization(row: ObjectRow<'_>, required: i64) -> bool {
 const NEWBIE_SUB_GROUP: &str = "sub_g_1";
 /// 特勤干员周任务桶名（独立于 MissionGroups 周期组，来自 SoCharMissionGroupInfo）。
 pub(super) const SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE: &str = "SPECIAL_OPERATOR_WEEKLY";
-/// 官服同一会话内连续同步时，名片的最后在线时间保持不变。
 const LAST_ONLINE_PATH: [&str; 2] = ["status", "lastOnlineTs"];
-/// 客户端战斗加密 key 字段：官服存档里恒等于 lastOnlineTs（登录时刻），会话内同步不推进。
 const PUSH_FLAGS_STATUS_PATH: [&str; 2] = ["pushFlags", "status"];
-// 实测会话内连续同步不刷新，隔夜重登刷新。60 秒沿用参考实现，官服阈值未知。
+// syncStatus 推进最后在线时间，连续在线期间保留会话标记。60 秒沿用参考实现，官服阈值未知。
 const SESSION_GAP_SECONDS: i64 = 60;
 
 fn group_tasks_claimed(state: &mut PlayerState, index: &MissionIndex, ids: &[String]) -> bool {
@@ -494,6 +506,7 @@ pub fn refresh_mission_period(state: &mut PlayerState, pkg: &Package, now: i64) 
         return Ok(touched + update_weekly_windows(state, pkg, now)?);
     };
     touched += reset.changed;
+    touched += crate::battle::permit::reset_day(state, now)?;
     // 旧包只证实有限次；换日后已存的昨日余次失效，不能补一个未知额度。
     if dtnext_rules_core::item::buy_ap_unlimited(pkg) == Some(false)
         && state.get_i64_or_zero(&["status", "buyApRemainTimes"]) > 0
@@ -518,7 +531,6 @@ pub fn refresh_mission_period(state: &mut PlayerState, pkg: &Package, now: i64) 
     Ok(touched + 1)
 }
 
-// 官服 lastRefreshTs 可早于 lastOnlineTs 和 pushFlags.status，后两者只在新会话更新。
 fn reset_periodic(
     state: &mut PlayerState, pkg: &Package, now: i64, owned_so: &HashSet<String>,
 ) -> RuleResult<usize> {

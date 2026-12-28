@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use dtnext_rules_core::character::{
-    char_profession, char_row, profession_from_mask, ProfileRow, CHARACTER_TABLE, CHARS_CONTAINER,
+    char_profession, char_row, profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER,
     CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::squad::{parse_slots, SlotOptions, SquadSlot};
+use dtnext_rules_core::squad::{parse_slots, selected_skill, SlotOptions, SquadSlot};
 use dtnext_state::ObjectRow;
 
 use super::{json_i64, json_str};
@@ -156,7 +156,9 @@ fn profile_id(operator: &Value) -> Option<&str> {
 }
 
 fn capture_operator(operator: ObjectRow<'_>, slot: &SquadSlot) -> RuleResult<Value> {
-    let mut shared = profile(operator, &slot.options, slot.current_tmpl.is_none())?;
+    let form = slot.profile(operator).or_bad_request("危机合约 V2 未拥有该干员形态")?;
+    let base = if slot.current_tmpl.is_some() { operator } else { form.data };
+    let mut shared = profile(base, &slot.options, slot.current_tmpl.is_none())?;
     for field in [
         "charId",
         "mainSkillLvl",
@@ -174,29 +176,22 @@ fn capture_operator(operator: ObjectRow<'_>, slot: &SquadSlot) -> RuleResult<Val
     shared["favorPoint"] = favor_point.into();
 
     if let Some(id) = slot.current_tmpl.as_deref() {
-        let form =
-            ProfileRow::template(operator, id).or_bad_request("危机合约 V2 未拥有该干员形态")?;
         shared["tmpl"][id] = profile(form.data, slot.selected_options(), true)?;
         shared["currentTmpl"] = id.into();
-    } else if operator
-        .member("tmpl")
-        .and_then(|forms| forms.field_count())
-        .is_some_and(|n| n > 0)
-    {
-        return Err(RuleError::bad_request("危机合约 V2 缺少出战干员形态"));
     }
     Ok(shared)
 }
 
 fn profile(row: ObjectRow<'_>, options: &SlotOptions, validate: bool) -> RuleResult<Value> {
-    let skill = options.skill_index();
     let skills = match row.get_value("skills") {
         Some(Value::Array(skills)) => skills,
         _ => Vec::new(),
     };
-    if validate {
-        check_skill(&skills, skill)?;
-    }
+    let skill = if validate {
+        selected_skill(&skills, options.skill_index()).or_bad_request("危机合约 V2 所选技能未解锁")?
+    } else {
+        options.skill_index()
+    };
     let equip = row.get_value("equip").unwrap_or_else(|| json!({}));
     if validate {
         if let Some(id) = options.current_equip.as_deref() {
@@ -204,33 +199,16 @@ fn profile(row: ObjectRow<'_>, options: &SlotOptions, validate: bool) -> RuleRes
         }
     }
     let mut shared = json!({
-        "skinId": row.get_value("skin"), "skillIndex": skill, "currentEquip": options.current_equip,
+        "skinId": row.get_value("skinId").or_else(|| row.get_value("skin")), "skillIndex": skill, "currentEquip": options.current_equip,
     });
     shared["skills"] = Value::Array(skills);
     shared["equip"] = equip;
     Ok(shared)
 }
 
-fn check_skill(skills: &[Value], skill: i64) -> RuleResult {
-    if skills.is_empty() && matches!(skill, -1 | 0) {
-        return Ok(());
-    }
-    let unlocked = usize::try_from(skill)
-        .ok()
-        .and_then(|index| skills.get(index))
-        .is_some_and(|row| {
-            row.is_object()
-                && row["unlock"].as_i64() != Some(0)
-                && row["unlock"].as_bool() != Some(false)
-        });
-    RuleError::reject_if(!unlocked, "危机合约 V2 所选技能未解锁")
-}
-
 fn check_equip(entry: &Value) -> RuleResult {
     RuleError::reject_if(
-        !entry.is_object()
-            || entry["locked"].as_bool() == Some(true)
-            || entry["locked"].as_i64().is_some_and(|locked| locked != 0),
+        !dtnext_rules_core::equipment::selectable(entry),
         "危机合约 V2 所选模组未解锁",
     )
 }

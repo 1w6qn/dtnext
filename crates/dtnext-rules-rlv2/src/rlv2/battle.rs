@@ -366,30 +366,25 @@ fn battle_finish_inner(
     let stage = snapshot.field_str("stage").unwrap_or_default();
     let hunt = snapshot.field_bool("hunt") == Some(true);
     let hunt_boss = snapshot.field_bool("huntBoss") == Some(true);
-    // Battle counts do not follow map arrival counts. A roaming hunt is not a clear.
-    let battle_slot = if hunt && !hunt_boss { None }
-        else if kind & 4 != 0 { Some("boss") }
-        else if kind & 2 != 0 { Some("elite") }
-        else if kind & 1 != 0 { Some("normal") } else { None };
     let battle = FinishInput {
         theme, snapshot: &snapshot, started: &started, event: battle_event, outcome, stage,
-        node_index, node: node.as_ref(), kind, zone, zone_end, hunt, hunt_boss, battle_slot, now,
+        node_index, node: node.as_ref(), kind, zone, zone_end, hunt, hunt_boss, now,
     };
     let hooks = rules.finish;
     let mut resolved = Resolution::new(hooks.describe(state, pkg, &battle)?, outcome);
     let mut push_messages = Vec::new();
     let mut phase = BattlePhase { state, pkg, battle: &battle, player: &mut player, pushes: &mut push_messages };
     hooks.early_damage(&mut phase, &mut resolved)?;
-    if hooks.counts_attempt() { battle.record_battle_type(phase.state); }
     run_counter_add(phase.state, &["killEnemy"], outcome.kill_cnt);
+    super::statistics::record_battle(phase.state, pkg, stage, outcome);
     let event_index = next_event_index(phase.state)?;
     if hooks.after_attempt(&mut phase, &mut resolved)? {
         return Ok(BattleFinishOutcome { victory: false, final_battle: false, push_messages });
     }
 
-    // Perfect is a result of actual rule-applied damage, not a copy of client status.
     let perfect = resolved.perfect(outcome);
     hooks.after_verdict(&mut phase, &mut resolved, perfect)?;
+    phase.record_result(resolved.victory)?;
     run_counter_add(phase.state, &["perfectBattle"], i64::from(perfect));
     let streak = phase.player["property"]["conPerfectBattle"].i64_or_zero();
     phase.player["property"]["conPerfectBattle"] = json!(if perfect { streak.saturating_add(1) } else { 0 });
@@ -436,7 +431,13 @@ fn build_reward_event(
         let rows = hooks.level_rows(&award)?;
         let xp = hooks.experience(&mut award)?;
         let earn = apply_battle_exp(&mut property, &rows, perfect, &xp.bonuses, xp.base);
-        hooks.record_gain(&mut award, &property, &earn)?;
+        let hope = earn["populationMax"].i64_or_zero();
+        let levels = property["level"].as_i64().unwrap_or(before_level) - before_level;
+        super::collection::gain_experience(award.state, earn["exp"].i64_or_zero(), levels, hope);
+        super::economy::record_capacity(award.state, b.theme, &property)?;
+        if b.theme == "rogue_2" {
+            super::rogue_2_modes::progress(award.pkg, &award.current, award.player, "ITEM_GET", "POPULATION", hope);
+        }
         earn
     } else {
         json!({"damage":0,"hp":0,"shield":0,"exp":0,"populationMax":0,"squadCapacity":0,"maxHpUp":0})

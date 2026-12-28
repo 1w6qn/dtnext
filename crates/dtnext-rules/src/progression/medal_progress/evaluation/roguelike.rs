@@ -1,6 +1,28 @@
 use super::super::*;
+use dtnext_data::record::key_values;
 
-use dtnext_rules_core::medal::rlv2_action_target_index;
+fn owned_relics(pkg: &Package, state: &mut PlayerState, theme: &str) -> Option<i64> {
+    let detail = pkg.rogue_detail(theme)?;
+    let archive = detail.table("ArchiveComp")?.table("Relic")?;
+    // 按图鉴编号计数。多元奇物的各阶共用一个编号，部分主题的战术道具另有独立编号。
+    let numbered: HashSet<_> = key_values(archive.list("Relic")).map(|(id, _)| id).collect();
+    let collect = state.object_row(&["rlv2", "outer", theme, "collect"])?;
+    let relics = collect.member("relic");
+    let tools = collect.member("activeTool");
+    let owned = key_values(detail.list("Items"))
+        .filter(|(id, _)| numbered.contains(id))
+        .filter_map(|(id, item)| {
+            let branch = match item.enum_name("Type", "enum__Torappu_RoguelikeGameItemType")? {
+                "RELIC" => relics,
+                "ACTIVE_TOOL" => tools,
+                _ => None,
+            };
+            branch?.member(id)
+        })
+        .filter(|item| item.get_i64("state").or_else(|| item.as_i64()) == Some(2))
+        .count();
+    Some(owned as i64)
+}
 
 pub(super) fn theme_progress(
     pkg: &Package,
@@ -12,16 +34,12 @@ pub(super) fn theme_progress(
     let theme = required_param(param, 0)?;
     let target = positive_param(param, 1)?;
     let row = ctx.rlv2_theme(state, theme)?;
-    let progress = match (template, theme) {
-        // 勋章只统计常规行动与实践者列表中的结局。
-        ("Rlv2EndingCollect", _) => row.ending_modes.len() as i64,
-        ("Rlv2CollectRelic", _) => row.relics_owned,
-        ("Rlv2GetTeamReward", _) => row.team_rewards,
-        ("Rlv2BpLevel", _) => rlv2_bp_level(pkg, theme, row.bp_point),
-        ("Rlv2PassNode", "rogue_2") => row
-            .stage_sum
-            .max(rlv2::rogue_2_progress_value(state, "passedNodes")),
-        _ => row.stage_sum,
+    let progress = match template {
+        "Rlv2EndingCollect" => row.ending_modes.len() as i64,
+        "Rlv2CollectRelic" => (*row.relics_owned.get_or_init(|| owned_relics(pkg, state, theme)))?,
+        "Rlv2GetTeamReward" => row.team_rewards,
+        "Rlv2BpLevel" => rlv2_bp_level(pkg, theme, row.bp_point),
+        _ => return None,
     };
     Some((progress, target))
 }
@@ -40,30 +58,19 @@ pub(super) fn ending_grade(
         .copied()
         .max()
         .unwrap_or(0);
-    Some((best, target))
+    Some((i64::from(best >= target), 1))
 }
 
-pub(super) fn rogue_2_action(
-    state: &mut PlayerState,
-    template: &str,
-    param: &[String],
+pub(super) fn unlocked_bands(
+    pkg: &Package, state: &mut PlayerState, param: &[String],
 ) -> Option<(i64, i64)> {
-    let key = match template {
-        "Rlv2PassZone" => "passedZone3",
-        "Rlv2CompleteNodeMission" => "nodeMissions",
-        "Rlv2Recruit" => "recruits",
-        _ => "highmoreWins",
-    };
-    let target = positive_param(param, rlv2_action_target_index(template))?;
-    Some((rlv2::rogue_2_progress_value(state, key), target))
-}
-
-pub(super) fn rogue_2_bands(state: &mut PlayerState, param: &[String]) -> Option<(i64, i64)> {
-    let band = state.get(&["rlv2", "outer", "rogue_2", "collect", "band"])?;
-    let count = band
-        .as_object()?
-        .iter()
-        .filter(|(id, row)| rlv2::rogue_2_band_unlocked(id) && row["state"].as_i64() == Some(1))
-        .count();
-    Some((count as i64, param_num(param, 1, 0)))
+    let theme = required_param(param, 0)?;
+    let detail = pkg.rogue_detail(theme)?;
+    let bands = state.get(&["rlv2", "outer", theme, "collect", "band"])?;
+    let unlocked: HashSet<_> = bands.object_entries()
+        .filter(|(_, row)| row["state"].as_i64() == Some(1))
+        .map(|(id, _)| rlv2::normal_band_id(&detail, id))
+        .filter(|id| detail.dict_record("Items", id).is_some_and(|row| row.nonempty_str("UnlockCondDesc").is_some()))
+        .collect();
+    Some((unlocked.len() as i64, positive_param(param, 1)?))
 }

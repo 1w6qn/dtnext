@@ -2,7 +2,7 @@ use dtnext_rules_core::battle_stats;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity;
 use dtnext_rules_core::medal::{
-    ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, MedalDef, act38side, act44side, act46side,
+    ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, MedalDef, StageList,
     param_num, stage_activity, stage_activity_id, stat_number,
 };
 
@@ -15,7 +15,7 @@ mod cumulative;
 mod single;
 
 pub(crate) use cumulative::{CUMULATIVE_BATTLE_TEMPLATES, cumulative_battle_delta};
-pub(crate) use single::{BATTLE_MEDAL_TEMPLATES, SingleAward};
+pub(crate) use single::BATTLE_MEDAL_TEMPLATES;
 
 pub(crate) fn battle_event(
     stats: &BattleMedalStats<'_>,
@@ -27,7 +27,6 @@ pub(crate) fn battle_event(
         pkg,
         stats.stage_id,
         stage_activity_id(stats.stage_id),
-        stats.complete_state,
         started_at,
         now,
     )?;
@@ -38,30 +37,13 @@ pub(crate) fn battle_event(
     (event.open != Some(false)).then_some(event)
 }
 
-pub(crate) struct StageRule {
-    pub wanted: Vec<String>,
-    pub need: i64,
-    pub target: i64,
-    pub partial: bool,
-}
-
 impl MedalEvent {
-    pub(crate) fn stage_rule(&self, def: &MedalDef, stats: &BattleMedalStats<'_>) -> Option<StageRule> {
-        let need = param_num(&def.params, 0, 1);
-        if stats.complete_state < need || self.open != Some(true) {
-            return None;
-        }
-        let wanted = split_stat_list(def.params.get(1).map(String::as_str).unwrap_or(""));
-        if !wanted.is_empty() && !wanted.iter().any(|id| id == stats.stage_id) {
-            return None;
-        }
-        let target = match param_num(&def.params, 2, 0) {
-            value if value > 0 => value,
-            _ => wanted.len() as i64,
-        };
-        let partial = self.partial_stages || act38side::is_medal(&def.id)
-            || act44side::is_medal(&def.id) || act46side::is_medal(&def.id);
-        (target > 0).then_some(StageRule { wanted, need, target, partial })
+    pub(crate) fn stage_rule<'a>(&self, def: &'a MedalDef, stats: &BattleMedalStats<'_>) -> Option<&'a StageList> {
+        let stages = def.stages.as_deref()?;
+        (stats.complete_state >= stages.need
+            && (!stages.activity_owned || self.open == Some(true))
+            && stages.ids.iter().any(|id| id == stats.stage_id))
+            .then_some(stages)
     }
 }
 
@@ -100,15 +82,13 @@ fn stage_belongs_to_activity(pkg: &Package, stage_id: &str, activity_id: &str) -
     false
 }
 
-/// 活动累计默认要求通关。逐影集趣提交的败局也计入吹散云团奖章。
 fn activity_cumulative_gate(
     pkg: &Package,
     activity: &str,
     stats: &BattleMedalStats<'_>,
     now: i64,
 ) -> bool {
-    let count_defeat = stats.complete_state == 1 && crate::act_dp::is_activity(pkg, activity);
-    if activity.is_empty() || (!rank_passed(stats.complete_state) && !count_defeat) {
+    if activity.is_empty() {
         return false;
     }
     if matches!(activity, activity::act44side::ORIGINAL | activity::act44side::RERUN) {
@@ -132,6 +112,20 @@ fn activity_cumulative_gate(
 fn stage_in_spec(spec: &str, stage_id: &str) -> bool {
     let mut ids = stat_ids(spec).peekable();
     ids.peek().is_none() || ids.any(|id| id == stage_id)
+}
+
+fn unit_defeats(stats: &BattleMedalStats<'_>, ids: &str) -> Option<i64> {
+    if !ids.contains("trap_") {
+        return enemy_defeats(stats.enemy_stats, ids);
+    }
+    stat_ids(ids).try_fold(0i64, |sum, id| {
+        let count = if id.starts_with("trap_") {
+            battle_stats::trap_defeats(stats.extra_info, stats.enemy_stats, stats.char_stats, id)
+        } else {
+            battle_stats::event_count(stats.extra_info, stats.enemy_stats, id, "killed")?
+        };
+        Some(sum.saturating_add(count))
+    })
 }
 
 fn enemy_defeats(stats: &Value, ids: &str) -> Option<i64> {

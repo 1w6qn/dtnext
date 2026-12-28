@@ -24,7 +24,7 @@ pub(super) fn sync_activity(state: &mut PlayerState, package: &Package, now: i64
             credit_edition(state, edition, shop, item, 0)?;
             state.set_value(
                 &["activity", TYPE, edition, "favorList"],
-                json!(FAVOR_CHARACTERS),
+                json!(if play_edition == Some(edition) { FAVOR_CHARACTERS.as_slice() } else { &[] }),
             )?;
         }
         if state.contains(&["activity", TYPE, edition]) {
@@ -49,18 +49,8 @@ pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
     });
 }
 
-pub(crate) fn favor_gain(
-    package: &Package,
-    stage_id: &str,
-    started_at: i64,
-    char_id: &str,
-    base: i64,
-) -> f64 {
-    let boosted = side_battle::favor_bonus(
-        stage_id.starts_with("act21side_"),
-        || edition_at(package, started_at, false).is_some(),
-        &FAVOR_CHARACTERS,
-        char_id,
-    );
-    base as f64 * if boosted { 1.5 } else { 1.0 }
+pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
+    side_battle::stage_favor_bonus(&FAVOR_CHARACTERS, char_id, || {
+        super::stage_belongs(stage) && edition_at(package, started_at, false).is_some()
+    })
 }

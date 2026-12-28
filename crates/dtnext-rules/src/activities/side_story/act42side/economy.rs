@@ -4,7 +4,6 @@ use crate::activities::shared::currency::ShopCoin;
 
 pub(crate) use super::content::RERUN;
 use super::content::{ORIGINAL, TYPE, edition_at};
-use crate::activities::shared::sidestory::{self, Archive};
 
 pub(crate) const ORIGINAL_SHOP: &str = "shop_act42side";
 pub(crate) const RERUN_SHOP: &str = "shop_act42sre";
@@ -34,10 +33,8 @@ crate::activities::shared::currency::edition_shops! {
 }
 
 crate::activities::shared::sidestory::story_stages! {
-    STAGE_PREFIX, [ORIGINAL, RERUN], Archive::ListedStage(RETRO);
+    STAGE_PREFIX, RETRO;
     active: |pkg, now| edition_at(pkg, now, false),
-    entered: super::main_entry_cleared,
-    allowed: |state, _, archived| !archived || sidestory::archive_unlocked(state, RETRO),
 }
 
 impl super::Battle<'_> {

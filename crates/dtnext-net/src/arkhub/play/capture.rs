@@ -1,5 +1,4 @@
 use super::super::{pheromone, scene};
-use super::creatures::creature_data;
 use super::*;
 use rand::{rngs::OsRng, RngCore};
 use std::time::Duration;
@@ -210,7 +209,7 @@ async fn finish(
         }
 
         if info["isSuccess"] == true {
-            notify.extend(captured_creatures(session, context, info).await);
+            notify.push(packet(CREATURE_ALTER_NOTIFY, creature_change(result)));
         }
     } else {
         settle.varint(2, context.now_millis());
@@ -233,20 +232,4 @@ fn write_settlement(settle: &mut ProtoBuilder, info: &Value) {
         settle.bytes(3, creature_brief(creature).as_slice());
     }
     reward_items(settle, 4, info);
-}
-
-async fn captured_creatures(session: &Session, context: &Context, info: &Value) -> Option<Packet> {
-    let mut changes = ProtoBuilder::new();
-    let profile = command(context, &session.uid, "profileDex", json!({})).await;
-    for creature in rows(info, "creatures") {
-        let id = number(creature, "uniqueId");
-        let row = profile.as_ref().and_then(|profile| {
-            rows(profile, "creatures").find(|row| number(row, "uniqueId") == id)
-        });
-        changes.bytes(1, creature_data(row.unwrap_or(creature)).as_slice());
-        let collection = discovered(number(creature, "templateId"), number(creature, "persona"));
-        changes.bytes(3, collection.as_slice());
-    }
-
-    (!changes.as_slice().is_empty()).then(|| packet(CREATURE_ALTER_NOTIFY, changes))
 }

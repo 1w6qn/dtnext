@@ -13,7 +13,7 @@ use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_read, ext_remove, ext_write};
 use crate::grant::grant_rewards_with_chars;
-use crate::reward_claim::{claimed_values, Medals, Request, Requirement};
+use crate::reward_claim::{claimed, Medals, Request, Requirement};
 use crate::medal_progress::{record_battle_stats, BattleMedalStats};
 use crate::mission::{
     record_boss_rush_battle, refresh_boss_rush_missions, BossRushBattleMissionCtx,
@@ -232,20 +232,16 @@ pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Star
         .assist.field_str("currentTmpl")
         .filter(|id| !id.is_empty())
         .unwrap_or(assist_base);
-    let slots = squad::parse_slots(request.own_slots)?;
+    let mut slots = squad::parse_slots(request.own_slots)?;
     let count = slots.iter().flatten().count() + fixed.len() + usize::from(!assist_base.is_empty());
     RuleError::reject_if(count == 0 || count as i64 > limit, "试炼编队人数不符")?;
     let mut identities = fixed;
     if !assist_base.is_empty() && !identities.insert(base_char_id(assist_base).to_owned()) {
         return Err(RuleError::bad_request("试炼助战干员与预选干员重复"));
     }
-    for slot in slots.iter().flatten() {
-        let char = state
-            .get_str(&["troop", "chars", &slot.char_inst_id.to_string(), "charId"])
-            .filter(|id| !id.is_empty() && slot.char_inst_id > 0)
-            .or_bad_request("试炼编队包含未拥有的干员")?;
+    for slot in slots.iter_mut().flatten() {
+        let char = slot.resolve_owned(state, Some(package))?;
         RuleError::reject_if(!identities.insert(base_char_id(&char).to_owned()), "试炼编队包含重复干员")?;
-        RuleError::reject_if(!slot.template_unlocked(state, package), "试炼编队干员形态未解锁")?;
     }
     refresh_season(state, package, &season, now)?;
     let relic = state
@@ -455,7 +451,7 @@ pub fn claim(
     let season = active_season(state, package, id, now)?;
     let point = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
     let path = ["activity", TYPE, id, "milestone", "got"];
-    let got = claimed_values(state, &path);
+    let got = claimed(state, &path)?;
     let rows = season.milestones().map(|(id, points, item)| (id, Requirement::Points(points), item));
     Request::one_or_all(milestone_id, point, now)
         .select(rows, "试炼之路奖励尚未达成")?

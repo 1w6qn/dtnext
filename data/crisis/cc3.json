@@ -1799,6 +1799,21 @@
             }
         }
     },
+    "serverRules": {
+        "classicMissions": {
+            "unlockTime": 1605427200,
+            "runes": [
+                ["char_atkatkspeed_1", "global_lifepoint_1", "global_forbidloc_1"],
+                ["enemy_dbskar_1", "enemy_dmgswd_1", "enemy_atk_1"],
+                ["enemy_dmgswd_2", "char_cost_special_2"],
+                ["enemy_dbskar_2", "enemy_atk_2"],
+                ["token_blower_1", "char_atkatkspeed_2", "enemy_hp_3"],
+                ["enemy_dscout_2", "enemy_hp_2", "enemy_dbskar_3"],
+                ["enemy_hp_1", "token_blower_2", "enemy_dmgswd_3"],
+                ["enemy_dscout_3", "global_forbidloc_3"]
+            ]
+        }
+    },
     "playerDataDelta": {
         "modified": {
             "crisis": {

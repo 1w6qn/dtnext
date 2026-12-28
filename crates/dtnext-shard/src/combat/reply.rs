@@ -10,17 +10,18 @@ pub(crate) struct FinishFields {
     first_rewards: Vec<u8>,
     unlock_stages: Vec<u8>,
     unusual_rewards: Vec<u8>,
+    override_rewards: Vec<u8>,
     additional_rewards: Vec<u8>,
     furniture_rewards: Vec<u8>,
 }
 
 // 普通关卡可退还门票，剿灭和悖论模拟省略此字段。活动专属字段紧随通用战报。
 macro_rules! finish_body {
-    ($fields:expr, $encoder:ident $(, ticket = $ticket:expr)?; $($tail:expr),+ $(,)?) => {
+    ($fields:expr, $encoder:ident $(, ticket = $ticket:expr)? $(, override_drops = $bonus:expr)?; $($tail:expr),+ $(,)?) => {
         response::$encoder(
             $fields.result, $fields.ap_fail_return, $($ticket,)?
             &$fields.exp_scale, &$fields.gold_scale, &$fields.rewards, &$fields.first_rewards,
-            &$fields.unlock_stages, &$fields.unusual_rewards, &$fields.additional_rewards,
+            &$fields.unlock_stages, &$fields.unusual_rewards, $($bonus,)? &$fields.additional_rewards,
             &$fields.furniture_rewards, $($tail),+
         )
     };
@@ -37,6 +38,7 @@ impl FinishFields {
             first_rewards: serde_json::to_vec(&outcome.first_rewards)?,
             unlock_stages: serde_json::to_vec(&outcome.unlock_stages)?,
             unusual_rewards: serde_json::to_vec(&outcome.unusual_rewards)?,
+            override_rewards: serde_json::to_vec(&outcome.override_rewards)?,
             additional_rewards: serde_json::to_vec(&outcome.additional_rewards)?,
             furniture_rewards: serde_json::to_vec(&outcome.furniture_rewards)?,
         })
@@ -52,6 +54,7 @@ impl FinishFields {
             first_rewards: b"[]".to_vec(),
             unlock_stages: b"[]".to_vec(),
             unusual_rewards: b"[]".to_vec(),
+            override_rewards: b"[]".to_vec(),
             additional_rewards: b"[]".to_vec(),
             furniture_rewards: b"[]".to_vec(),
         }
@@ -90,7 +93,10 @@ impl FinishFields {
             Some([regular, first, meal]) => finish_body!(
                 self, activity_battle_act24side_battle_finish_body, ticket = ticket; push, regular, first, meal, delta
             ),
-            None => finish_body!(self, combat_quest_battle_finish_body, ticket = ticket; push, extra, delta),
+            None => finish_body!(
+                self, combat_quest_battle_finish_body, ticket = ticket, override_drops = &self.override_rewards;
+                push, extra, delta
+            ),
         }
     }
 

@@ -1,7 +1,7 @@
 use super::{exchange, multiplayer, pheromone, scene, Packet, Session};
 use crate::{AuthMode, ServerState};
 use rand::{rngs::OsRng, RngCore};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -12,9 +12,23 @@ const RECONNECT_TTL: Duration = Duration::from_secs(300);
 pub(crate) struct Gateway {
     pub(crate) endpoint: crate::listeners::Endpoint,
     reconnect: Mutex<HashMap<String, Reconnect>>,
+    arrivals: Mutex<BTreeMap<String, (i32, u32)>>,
     pub(super) exchanges: Mutex<BTreeMap<(String, String), exchange::Offer>>,
     pub(super) duels: Mutex<multiplayer::Duels>,
     pub(super) pheromones: Mutex<BTreeMap<u64, pheromone::Spawn>>,
+}
+
+pub(super) struct RoomEntry<'a> {
+    gateway: &'a Gateway,
+    uid: String,
+}
+
+impl Drop for RoomEntry<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut arrivals) = self.gateway.arrivals.lock() {
+            arrivals.remove(&self.uid);
+        }
+    }
 }
 
 struct Reconnect {
@@ -159,22 +173,49 @@ impl Gateway {
         })
     }
 
-    pub(super) fn public_room(&self, map: i32, exclude: Option<u32>) -> scene::Room {
-        let mut count = BTreeMap::<u32, usize>::new();
-        if let Ok(sessions) = self.reconnect.lock() {
-            for entry in sessions.values().filter(|entry| {
-                entry.session.entered
-                    && entry.session.map_id == map
-                    && entry.session.scene.room.owner.is_empty()
-                    && entry.connected()
-            }) {
-                *count.entry(entry.session.scene.room.id).or_default() += 1;
+    pub(super) fn room_entry(&self, uid: &str) -> RoomEntry<'_> {
+        RoomEntry {
+            gateway: self,
+            uid: uid.to_owned(),
+        }
+    }
+
+    pub(super) fn select_room(
+        &self,
+        uid: &str,
+        map: i32,
+        requested: Option<scene::Room>,
+        exclude: Option<u32>,
+        limit: usize,
+    ) -> Result<scene::Room, u64> {
+        let mut arrivals = self.arrivals.lock().map_err(|_| scene::SERVER_INTERNAL)?;
+        let sessions = self.reconnect.lock().map_err(|_| scene::SERVER_INTERNAL)?;
+        let mut occupants = BTreeMap::<u32, BTreeSet<&str>>::new();
+        for (player, entry) in sessions.iter() {
+            let session = &entry.session;
+            if player != uid && session.entered && session.map_id == map && entry.connected() {
+                occupants
+                    .entry(session.scene.room.id)
+                    .or_default()
+                    .insert(player);
             }
         }
-        let line = (1..)
-            .find(|id| Some(*id) != exclude && count.get(id).copied().unwrap_or_default() < 30)
-            .unwrap_or(1);
-        scene::Room::public(line)
+        for (player, &(area, room)) in arrivals.iter() {
+            if player != uid && area == map {
+                occupants.entry(room).or_default().insert(player);
+            }
+        }
+        let vacant = |id: u32| occupants.get(&id).is_none_or(|set| set.len() < limit);
+        let room = match requested {
+            Some(room) if vacant(room.id) => room,
+            Some(_) => return Err(scene::HALL_FULL),
+            None => (1..)
+                .find(|&id| Some(id) != exclude && vacant(id))
+                .map(scene::Room::public)
+                .ok_or(scene::SERVER_INTERNAL)?,
+        };
+        arrivals.insert(uid.to_owned(), (map, room.id));
+        Ok(room)
     }
 
     pub(super) fn connected_hall_session(&self, uid: &str) -> Option<Session> {

@@ -771,6 +771,7 @@ dependencies = [
  "dtnext-data",
  "dtnext-json",
  "dtnext-plan-stream",
+ "dtnext-rules-core",
  "dtnext-unityfs",
  "serde",
  "serde_json",

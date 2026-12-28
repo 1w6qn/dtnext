@@ -405,7 +405,9 @@ impl<'a> Battle<'a> {
             }
         }
         if let Some(id) = self.edition {
-            crate::activities::missions::record_gunsmith_battle(state, package, id, battle.stage, battle.rank)?;
+            crate::activities::missions::record_gunsmith_battle(
+                state, package, id, battle.stage, battle.rank, battle.runs,
+            )?;
         }
         Ok(())
     }

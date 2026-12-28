@@ -75,7 +75,6 @@ impl NativeOffers {
         t.skin["goodList"] = Value::Array(self.skins);
         if let Some(fields) = t.skin.as_object_mut() {
             fields.remove("windows");
-            fields.remove("recall");
         }
         merge(&mut t.gp, "oneTimeGP", self.gifts, "goodId");
         merge(&mut t.furni, "goods", self.pieces, "goodId");
@@ -126,8 +125,9 @@ impl Recommendation<'_> {
         let mut row = packs::pack_row(id, def, "CASH", price, limit, items);
         row["priority"] = json!(self.order);
         row["tab"] = json!([]);
-        row["startDateTime"] = json!(param.require_i64("ShowStartTs")?);
-        row["endDateTime"] = json!(param.require_i64("ShowEndTs")?);
+        // 实测货架使用推荐组排期，公告展示时间可能晚于维护期间的货架起点。
+        row["startDateTime"] = json!(self.start);
+        row["endDateTime"] = json!(self.end);
         Ok(Some(row))
     }
 }

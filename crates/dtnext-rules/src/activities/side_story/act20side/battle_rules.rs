@@ -192,11 +192,12 @@ pub(crate) mod mission_rules {
         if target <= 0 {
             return Ok(false);
         }
-        let mut value = saved_value(state, meta);
+        let value = saved_value(state, meta);
         if meta.template == "Act20sideGainAccessories" && param_at(meta, 0) == "0" {
-            value = value.max(owned_count(state, meta));
+            let value = value.max(owned_count(state, meta));
+            return write_node(state, meta, MISSION_STATE_ACTIVE, target, value);
         }
-        write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
+        set_node(state, meta, MISSION_STATE_ACTIVE, target, value)
     }
 
     pub(crate) fn refresh_act20side(
@@ -306,7 +307,7 @@ pub(crate) mod mission_rules {
         let minimum_stars = |index| int_or(param_at(meta, index), i64::MAX);
         match (meta.template.as_str(), param_at(meta, 0)) {
             ("CompleteAnyStage" | "CompleteStageAct", _)
-                if stage_clear::matches_clear(meta, battle.stage_id, battle.stars, Some(i64::MAX)) =>
+                if stage_clear::matches_clear(meta, battle.stage_id, battle.stars) =>
             {
                 Some(if meta.template == "CompleteAnyStage" {
                     Advance::Best(1)
@@ -350,7 +351,7 @@ pub(crate) mod mission_rules {
         let prior = saved_value(state, meta);
         let value = advance.apply(prior);
         if target > 0 && value > prior {
-            write_node(state, meta, MISSION_STATE_ACTIVE, target, value)?;
+            set_node(state, meta, MISSION_STATE_ACTIVE, target, value)?;
         }
         Ok(())
     }

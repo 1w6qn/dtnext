@@ -28,8 +28,44 @@ pub(super) fn gain_items(state: &mut PlayerState, items: &BTreeMap<String, i64>)
     add_counts(state, "items", items)
 }
 
-pub(super) fn evolve(state: &mut PlayerState, char_id: &str, phase: i64) -> RuleResult {
-    highest(state, "elite", char_id, phase)
+#[derive(Clone, Copy)]
+pub(super) enum Training {
+    Elite,
+    Skill,
+}
+
+impl Training {
+    fn category(self) -> &'static str {
+        match self {
+            Self::Elite => "elite",
+            Self::Skill => "skillLevel",
+        }
+    }
+
+    pub(super) fn record(self, state: &mut PlayerState, char_id: &str, value: i64) -> RuleResult {
+        highest(state, self.category(), char_id, value)
+    }
+
+    fn roster(self, roster: &ObjectSnapshot) -> impl Iterator<Item = (Cow<'_, str>, i64)> {
+        let field = match self {
+            Self::Elite => "evolvePhase",
+            Self::Skill => "skillLvl",
+        };
+        roster.entries()
+            .filter_map(move |(_, member)| Some((member.get_str("charId")?, member.get_i64(field)?)))
+    }
+
+    fn count(self, state: &mut PlayerState, threshold: i64) -> i64 {
+        let roster = roster(state);
+        let mut reached: BTreeSet<_> = state.object_rows(&[EXT_PARTITION, EXT, PROGRESS, self.category()])
+            .into_iter().flatten()
+            .filter(|(_, value)| value.as_i64().unwrap_or_default() >= threshold)
+            .map(|(id, _)| Cow::Borrowed(id.as_ref()))
+            .collect();
+        reached.extend(self.roster(&roster)
+            .filter_map(|(id, value)| (value >= threshold).then_some(id)));
+        reached.len() as i64
+    }
 }
 
 pub(super) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
@@ -72,8 +108,10 @@ impl MissionProgress {
         if let Some(baselines) = self.initial_baselines {
             state.set_value(&[EXT_PARTITION, EXT, PROGRESS, "baselines"], json!(baselines))?;
             let roster = roster(state);
-            for (id, phase) in roster_elites(&roster) {
-                evolve(state, &id, phase)?;
+            for training in [Training::Elite, Training::Skill] {
+                for (id, value) in training.roster(&roster) {
+                    training.record(state, &id, value)?;
+                }
             }
         }
         Ok(())
@@ -100,10 +138,14 @@ impl MissionProgress {
                 let minimum = param(2).parse().ok()?;
                 Some((1, i64::from(max_rate_count(state, pkg, param(1))? >= minimum)))
             }
-            "Act1HalfidleUpgradeChar" => Some((
-                param(1).parse().ok()?,
-                elite_count(state, param(3).parse().ok()?),
-            )),
+            "Act1HalfidleUpgradeChar" => {
+                let training = match param(2) {
+                    "0" => Training::Elite,
+                    "1" => Training::Skill,
+                    _ => return None,
+                };
+                Some((param(1).parse().ok()?, training.count(state, param(3).parse().ok()?)))
+            }
             "Act1HalfidleGainItems" => {
                 let total = recorded(state, "items", param(2));
                 Some((
@@ -172,24 +214,11 @@ fn stage_progress(state: &mut PlayerState, stage_id: &str, needs_boss: bool) -> 
 }
 
 pub(crate) fn elite_count(state: &mut PlayerState, phase: i64) -> i64 {
-    let roster = roster(state);
-    let mut reached: BTreeSet<_> = state.object_rows(&[EXT_PARTITION, EXT, PROGRESS, "elite"])
-        .into_iter().flatten()
-        .filter(|(_, value)| value.as_i64().unwrap_or_default() >= phase)
-        .map(|(id, _)| Cow::Borrowed(id.as_ref()))
-        .collect();
-    reached.extend(roster_elites(&roster)
-        .filter_map(|(id, elite)| (elite >= phase).then_some(id)));
-    reached.len() as i64
+    Training::Elite.count(state, phase)
 }
 
 fn roster(state: &mut PlayerState) -> ObjectSnapshot {
     state.object_snapshot(&["activity", TYPE, ID, "troop", "char"]).unwrap_or_default()
-}
-
-fn roster_elites(roster: &ObjectSnapshot) -> impl Iterator<Item = (Cow<'_, str>, i64)> {
-    roster.entries()
-        .filter_map(|(_, member)| Some((member.get_str("charId")?, member.get_i64("evolvePhase")?)))
 }
 
 pub(crate) fn killed_boss_count(state: &mut PlayerState, wanted: &[String]) -> i64 {

@@ -192,7 +192,7 @@ fn claimed(mission: &Value) -> bool {
 }
 
 /// 只从单人队伍的旧投影提取个人数据。首次投影后固定该基数。
-pub fn imported_stats(state: &mut PlayerState, content: &Content) -> ([i64; 9], [i64; 6]) {
+fn imported_stats(state: &mut PlayerState, content: &Content) -> ([i64; 9], [i64; 6]) {
     if let Some(saved) = ext_get(state, &["teamQuest", &content.id, "importedStats"]) {
         return serde_json::from_value(saved).unwrap_or_default();
     }

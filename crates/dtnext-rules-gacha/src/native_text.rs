@@ -8,7 +8,12 @@ pub(super) fn from_newbee_text(package: &Package, pool_id: &str) -> Option<Value
     Some(json!({
         "gachaObjGroups": null, "availCharInfo": {"perAvailList": rank_rows(ranks)},
         "upCharInfo": {"perCharList": []}, "limitedChar": [], "weightUpCharInfoList": [],
-        "gachaObjList": [text(0, "新人寻访干员列表"), text(4,"本期名单和基础出率取自内容包说明。"),render("AVAIL_CHAR")],
+        "gachaObjList": [
+            text(3, "卡池干员列表"), text(4, "只包含为新人特别挑选的干员"),
+            text(1, "全部可能出现的干员"), render("AVAIL_CHAR"),
+            text(3, "该寻访为【新人特惠寻访】"),
+            text(5, "【新人特惠寻访】中，每次寻访的价格低于【标准寻访】，能够获得的干员为特别指定，如上所列。"),
+        ],
     }))
 }
 
@@ -17,7 +22,7 @@ pub(super) fn from_standard_text(package: &Package, pool_id: &str) -> Option<Val
     let original = row.nonempty_str("GachaPoolDetail")?;
     let detail = original.replace("\\n", "\n");
     let (title, rest) = detail.split_once("<@ga.up>※出现率上升※</>")?;
-    let title = title
+    title
         .trim()
         .strip_prefix("<@ga.title>")?
         .strip_suffix("</>")?;
@@ -67,7 +72,8 @@ pub(super) fn from_standard_text(package: &Package, pool_id: &str) -> Option<Val
     Some(json!({
         "gachaObjGroups": null, "availCharInfo": {"perAvailList": rank_rows(ranks)},
         "upCharInfo": {"perCharList": ups}, "limitedChar": [], "weightUpCharInfoList": [],
-        "gachaObjList": [text(0, title), render("UP_CHAR"), render("AVAIL_CHAR"),
+        "gachaObjList": [text(0, "卡池干员列表"), rate_up_six("标准寻访"),
+            text(2, "出现概率上升"), render("UP_CHAR"), text(1, "全部可能出现的干员"), render("AVAIL_CHAR"),
             text(0, "该寻访为【标准寻访】"), text(5, ramp), text(5, shared), text(5, reset)],
     }))
 }
@@ -102,7 +108,7 @@ fn native_roster(package: &Package) -> Option<Roster<'_>> {
         let Some(row) = row else {
             continue;
         };
-        if !id.starts_with("char_") || row.bool("IsNotObtainable") == Some(true) {
+        if !row.is_obtainable_operator(id) {
             continue;
         }
         let (Some(name), Some(rarity)) = (row.nonempty_str("Name"), character_rarity(&row)) else {
@@ -189,4 +195,15 @@ pub(super) fn text(kind: i64, param: &str) -> Value {
 
 pub(super) fn render(kind: &str) -> Value {
     json!({"gachaObject": kind, "type": 0, "imageType": 0, "param": null})
+}
+
+pub(super) fn rate_up_six(family: &str) -> Value {
+    json!({"gachaObject": "RATE_UP_6", "type": 0, "imageType": 0, "param": family})
+}
+
+pub(super) fn attain_char() -> Value {
+    json!({
+        "gachaObject": "ATTAIN_CHAR", "type": 0, "imageType": 0,
+        "param": "首次获得的6★干员必为以下干员之一;<@attainGa.desc2>（仅限一次）</>",
+    })
 }

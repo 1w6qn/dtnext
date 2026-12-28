@@ -8,21 +8,21 @@ pub(in super::super) fn creature_brief(row: &Value) -> ProtoBuilder {
     body
 }
 
-pub(super) fn creature_data(row: &Value) -> ProtoBuilder {
+pub(in super::super) fn creature_data(row: &Value) -> ProtoBuilder {
     let mut body = creature_brief(row);
     body.varint(4, u64::from(row["liked"] == true));
     if let Some(gain_time) = row["gainTime"].as_u64() {
         body.varint(5, gain_time);
     }
-    if let Some(source) = row["source"].as_str().or_else(|| row["sourceUid"].as_str()) {
+    if let Some(source) = row["source"].as_str().filter(|name| !name.is_empty()) {
         body.string(6, source);
     }
     body
 }
 
-pub(in super::super) fn discovered(template: u64, persona: u64) -> ProtoBuilder {
-    let mut collection = int_pair(template, persona);
-    collection.varint(3, 1);
+pub(in super::super) fn discovered(row: &Value) -> ProtoBuilder {
+    let mut collection = int_pair(number(row, "templateId"), number(row, "persona"));
+    collection.varint(3, number(row, "caughtCount"));
     collection
 }
 
@@ -107,6 +107,9 @@ pub(in super::super) fn creature_change(result: &Value) -> ProtoBuilder {
     }
     for id in rows(result, "deletedCreatureIds").filter_map(Value::as_u64) {
         body.varint(2, id);
+    }
+    for species in rows(result, "alteredCollections") {
+        body.bytes(3, discovered(species).as_slice());
     }
     write_squads(&mut body, result, false);
     if let Some(id) = result["followingCreatureUniqueId"].as_u64() {

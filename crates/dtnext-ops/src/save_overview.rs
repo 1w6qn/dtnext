@@ -21,7 +21,7 @@ pub fn active_profile(row: &Value) -> Option<(Option<&str>, &Value)> {
     let base = nonempty(&row["charId"])?;
     let current = nonempty(&row["currentTmpl"]).unwrap_or(base);
     match row["tmpl"].get(current) {
-        Some(profile) => Some((Some(current), profile)),
+        Some(profile) => profile.is_object().then_some((Some(current), profile)),
         None if current == base => Some((None, row)),
         None => None,
     }
@@ -34,7 +34,10 @@ fn operator(key: &str, row: &Value) -> Option<Value> {
     let skin = if template.is_some() { &profile["skinId"] } else { &profile["skin"] };
     let equip_id = nonempty(&profile["currentEquip"]);
     let equip = equip_id.and_then(|id| profile["equip"].get(id));
-    let locked = equip.and_then(|v| v["locked"].as_bool().or_else(|| integer(&v["locked"]).map(|n| n != 0)));
+    let equip_flag = |field: &str| {
+        let flag = &equip?[field];
+        flag.as_bool().or_else(|| integer(flag).map(|n| n != 0))
+    };
     let skills: Vec<_> = profile["skills"].as_array().into_iter().flatten().filter_map(skill).collect();
     Some(json!({
         "id": id, "instanceId": instance_id,
@@ -47,7 +50,7 @@ fn operator(key: &str, row: &Value) -> Option<Value> {
         "exp": integer(&row["exp"]), "currentTmpl": nonempty(&row["currentTmpl"]),
         "skills": skills, "defaultSkillIndex": integer(&profile["defaultSkillIndex"]),
         "currentEquip": equip_id, "equipLevel": equip.and_then(|v| integer(&v["level"])),
-        "equipLocked": locked, "skin": nonempty(skin),
+        "equipLocked": equip_flag("locked"), "equipHidden": equip_flag("hide"), "skin": nonempty(skin),
     }))
 }
 

@@ -2,7 +2,7 @@ use dtnext_rules_core::some_or;
 use std::collections::BTreeMap;
 use dtnext_state::ObjectRow;
 use dtnext_rules_core::character::{
-    official_skills, profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER,
+    official_skills, profession_from_mask, skill_unlocked, ProfileRow, CHARACTER_TABLE, CHARS_CONTAINER,
 };
 use super::dungeon::{amount, blackboard, relic_buffs};
 use super::*;
@@ -174,22 +174,26 @@ impl<'a> Rules<'a> {
         let level = use_owned_level.map_or(level_cap, |source| {
             source.get_i64_or_zero("level").clamp(1, level_cap)
         });
-        let value = |key: &str| source.and_then(|row| row.get_value(key)).unwrap_or_default();
-        let existing_skills = if phase >= 2 { value("skills") } else { Value::Null };
+        // 灰蕈迷境早于升变。跨版本角色的基础职业资料也可能存放在 tmpl[charId]。
+        let profile = source.and_then(ProfileRow::base);
+        let existing_skills = profile.as_ref()
+            .filter(|_| phase >= 2)
+            .and_then(ProfileRow::skills)
+            .unwrap_or_default();
         let mastery = number(&phase_rules["skillSpecializeLevel"]);
         let skills = official_skills(self.package, operator.id).iter().map(|(id, required)| {
-            let skill = existing_skills.array_items().find(|skill| skill["skillId"] == id.as_str());
+            let skill = existing_skills.iter().find(|skill| skill["skillId"] == id.as_str());
             let specialize = skill.map_or(source.map_or(mastery, |_| 0), |skill| number(&skill["specializeLevel"]).min(mastery));
             json!({"skillId":id,"unlock":i64::from(*required <= phase),
                 "specializeLevel":if phase >= 2 && *required <= phase { specialize.max(0) } else { 0 }})
         }).collect::<Vec<_>>();
-        let default_skill = value("defaultSkillIndex")
-            .as_u64()
-            .map(|index| index as usize)
-            .filter(|&index| skills.get(index).is_some_and(|skill| skill["unlock"] == 1))
-            .or_else(|| skills.iter().position(|skill| skill["unlock"] == 1))
+        let default_skill = profile.as_ref()
+            .and_then(|profile| profile.data.get_i64("defaultSkillIndex"))
+            .and_then(|index| usize::try_from(index).ok())
+            .filter(|&index| skills.get(index).is_some_and(skill_unlocked))
+            .or_else(|| skills.iter().position(skill_unlocked))
             .map_or(-1, |index| index as i64);
-        let skin = source.and_then(|row| row.get_str("skin"))
+        let skin = profile.as_ref().and_then(|profile| profile.data.get_str(profile.slot.skin_field()))
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| format!("{}#1", operator.id).into());
         let skill_level = number(&phase_rules["skillLevel"]).max(1);
@@ -208,7 +212,7 @@ impl<'a> Rules<'a> {
             "favorPoint":favor,
             "mainSkillLvl":source.map_or(skill_level, |row| row.get_i64_or_zero("mainSkillLvl").clamp(1, skill_level)),
             "gainTime":source.and_then(|row| row.get_i64("gainTime")).unwrap_or(self.now),
-            "currentTmpl":value("currentTmpl"),"tmpl":value("tmpl"),"skills":skills,
+            "currentTmpl":null,"tmpl":null,"skills":skills,
             "defaultSkillIndex":default_skill,"skin":skin,
             "isAddition":i64::from(matches!(origin, Origin::Reserve)),
             "isElite":i64::from(matches!(origin, Origin::Elite)),
@@ -303,13 +307,12 @@ pub(super) fn activate(
             let mut pool = package
                 .keys(CHARACTER_TABLE, CHARS_CONTAINER).or_internal("灰蕈迷境临时招募缺少干员表")?;
             pool.retain(|id| {
-                id.starts_with("char_")
-                    && !id.contains("amiya")
+                !id.contains("amiya")
                     && !hired.contains_key(id.as_str())
                     && Operator::load(package, id).is_some_and(|op| {
                         ticket.allows(&op)
                             && rarities.contains(&json!(op.rarity))
-                            && op.data.bool("IsNotObtainable") != Some(true)
+                            && op.data.is_obtainable_operator(id)
                     })
             });
             pool.sort_unstable();

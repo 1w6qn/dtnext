@@ -15,7 +15,7 @@ pub(super) fn execute(
     let id = season.id.as_str();
     let mut inbox = Inbox::load(
         state, id, |entry| entry.filter(Value::is_object).unwrap_or_else(|| json!({})),
-        |row| now < season.end && number(row, "ts").saturating_add(ROOM_SECONDS) > now,
+        |row| now <= season.end && number(row, "ts").saturating_add(ROOM_SECONDS) > now,
     );
     let mut result = 0;
     match action {

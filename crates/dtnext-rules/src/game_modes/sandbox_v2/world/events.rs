@@ -123,6 +123,15 @@ pub(in super::super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Result<Val
     } else if !sel.choice.ends_with("_leave") {
         remove_event(ctx, &sel);
     }
+    if completed_choice && ctx.ordinary_mode() {
+        let event = &ctx.data["eventData"][sel.instance["id"].str_or_empty()];
+        if ctx.package.enum_text("enum__Torappu_SandboxV2EventType", &event["type"]) == Some("EVENT") {
+            if event["iconId"] == "mystery" {
+                economy::record_achievement(ctx, "achieve_1_8", 1, 1);
+            }
+            economy::add_achievement(ctx, "achieve_3_14", 1, 20);
+        }
+    }
     if completed_choice && sel.dungeon == "main" {
         if let Some(id) = sel.instance["src"]["id"]
             .as_str()
@@ -309,6 +318,7 @@ pub(super) fn advance(ctx: &mut Context<'_>, from_day: i64, assessment: bool) ->
     advance_effects(ctx);
     let mission = settle_expeditions(ctx, false)?;
     if ctx.ordinary_mode() {
+        story::next_day(ctx)?;
         for row in array_mut(&mut ctx.save["quest"]["pending"]) {
             if matches!(
                 row["id"].as_str(),
@@ -446,12 +456,7 @@ pub(super) fn spawn_npc(
     quest: &str,
 ) -> Result<()> {
     let config = &ctx.data["npcData"][id];
-    let badge = if quest.is_empty() {
-        0
-    } else {
-        let line = text(&ctx.data["questData"][quest], "questLine")?;
-        ctx.data["questLineData"][line].config_i64("questLineBadgeType")?
-    };
+    let badge = quest_badge(ctx, quest)?;
     let dialog = config["dialogIds"]
         .as_object()
         .context("sandbox NPC dialogue is missing")?;
@@ -465,9 +470,18 @@ pub(super) fn spawn_npc(
         .saturating_add(1);
     let npcs = array_mut(&mut map[node]);
     if !npcs.iter().any(|npc| npc["id"].as_str() == Some(id)) {
-        npcs.push(json!({"id":id,"instId":next,"type":i64::from(source == 2),"enable":true,"day":-1,"dialog":dialog,"badge":badge,"src":{"type":source,"id":quest}}));
+        let day = if id == "npc_market_tfalco" { 1 } else { -1 };
+        npcs.push(json!({"id":id,"instId":next,"type":i64::from(source == 2),"enable":true,"day":day,"dialog":dialog,"badge":badge,"src":{"type":source,"id":quest}}));
     }
     Ok(())
+}
+
+pub(super) fn quest_badge(ctx: &Context<'_>, quest: &str) -> Result<i64> {
+    if quest.is_empty() {
+        return Ok(0);
+    }
+    let line = text(&ctx.data["questData"][quest], "questLine")?;
+    ctx.data["questLineData"][line].config_i64("questLineBadgeType")
 }
 
 fn refresh_events(ctx: &mut Context<'_>, from_day: i64) -> Result<()> {
@@ -571,8 +585,13 @@ pub(in super::super) fn battle_story(
             }
         }
         let quest = some_or!(npc["src"]["id"].as_str().filter(|id| !id.is_empty()), continue);
-        complete_quest(ctx, quest);
+        if quest != "mainline1_4" {
+            complete_quest(ctx, quest);
+        }
         if quest == "mainline1_1" && ctx.topic == "sandbox_1" {
+            complete_quest(ctx, "beginning_event_1");
+            complete_quest(ctx, "trig_guide_game_start");
+            economy::change_item(ctx, "sandbox_1_craft_1", 1)?;
             for (node, npcs) in super::MAIN_LAYOUT["openingNpc"].object_entries() {
                 ctx.save["main"]["npc"]["node"][node] = npcs.clone();
             }
@@ -584,6 +603,7 @@ pub(in super::super) fn battle_story(
             )?;
             push.push(json!({"path":"sandboxV2QuestLineStart","payload":{"topicId":ctx.topic,"questLineId":"mainline1a"}}));
         } else if matches!(quest, "mainline1_2_a" | "mainline1_2_b") {
+            complete_quest(ctx, "sideline_trademanmet1");
             for (instance, location, pending) in [
                 ("npc_trademan_main1_2a", "nD54F", "mainline1_2_a"),
                 ("npc_trademan_main1_2b", "nCA3B", "mainline1_2_b"),
@@ -636,12 +656,18 @@ pub(super) fn complete_quest(ctx: &mut Context<'_>, id: &str) {
         let completed = array_mut(&mut ctx.save["quest"]["complete"]);
         if !completed.iter().any(|value| value.as_str() == Some(line)) {
             completed.push(json!(line));
-            match line {
-                "mainline1b" => economy::record_achievement(ctx, "achieve_1_1", 1, 1),
-                "mainline2b" => economy::record_achievement(ctx, "achieve_1_2", 1, 1),
-                "mainline3c" => economy::record_achievement(ctx, "achieve_1_3", 1, 1),
-                _ => {}
-            }
+            let (archive, achievement) = match line {
+                "mainline1b" => ("story_1", "achieve_1_1"),
+                "mainline2b" => ("story_2", "achieve_1_2"),
+                "mainline3c" => ("story_3", "achieve_1_3"),
+                "sideline_miner" => ("story_4", "achieve_1_4"),
+                "sideline_xbele" => ("story_5", "achieve_1_5"),
+                "sideline_clking" => ("story_6", "achieve_1_6"),
+                "sideline_cook" => ("story_7", "achieve_1_7"),
+                _ => return,
+            };
+            story::unlock_archive(ctx, archive);
+            economy::record_achievement(ctx, achievement, 1, 1);
         }
     }
 }
@@ -748,7 +774,12 @@ fn choice_items(ctx: &Context<'_>, choice: &str, leave: bool) -> Option<ItemEffe
         "choice_weather_1_1" | "choice_pray_1_1" | "choice_pray_2_1" | "choice_scan_1_1" => {
             desc.split_once('，')?.0
         }
-        "choice_forest_1_5" | "choice_bug_2_2" | "choice_pig_1_2"
+        "choice_baselvl_1" | "choice_gate1_2" | "choice_main1_1" | "choice_main2_1" | "choice_main3_1"
+        | "choice_miner_1" | "choice_xbele_1" | "choice_xbele_2" | "choice_xbele_3" | "choice_clking_1"
+        | "choice_missionleave_1"
+        | "choice_forest_1_1" | "choice_forest_1_5" | "choice_forest_2_1" | "choice_forest_3_1"
+        | "choice_bug_1_1" | "choice_bug_2_1" | "choice_bug_2_2"
+        | "choice_pig_1_1" | "choice_pig_1_2"
         | "choice_wounded_1_1" | "choice_wounded_2_1" | "choice_tribe_1_1" | "choice_tribe_1_2" => {
             return Some(effects);
         }
@@ -764,7 +795,7 @@ fn choice_items(ctx: &Context<'_>, choice: &str, leave: bool) -> Option<ItemEffe
             .or_else(|| sentence.strip_prefix("出售"))
         {
             effects.costs.extend(item_ranges(ctx.items, ctx.topic, cost, true)?);
-        } else if let Some(reward) = sentence.strip_prefix("获得") {
+        } else if let Some(reward) = sentence.strip_prefix("获得").or_else(|| sentence.strip_prefix("获取")) {
             effects.rewards.extend(item_ranges(ctx.items, ctx.topic, reward, false)?);
         } else {
             return None;

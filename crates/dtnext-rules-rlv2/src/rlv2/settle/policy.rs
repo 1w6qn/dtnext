@@ -8,15 +8,15 @@ mod rogue_1 {
 
     struct Rogue1;
     pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
-        modes: SettlementModes { track_monthly: true, candles: true, use_live_predefined_mode: true, ..SettlementModes::DEFAULT },
+        modes: SettlementModes { candles: true, use_live_predefined_mode: true, ..SettlementModes::DEFAULT },
         summary: SummaryStyle { authored_end_zone: true, show_explore_tools: true, ..SummaryStyle::DEFAULT },
         ..SettlementRules::new(&Rogue1)
     };
 
     impl SettlementHooks for Rogue1 {
         fn record(&self, p: RecordPhase<'_, '_, '_>) -> RuleResult {
-            endings::settle(p.state, p.pkg, p.current, p.outer, p.brief, p.record, p.success, p.now)?;
-            opening::sync_modes(p.pkg, p.outer, p.now);
+            endings::settle(p.state, p.pkg, p.current, p.outer, p.brief, p.success, p.now)?;
+            opening::sync_modes(p.state, p.pkg, p.outer, p.now);
             Ok(())
         }
         fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, _current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
@@ -31,7 +31,7 @@ mod rogue_2 {
 
     struct Rogue2;
     pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
-        modes: SettlementModes { track_monthly: true, derive_remainder: true, freeze_special_accumulation: true, ..SettlementModes::DEFAULT },
+        modes: SettlementModes { derive_remainder: true, freeze_special_accumulation: true, ..SettlementModes::DEFAULT },
         summary: SummaryStyle { from_last_visited_on_win: true, mission_addition: false, trace_recruit_record: false, ..SummaryStyle::DEFAULT },
         ..SettlementRules::new(&Rogue2)
     };
@@ -42,13 +42,9 @@ mod rogue_2 {
                 let detail = p.pkg.rogue_detail("rogue_2").or_internal("水月与深蓝之树主题缺失")?;
                 story::record_clear(p.state, p.pkg, &detail, p.outer, p.brief, p.now)?;
             }
+            progress::settle(p.state, p.pkg, p.outer, p.current, p.brief, p.success, p.now)?;
+            modes::sync_outer(p.state, p.pkg, p.outer, p.now);
             Ok(())
-        }
-        fn collection_samples(&self, p: RecordPhase<'_, '_, '_>, available: i64) -> RuleResult<i64> {
-            let collected = progress::settle(p.state, p.pkg, p.outer, p.current, p.brief, p.record, p.success, p.now)?;
-            let samples = collected.saturating_mul(progress::COLLECTION_SAMPLES).min(available);
-            modes::sync_outer(p.pkg, p.outer, p.now);
-            Ok(samples)
         }
         fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, _current: &Value, outer: &Value, _mode: &str) -> RuleResult<SampleMultiplier> {
             Ok(SampleMultiplier::percent(progress::sample_efficiency(pkg, outer), true))
@@ -83,7 +79,7 @@ mod rogue_3 {
 
     struct Rogue3;
     pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
-        modes: SettlementModes { track_monthly: true, report: ReportScore::Normal, derive_remainder: true, save_remainder: false, ..SettlementModes::DEFAULT },
+        modes: SettlementModes { report: ReportScore::Normal, derive_remainder: true, save_remainder: false, ..SettlementModes::DEFAULT },
         summary: SummaryStyle { show_explore_tools: true, ..SummaryStyle::DEFAULT },
         ..SettlementRules::new(&Rogue3)
     };
@@ -92,7 +88,7 @@ mod rogue_3 {
         fn record(&self, p: RecordPhase<'_, '_, '_>) -> RuleResult {
             progress::settle(p.state, p.pkg, p.outer, p.current, p.brief, p.success, p.now)
         }
-        fn score_zones(&self, _state: &mut PlayerState, _pkg: &Package, input: &ScoreInput<'_>, passed: i64) -> i64 {
+        fn score_zones(&self, _state: &mut PlayerState, input: &ScoreInput<'_>, passed: i64) -> i64 {
             if input.mode == "NORMAL" { passed } else {
                 input.visited_zones - i64::from(input.success != 1)
             }
@@ -124,14 +120,18 @@ mod rogue_4 {
     struct Rogue4;
     pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
         modes: SettlementModes {
-            report: ReportScore::ExceptPresets, track_monthly: true, budget_from_content: true,
+            report: ReportScore::ExceptPresets, budget_from_content: true,
             derive_remainder: true, growth_cost_score_cap: true, ..SettlementModes::DEFAULT
         },
-        summary: SummaryStyle { authored_end_zone: true, seed_and_failure: true, ..SummaryStyle::DEFAULT },
+        summary: SummaryStyle { authored_end_zone: true, seed_and_failure: true, show_explore_tools: true, ..SummaryStyle::DEFAULT },
         ..SettlementRules::new(&Rogue4)
     };
 
     impl SettlementHooks for Rogue4 {
+        fn record_fields(&self, _state: &mut PlayerState, current: &Value, fields: &mut Map<String, Value>) {
+            let fragments = super::super::slot_ids(current.pointer("/module/fragment/fragments"));
+            fields.insert("fragmentList".into(), json!(fragments));
+        }
         fn record(&self, p: RecordPhase<'_, '_, '_>) -> RuleResult {
             progress::settle(p.state, p.pkg, p.outer, p.current, p.brief, p.success, p.now)
         }
@@ -148,22 +148,32 @@ mod rogue_5 {
 
     struct Rogue5;
     pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
-        modes: SettlementModes { credit_only_normal: true, track_monthly: true, budget_from_content: true, reports_applied_count: true, ..SettlementModes::DEFAULT },
+        modes: SettlementModes { credit_only_normal: true, budget_from_content: true, reports_applied_count: true, ..SettlementModes::DEFAULT },
         ..SettlementRules::new(&Rogue5)
     };
 
     impl SettlementHooks for Rogue5 {
         fn record(&self, p: RecordPhase<'_, '_, '_>) -> RuleResult {
-            if p.normal { progress::settle_normal(crate::rlv2::seed_mode::enabled(&p.current["game"]), p.state, p.pkg, p.outer, p.brief, p.success, p.now)?; }
+            let seeded = crate::rlv2::seed_mode::enabled(&p.current["game"]);
+            let mode = p.brief["mode"].str_or_empty();
+            if !seeded && p.success && matches!(mode, "NORMAL" | "MONTH_TEAM") {
+                let ending = p.brief["ending"].as_str().filter(|id| !id.is_empty())
+                    .or_internal("界园结算缺少有效结局")?;
+                crate::rlv2::ExplorationCounts::record(
+                    p.state, "rogue_5", mode, p.normal.then_some(p.grade), Some(ending),
+                )?;
+            }
+            if p.normal {
+                progress::settle_normal(seeded, p.state, p.pkg, p.outer, p.brief, p.success, p.now)?;
+            }
             Ok(())
         }
         fn after_medals(&self, state: &mut PlayerState, brief: &Value, ordinary_win: bool) -> RuleResult {
             if ordinary_win { mechanics::record_ending(state, brief)?; }
             Ok(())
         }
-        fn score_zones(&self, state: &mut PlayerState, pkg: &Package, input: &ScoreInput<'_>, passed: i64) -> i64 {
-            if input.mode == "NORMAL" { passed_with_sky_return(state, pkg, input.current, input.brief, input.success).unwrap_or(passed) }
-            else { passed }
+        fn score_zones(&self, state: &mut PlayerState, input: &ScoreInput<'_>, passed: i64) -> i64 {
+            passed + i64::from(input.mode == "NORMAL" && crate::rlv2::common::run_count(state, "leftFeishi") > 0)
         }
         fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
             Ok(if mode == "NORMAL" {
@@ -171,92 +181,6 @@ mod rogue_5 {
                 SampleMultiplier::percent(percent, true)
             } else { SampleMultiplier::display_only(BaseScoring::ROGUE_5_SPECIAL_DISPLAY_EFFICIENCY) })
         }
-    }
-
-    fn passed_with_sky_return(
-        state: &mut PlayerState, pkg: &Package, current: &Value, brief: &Value, success: i64,
-    ) -> Option<i64> {
-        if current["game"]["mode"].as_str() != Some("NORMAL")
-            || brief["mode"].as_str() != Some("NORMAL")
-            || brief["over"].as_bool() != Some(true)
-            || brief["success"].as_i64() != Some(success)
-            || !matches!(success, 0 | 1)
-        {
-            return None;
-        }
-        let zone = current.pointer("/player/cursor/zone")?.as_i64()?;
-        let key = zone.to_string();
-        let base_id = format!("zone_{zone}");
-        let map = current.pointer("/map/zones")?.as_object()?;
-        let ordinary = map.get(&key)?;
-        let id = ordinary["id"].as_str()?;
-        if zone <= 0
-            || ordinary["index"].as_i64() != Some(zone)
-            || ordinary.get("type").is_some()
-            || (id != base_id.as_str() && id != format!("{base_id}_b").as_str())
-            || brief["endZoneId"].as_str() != Some(base_id.as_str())
-        {
-            return None;
-        }
-
-        // 天途额外层分只计入已核实的返回路径。
-        let sky = current.pointer("/module/sky/zones")?.as_object()?;
-        let private = crate::ext::ext_get(state, &["rlv2", "run", "sky"])?;
-        let private_maps = private.get("maps")?.as_object()?;
-        if private.get("entry").is_some() || sky.is_empty() || sky.len() != private_maps.len()
-            || sky.contains_key(&key)
-        {
-            return None;
-        }
-        let mut sky_ids = Vec::with_capacity(sky.len());
-        for (key, row) in sky {
-            let authored_id = row["id"].as_str()?;
-            let visible = map.get(key)?;
-            let index = key.parse::<i64>().ok()?;
-            let origin = private_maps.get(key)?["origin"].as_i64()?.to_string();
-            if visible["id"].as_str() != Some(authored_id)
-                || visible["type"].as_str() != Some("SP")
-                || visible["index"].as_i64() != Some(index)
-                || row["ap"].as_i64() != Some(0)
-                || !row["nodes"].get(origin.as_str()).is_some_and(Value::is_object)
-                || !visible["nodes"].get(origin.as_str()).is_some_and(Value::is_object)
-            {
-                return None;
-            }
-            sky_ids.push(authored_id);
-        }
-
-        let detail = pkg.rogue_detail("rogue_5")?;
-        if sky_ids.iter().any(|id| !BaseScoring::FEISHI_RETURN_ZONES.contains(id)
-            || detail.dict_record("Zones", id).and_then(|row| row.str("Id")) != Some(*id)) {
-            return None;
-        }
-        let bonus = BaseScoring::FEISHI_RETURN_BONUS;
-        let entered = crate::ext::ext_get(state, &["rlv2", "run", "enteredZones"])?;
-        let entered = entered.as_object()?;
-        let passed = match crate::ext::ext_get(state, &["rlv2", "run", "passedZones"]) {
-            Some(value) => value.as_i64()?,
-            None if zone == 1 => 0,
-            None => return None,
-        };
-        if entered.len() != usize::try_from(passed).ok()?.checked_add(1)?
-            || !entered.contains_key("zone_1")
-            || !entered.contains_key(&base_id)
-            || entered.values().any(|n| n.as_i64() != Some(1))
-        {
-            return None;
-        }
-        if success == 1 {
-            let node = crate::rlv2::cursor_node(current)?.node;
-            if node["zone_end"].as_bool() != Some(true)
-                || mechanics::continues(current, zone)
-                || training::rogue_5_ending(pkg, node["stage"].as_str()?)?.as_str()
-                    != brief["ending"].as_str()?
-            {
-                return None;
-            }
-        }
-        Some(passed.saturating_add(success).saturating_add(bonus))
     }
 }
 mod rogue_6 {
@@ -269,7 +193,7 @@ mod rogue_6 {
 
     struct Rogue6;
     pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
-        modes: SettlementModes { track_monthly: true, budget_from_content: true, reports_applied_count: true, ..SettlementModes::DEFAULT },
+        modes: SettlementModes { budget_from_content: true, reports_applied_count: true, ..SettlementModes::DEFAULT },
         summary: SummaryStyle { authored_end_zone: true, seed_and_failure: true, ..SummaryStyle::DEFAULT },
         floors: FloorScore::Grid,
         ..SettlementRules::new(&Rogue6)
@@ -280,11 +204,6 @@ mod rogue_6 {
             progress::settle(p.state, p.pkg, p.outer, p.current, p.brief, p.success, p.now)?;
             if p.normal {
                 opening::settle_normal_opening(p.state, p.pkg, p.current, p.outer, p.grade, p.success)?;
-                if let Some(Value::Object(discovered)) = crate::ext::ext_get(p.state, &["rlv2", "run", "scrapDiscovered"]) {
-                    for id in discovered.keys() {
-                        p.outer["collect"]["scrap"][id] = json!({"state":2,"progress":[]});
-                    }
-                }
             }
             Ok(())
         }
@@ -339,7 +258,6 @@ struct SettlementModes {
     credit_only_normal: bool,
     reports_applied_count: bool,
     report: ReportScore,
-    track_monthly: bool,
     budget_from_content: bool,
     derive_remainder: bool,
     save_remainder: bool,
@@ -352,7 +270,7 @@ struct SettlementModes {
 impl SettlementModes {
     const DEFAULT: Self = Self {
         credit_only_normal: false, reports_applied_count: false, report: ReportScore::ExceptMonthly,
-        track_monthly: false, budget_from_content: false, derive_remainder: false,
+        budget_from_content: false, derive_remainder: false,
         save_remainder: true, growth_cost_score_cap: false, freeze_special_accumulation: false,
         candles: false, use_live_predefined_mode: false,
     };
@@ -402,19 +320,20 @@ pub(super) struct RecordPhase<'a, 'p, 'c> {
 pub(super) struct ScoreInput<'a> {
     pub mode: &'a str,
     pub visited_zones: i64,
-    pub brief: &'a Value,
     pub success: i64,
     pub current: &'a Value,
 }
 
 pub(super) trait SettlementHooks: Sync {
     fn record(&self, _phase: RecordPhase<'_, '_, '_>) -> RuleResult { Ok(()) }
-    /// Collection rewards precede predefined settlement; archival writes follow it.
-    fn collection_samples(&self, _phase: RecordPhase<'_, '_, '_>, _available: i64) -> RuleResult<i64> { Ok(0) }
-    fn archive(&self, _phase: RecordPhase<'_, '_, '_>) -> RuleResult { Ok(()) }
+    fn archive(&self, p: RecordPhase<'_, '_, '_>) -> RuleResult {
+        crate::rlv2::archive::relics::record(
+            p.state, p.pkg, p.current, p.outer, p.brief, p.record, p.success, p.now,
+        )
+    }
     fn after_medals(&self, _state: &mut PlayerState, _brief: &Value, _ordinary_win: bool) -> RuleResult { Ok(()) }
     fn growth_bonus(&self, _state: &mut PlayerState, _pkg: &Package, _outer: &mut Value, _detail: &Record<'_>) -> RuleResult { Ok(()) }
-    fn score_zones(&self, _state: &mut PlayerState, _pkg: &Package, _input: &ScoreInput<'_>, passed: i64) -> i64 { passed }
+    fn score_zones(&self, _state: &mut PlayerState, _input: &ScoreInput<'_>, passed: i64) -> i64 { passed }
     fn sample_multiplier(&self, state: &mut PlayerState, pkg: &Package, current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier>;
     fn verified_ending(&self, _state: &mut PlayerState, _pkg: &Package, _current: &Value, _zone: i64) -> RuleResult<Option<String>> { Ok(None) }
     fn failure_ending(&self, _state: &mut PlayerState) -> &'static str { "" }
@@ -452,9 +371,6 @@ impl<'a> SettlementPolicy<'a> {
         if self.rules().modes.candles { GrowthCurrency::Candles }
         else if self.normal() { GrowthCurrency::Score }
         else { GrowthCurrency::None }
-    }
-    pub(super) fn tracks_monthly_objectives(self, pkg: &Package, game: &Value) -> bool {
-        self.rules().modes.track_monthly && crate::rlv2::monthly::mode_tracks_objectives(pkg, game)
     }
     pub(super) fn normal_score_budget(self) -> bool { self.rules().modes.budget_from_content }
     pub(super) fn uses_score_remainder(self) -> bool { self.rules().modes.derive_remainder }
@@ -577,27 +493,27 @@ pub(in crate::rlv2) mod predefined {
                     items = grant(state, pkg, theme, now, &row, "Rewards")?;
                     outer["challenge"]["reward"][id] = json!(1);
                 }
-                rogue_4_progress::sync_challenges(outer, &detail, now);
+                rogue_4_progress::sync_challenges(outer, &ExplorationCounts::load(state, theme), &detail, now);
             } else if complete && !before {
                 items = grant(state, pkg, theme, now, &row, "Rewards")?;
                 if theme == "rogue_3" {
                     outer["challenge"]["grade"][id] = json!(2);
                     outer["challenge"]["reward"][id] = json!(1);
-                    rogue_3_modes::sync_outer(pkg, &detail, outer, true, now);
+                    rogue_3_modes::sync_outer(state, pkg, &detail, outer, true, now);
                 } else {
                     outer["challenge"]["reward"][id] = json!(1);
                     outer["challenge"]["grade"][id] = json!(2);
                 }
             }
             match theme {
-                "rogue_2" => rogue_2_modes::sync_outer(pkg, outer, now),
+                "rogue_2" => rogue_2_modes::sync_outer(state, pkg, outer, now),
                 "rogue_5" => rogue_5_progress::sync_challenges(&detail, outer)?,
                 _ => {}
             }
             let mut score = 0;
             let mut record = false;
             if theme == "rogue_3" {
-                score = crate::ext::ext_get_i64(state, &["rlv2", "run", "samiExp"]).unwrap_or(0).max(0);
+                score = crate::ext::ext_get_i64(state, &["rlv2", "run", "expEarned"]).unwrap_or(0).max(0);
                 let best = &mut outer["challenge"]["highScore"][id];
                 record = score > best.i64_or_zero();
                 if record {
@@ -614,64 +530,51 @@ pub(in crate::rlv2) mod predefined {
 
         pub(in crate::rlv2) fn month_team(self, points: i64, cap: i64) -> RuleResult<Option<Value>> {
             let Self { state, pkg, current, outer, theme, now } = self;
-            let id = match theme {
-                "rogue_1" | "rogue_2" | "rogue_3" => some_or!(current["game"]["predefined"].as_str(), return Ok(None)),
-                _ => current["game"]["predefined"].str_or_empty(),
-            };
+            let id = some_or!(current["game"]["predefined"].as_str(), return Ok(None));
             let detail = some_or!(pkg.rogue_detail(theme), return Ok(None));
             let row = some_or!(detail.dict_record("MonthSquad", id), return Ok(None));
             let start = current["game"]["start"].as_i64().unwrap_or(now);
             if monthly::month_available(pkg, theme, &row, start) {
                 monthly::project_chat(state, pkg, theme, &detail, &row, current, outer)?;
             }
-            let floor = || current["map"]["zones"].object_values()
-                .filter_map(|zone| zone["id"].as_str()?.strip_prefix("zone_")?.parse::<i64>().ok())
-                .max().unwrap_or(0);
-            let practitioner = matches!(theme, "rogue_4" | "rogue_5" | "rogue_6");
-            let (progress, target) = if practitioner {
-                some_or!(monthly::practitioner_progress(state, pkg, &detail, start, theme, id, outer), return Ok(None))
-            } else if theme == "rogue_3" {
-                let target = some_or!(monthly::month_objective(pkg, &detail, theme, id, start), return Ok(None)).goal;
-                let delta = crate::ext::ext_get_i64(state, &["rlv2", "run", "samiInterviewTask"]).unwrap_or(0);
-                let previous = outer["monthTeam"]["mission"][id][0].i64_or_zero().max(0);
-                let progress = if outer["monthTeam"]["reward"][id].as_i64() == Some(1) {
-                    previous
-                } else {
-                    previous.saturating_add(delta).max(0)
-                };
-                outer["monthTeam"]["mission"][id] = json!([progress, target]);
-                (progress, target)
-            } else {
-                let target = row.str("ZoneId").and_then(|id| id.strip_prefix("zone_")?.parse::<i64>().ok())
+            let before = outer["monthTeam"]["reward"][id].as_i64() == Some(1);
+            let (progress, target) = if let Some(zone_id) = row.nonempty_str("ZoneId") {
+                let target = zone_id.strip_prefix("zone_").and_then(|id| id.parse::<i64>().ok())
                     .or_internal("月度小队目标区域无效")?;
-                let reached = if theme == "rogue_1" { current["player"]["cursor"]["zone"].i64_or_zero() } else { floor() };
+                let reached = super::super::trace_zone_order(&current["player"]).into_iter()
+                    .filter_map(|index| current["map"]["zones"][index.to_string()]["id"].as_str()?
+                        .strip_prefix("zone_")?.parse::<i64>().ok())
+                    .filter(|floor| *floor <= target)
+                    .max().unwrap_or(0);
                 if theme == "rogue_2" {
-                    rogue_2_modes::sync_outer(pkg, outer, now);
+                    rogue_2_modes::sync_outer(state, pkg, outer, now);
                 }
                 (reached, target)
+            } else {
+                let task = monthly::month_objective(pkg, &detail, theme, id, start)
+                    .or_internal("月度小队任务配置缺失")?;
+                let previous = outer["monthTeam"]["mission"][id][0].i64_or_zero();
+                let progress = if before {
+                    previous
+                } else {
+                    previous.saturating_add(common::run_count(state, "monthTeamProgress"))
+                };
+                outer["monthTeam"]["mission"][id] = json!([progress, task.goal]);
+                (progress, task.goal)
             };
-            let before = outer["monthTeam"]["reward"][id].as_i64() == Some(1);
-            let complete = if before { practitioner } else { progress >= target };
+            let complete = if before { matches!(theme, "rogue_4" | "rogue_5" | "rogue_6") } else { progress >= target };
             let mut items = Vec::new();
             let mut to = points;
             if complete && !before {
                 items = grant(state, pkg, theme, now, &row, "Items")?;
                 outer["monthTeam"]["reward"][id] = json!(1);
-                let active = match theme {
-                    "rogue_1" | "rogue_3" => pkg.rogue_topic(theme).and_then(|topic| topic.i64("FullStoredTime"))
-                        .is_some_and(|end| now < end) && row.i64("EndTime").is_some_and(|end| now < end),
-                    "rogue_2" => rogue_2_modes::awards_samples(pkg, &row, now),
-                    _ => monthly::update_id(pkg, &detail, theme, now).is_some()
-                        && row.i64("EndTime").is_some_and(|end| now < end),
-                };
+                let active = monthly::update_id(pkg, &detail, theme, now).is_some()
+                    && monthly::month_available(pkg, theme, &row, now);
                 if active {
                     to = points.saturating_add(row.require_i64("TokenRewardNum")?).min(cap).max(points);
                 }
             }
             let process = if theme == "rogue_6" { json!([progress]) } else { json!([progress, target]) };
-            if practitioner {
-                outer["monthTeam"]["mission"][id] = process.clone();
-            }
             Ok(Some(json!({
                 "bp":{"cnt":to-points,"from":points,"to":to},"gp":0,"items":items,
                 "mission":{"before":before,"complete":complete,"process":process},

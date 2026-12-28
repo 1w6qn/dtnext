@@ -153,20 +153,14 @@ fn all_leak_hp_at_most(extra: Option<&Map<String, Value>>, limit: &str) -> bool 
     };
     let mut leaked = false;
     for (key, count) in extra {
-        let mut parts = key.split(',');
-        if parts.next() != Some("ATTRIBUTE")
-            || !parts.next().is_some_and(|id| id.starts_with("enemy_"))
-            || parts.next() != Some("HP_RATIO")
-        {
-            continue;
-        }
+        let Some((id, ratio)) = battle_stats::hp_ratio(key) else { continue };
+        if !id.starts_with("enemy_") { continue; }
         match number(count) {
             Some(0) => continue,
             None => return false,
             Some(_) => {}
         }
-        let ratio = parts.next().and_then(|part| part.parse::<f64>().ok());
-        if parts.next().is_some() || !ratio.is_some_and(|ratio| (0.0..=limit).contains(&ratio)) {
+        if !ratio.is_some_and(|ratio| ratio <= limit) {
             return false;
         }
         leaked = true;

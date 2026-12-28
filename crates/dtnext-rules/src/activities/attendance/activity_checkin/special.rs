@@ -23,11 +23,14 @@ pub(super) fn reward_only(
     event.require_reward(REWARD_ONLY)?;
     let config = require_dyn_act_config(package, id)?;
     let pool_id = require_string(pool_id, "poolId")?;
-    if claim
-        && now
-            < config["constData"]["claimStartTime"].as_i64().or_internal("特别招募缺少开始时间")?
-    {
-        return Err(RuleError::bad_request("特别招募领取尚未开放"));
+    let constants = &config["constData"];
+    // 2026 感谢庆典预选在 07:00 结束，招募在 12:00 版本更新后开放。
+    let preselection_end = constants.field_i64("claimStartTime").or_internal("特别招募缺少预选结束时间")?;
+    let recruitment_start = constants.field_i64("countTime").or_internal("特别招募缺少招募开始时间")?;
+    RuleError::reject_if(now < recruitment_start && (claim || now >= preselection_end), "特别招募尚未开放")?;
+    if claim {
+        let stage = constants.field_str("unlockLevelId").or_internal("特别招募缺少解锁关卡")?;
+        RuleError::reject_if(!dtnext_rules_core::activity::stage_cleared(state, stage), "特别招募解锁关卡尚未通关")?;
     }
     let pool = config["rewardPoolDataDict"].get(pool_id).or_bad_request("特别招募队列不存在")?;
     let mut activity = activity_state(state, REWARD_ONLY, id)?;

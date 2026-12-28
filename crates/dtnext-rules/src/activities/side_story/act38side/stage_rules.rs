@@ -3,8 +3,7 @@
 pub mod battle {
     use crate::battle::activity::{DropRound, Drops};
     use dtnext_rules_core::prelude::*;
-    use super::super::{ORIGINAL, RERUN, RETRO, content, edition_at, entry_unlocked};
-    use crate::activities::shared::sidestory::Archive;
+    use super::super::{ORIGINAL, RERUN, RETRO, content, edition_at};
 
     const STAGE_PREFIX: &str = "act38side_";
     pub(in super::super) const TRUST_BONUS: [&str; 4] = [
@@ -15,10 +14,8 @@ pub mod battle {
     ];
 
     crate::activities::shared::sidestory::story_stages! {
-        STAGE_PREFIX, [ORIGINAL, RERUN], Archive::ListedStage(RETRO);
+        STAGE_PREFIX, RETRO;
         active: |pkg, now| edition_at(pkg, now, false),
-        entered: entry_unlocked,
-        allowed: |state, _, archived| !archived || dtnext_rules_core::activity::retro::block_open(state, RETRO),
         entries: ["act38side_st01", "act38side_ex01", "act38side_s01", "act38side_sp01"],
         favor: TRUST_BONUS,
     }
@@ -148,8 +145,33 @@ pub mod content {
     }
 
     pub(in super::super) struct Plates {
-        all: Vec<Plate>,
+        groups: Vec<Vec<Plate>>,
     }
+
+    // 内容包只给样片和日程。按 PRTS《揭幕者们/筹委会委托》r433984 核对覆盖范围，
+    // 每题用一组 (样片 SortId, 旋转下标) 生成题面，提交时仍接受其他可行组合。
+    const PUZZLE_LAYOUTS: [&[(usize, usize)]; 20] = [
+        &[(1, 3), (2, 1), (2, 3), (3, 1), (4, 0), (4, 1)],
+        &[(1, 0), (3, 2), (4, 1), (4, 3)],
+        &[(1, 1), (1, 3), (3, 0), (4, 1), (5, 1)],
+        &[(1, 3), (2, 2), (5, 1), (6, 3)],
+        &[(1, 0), (1, 2), (3, 0), (3, 2), (4, 0), (4, 1)],
+        &[(1, 0), (1, 2), (2, 2), (3, 2), (4, 0)],
+        &[(1, 1), (1, 3), (2, 1), (3, 0), (5, 0)],
+        &[(1, 3), (2, 2), (3, 1), (4, 2), (5, 2)],
+        &[(1, 0), (1, 1), (1, 3), (2, 0), (2, 1), (3, 2)],
+        &[(1, 1), (1, 3), (2, 1), (2, 2), (3, 1), (4, 1)],
+        &[(1, 1), (2, 0), (3, 2), (5, 1)],
+        &[(2, 0), (3, 1), (3, 3), (4, 2)],
+        &[(2, 0), (4, 1), (4, 3)],
+        &[(1, 0), (2, 1), (3, 3), (4, 3)],
+        &[(1, 1), (1, 3), (2, 1), (2, 3), (4, 0)],
+        &[(1, 0), (2, 0), (2, 2), (4, 1), (5, 1), (5, 3)],
+        &[(1, 3), (2, 1), (3, 0), (5, 0), (5, 2)],
+        &[(2, 1), (2, 3), (3, 0), (4, 1), (5, 0)],
+        &[(1, 1), (1, 3), (4, 0), (5, 1), (5, 3)],
+        &[(1, 0), (2, 2), (3, 2), (5, 0), (6, 0), (6, 1)],
+    ];
 
     impl Plates {
         pub fn load(package: &Package) -> RuleResult<Self> {
@@ -157,11 +179,19 @@ pub mod content {
             let rows = firework(package)
                 .and_then(|firework| firework.list("PlateData"))
                 .ok_or_else(invalid)?;
-            let mut all = Vec::new();
+            let mut groups = Vec::new();
             for entry in rows.records() {
                 let row = entry.table("Value").ok_or_else(invalid)?;
                 if row.require_bool("IsCraft")? {
                     continue;
+                }
+                let sort_id = row.i64("SortId").ok_or_else(invalid)?;
+                if sort_id == 1 {
+                    groups.push(Vec::new());
+                }
+                let group = groups.last_mut().ok_or_else(invalid)?;
+                if sort_id != group.len() as i64 + 1 {
+                    return Err(invalid());
                 }
                 let id = row.str("PlateId").ok_or_else(invalid)?;
                 let contents = row.list("PlateContents").ok_or_else(invalid)?;
@@ -180,37 +210,24 @@ pub mod content {
                 if entry.str("Key") != Some(id) || !matches!(orientations.len(), 2 | 4) {
                     return Err(invalid());
                 }
-                all.push(Plate {
+                group.push(Plate {
                     id: id.to_owned(),
                     orientations,
                 });
             }
-            if all.len() < 6 {
-                return Err(invalid());
-            }
-            Ok(Self { all })
+            Ok(Self { groups })
         }
 
-        /// 内容包只有委托日程和样片，服务器以现有样片组合出可解的本地题面。
-        pub fn board(&self, order: usize) -> Board {
-            let offset = (order - 1).wrapping_mul(5) % self.all.len();
-            let plates: Vec<_> = (0..6)
-                .map(|i| &self.all[(offset + i) % self.all.len()])
-                .collect();
-            let count = match order {
-                1..=2 => 2,
-                3..=10 => 3,
-                _ => 4,
-            };
-            let target =
-                plates[..count]
-                    .iter()
-                    .enumerate()
-                    .fold(Mask::default(), |mut target, (i, plate)| {
-                        target.0 |= plate.orientations[(order + i) % plate.orientations.len()].0;
-                        target
-                    });
-            Board {
+        pub fn board(&self, order: usize) -> RuleResult<Board> {
+            let invalid = || RuleError::internal(format!("烟花委托样片配置无效：{order}"));
+            let plates = self.groups.get(order - 1).ok_or_else(invalid)?;
+            let layout = *PUZZLE_LAYOUTS.get(order - 1).ok_or_else(invalid)?;
+            let mut target = Mask::default();
+            for &(sort_id, idx) in layout {
+                let plate = plates.get(sort_id - 1).ok_or_else(invalid)?;
+                target.0 |= plate.orientations.get(idx).ok_or_else(invalid)?.0;
+            }
+            Ok(Board {
                 groups: plates.iter().map(|plate| plate.id.clone()).collect(),
                 variants: plates
                     .iter()
@@ -227,9 +244,9 @@ pub mod content {
                     })
                     .collect(),
                 target,
-                slots: count + 1,
-                hints: count.min(3),
-            }
+                slots: layout.len(),
+                hints: layout.len().div_ceil(2),
+            })
         }
     }
 }

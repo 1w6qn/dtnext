@@ -38,10 +38,6 @@ pub(in crate::rlv2) fn prepare_gain(
     slot: &str,
     buffs: &[RelicBuff],
 ) -> RuleResult {
-    let base = content::base_relic_id(pkg, THEME, id);
-    if current["game"]["mode"].as_str() == Some("NORMAL") {
-        run_counter_add(state, &["sarkaz", "relics", base], 1);
-    }
     if let Some(init) = buffs
         .iter()
         .filter(|buff| buff.key.starts_with("layer_"))
@@ -555,6 +551,7 @@ pub(in crate::rlv2) fn battle_drops(
     state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
+    unavailable: &std::collections::BTreeSet<&str>,
     battle_id: &str,
     node_type: i64,
     outcome: &super::super::battle::BattleOutcome,
@@ -617,7 +614,7 @@ pub(in crate::rlv2) fn battle_drops(
                 .or_internal("额外藏品选项的物品配置缺失")?
                 .require_enum_value("Rarity")?;
             let extras = super::super::rogue_4_mechanics::reward_candidates(
-                pkg, current, tier, count + items.len(), &mut rng,
+                pkg, current, unavailable, tier, count + items.len(), &mut rng,
             )?;
             let target = items.len() + count;
             for mut item in extras {

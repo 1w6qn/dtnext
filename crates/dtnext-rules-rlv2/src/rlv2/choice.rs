@@ -85,7 +85,6 @@ fn item_exists(detail: &Record<'_>, item_id: &str) -> bool {
 /// 内容包缺少选项到道具的映射，图标和描述的对应关系由 24 份 selectChoice 抓包推断。
 fn choice_deterministic_items(
     state: &mut PlayerState,
-    pkg: &Package,
     current: &Value,
     player: &Value,
     theme: &str,
@@ -93,7 +92,6 @@ fn choice_deterministic_items(
     choice: &ChoiceRow,
     choice_id: &str,
     previewed: bool,
-    now: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<Vec<(String, i64)>> {
     let mut rewards = Vec::<(String, i64)>::new();
@@ -235,8 +233,7 @@ fn choice_deterministic_items(
         None
     };
     let kind = some_or!(random_kind, return Ok(Vec::new()));
-    let phase = rewards::PoolPhase::Resolve;
-    let pool = selection::for_theme(theme).relics.pool(state, pkg, detail, current, theme, kind, now, phase)?;
+    let pool = rewards::pool(state, detail, current, theme, kind);
     if pool.is_empty() {
         return Ok(rewards);
     }
@@ -475,9 +472,6 @@ fn apply_choice_cost(
         let reduce_max = resource.contains("及等量上限");
         pay_choice_resource(player, current, SpendKind::Hope { reduce_max }, amount, "希望不足")?;
         receipt.paid_gold_or_hope |= amount > 0;
-        if theme == "rogue_1" {
-            run_counter_add(state, &["hopeSpent"], amount);
-        }
         return Ok(());
     }
     if resource.contains("掷骰次数") {
@@ -949,7 +943,7 @@ fn advance_after_exit(
     if theme == "rogue_5" && !failed && player.pointer("/cursor/position/x").is_some() {
         let battle = state.get(&["rlv2", "current", "player", "pending"])
             .is_some_and(|events| events[0]["type"] == "BATTLE_REWARD");
-        coin::finish_node_draw(pkg, current, player, battle);
+        coin::finish_node_draw(state, pkg, current, player, battle);
     }
     if sky {
         if let (false, Some(x), Some(y)) = (
@@ -1010,7 +1004,7 @@ fn advance_after_exit(
         if floor.count_passed_on_leaving() {
             run_counter_add(floor.state, &["passedZones"], 1);
         }
-        super::collection::pass_zone(floor.state, pkg, now)?;
+        super::collection::pass_zone(floor.state, pkg, floor.current, zone, now)?;
     }
     let continuation = floor.continuation()?;
     advance.next_state = continuation.next_state();

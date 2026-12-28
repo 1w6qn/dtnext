@@ -19,25 +19,16 @@ impl Settlement<'_, super::cost::Cost> {
             (outcome.complete_state, outcome.campaign, outcome.is_replay);
         let state_before = {
             let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id)?;
-            let state_before = entry.get(DungeonStageField::State);
+            let recorded = if campaign_entry { 0 } else { runs };
+            let state_before = stage_progress::apply_runs(&mut entry, complete_state, recorded);
             let first_clear = state_before != COMPLETE_STATE && complete_state == COMPLETE_STATE;
             outcome.first_clear = first_clear;
             if first_clear {
                 outcome.evidence.hit("首次达成完整通关评级");
             }
-            let state_after = if state_before != COMPLETE_STATE {
-                complete_state
-            } else {
-                state_before
-            };
-            outcome.state_after = state_after;
-            entry.set(DungeonStageField::State, state_after);
+            outcome.state_after = entry.get(DungeonStageField::State);
             if passed {
-                let times = entry
-                    .get(DungeonStageField::CompleteTimes)
-                    .saturating_add(runs);
-                entry.set(DungeonStageField::CompleteTimes, times);
-                outcome.complete_times_delta = runs;
+                outcome.complete_times_delta = recorded;
             }
             state.put_dungeon_stage_entry(entry)?;
             state_before
@@ -47,7 +38,7 @@ impl Settlement<'_, super::cost::Cost> {
             outcome.evidence.hit("首次非代理通过关卡");
             crate::open_server::v3::on_resource_stage_clear(state, package, &stage.stage_id, now)?;
         }
-        activity.record_progress(state, outcome, state_before)?;
+        activity.record_progress(state, outcome, state_before, runs)?;
         if !campaign_entry {
             let selected = six_star_selected_tags(state, self.pending, &stage.stage_id);
             outcome.six_star_gain = crate::six_star::accrue_six_star_point(
@@ -103,7 +94,8 @@ impl Settlement<'_, super::cost::Cost> {
                 started_at: self.started_at,
                 ap_spent,
                 rank: self.outcome.complete_state,
-                kills: self.outcome.kills,
+                total_kills: self.outcome.kills.saturating_mul(self.phase.runs),
+                runs: self.phase.runs,
                 campaign: self.outcome.campaign,
                 squad: &self.outcome.squad,
             },
@@ -118,7 +110,7 @@ impl Settlement<'_, super::cost::Cost> {
         first_pass: bool,
     ) -> RuleResult {
         let (stage, package, now) = (self.stage, self.package, self.now);
-        mission::mission_only::record_battle(state, package, now, ap_spent, self.outcome.kills)?;
+        mission::mission_only::record_battle(state, package, now, ap_spent, mission_ctx.total_kills())?;
         mission::on_newcomer_unlock(state, package, &stage.stage_id, now)?;
         let enemy_stats = self
             .stats

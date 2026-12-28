@@ -207,6 +207,7 @@ pub(in crate::rlv2) fn append_gold(pkg: &Package, current: &Value, amount: i64, 
 }
 
 pub(in crate::rlv2) fn battle_recovery(
+    state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
     player: &mut Value,
@@ -232,6 +233,7 @@ pub(in crate::rlv2) fn battle_recovery(
     let max_hp = player["property"]["hp"]["max"].as_i64().unwrap_or(old_hp);
     let hp = (old_hp + hp).clamp(i64::from(old_hp > 0), max_hp.max(old_hp)) - old_hp;
     add_hp(player, "current", hp);
+    collection::nonbattle_hp_loss(state, THEME, -hp);
     let shield = super::super::rogue_5_copper::gain_count(pkg, current, "rogue_5_shield", shield);
     add_property_i64(player, "shield", shield);
     for (key, count) in [("hp", hp), ("shield", shield)] {
@@ -281,7 +283,9 @@ pub(in crate::rlv2) fn advance_winning_layers(
     })
 }
 
-pub(in crate::rlv2) fn finish_band_node(pkg: &Package, current: &mut Value, player: &mut Value, battle: bool) {
+pub(in crate::rlv2) fn finish_band_node(
+    state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &mut Value, battle: bool,
+) {
     use crate::rlv2::buffs::{EffectQuery, Phase, Stack, View};
     let zone = player["cursor"]["zone"].i64_or_zero();
     let location = if super::super::portal::is_sky_zone(current, zone) { "node_sky" } else { "node" };
@@ -290,12 +294,8 @@ pub(in crate::rlv2) fn finish_band_node(pkg: &Package, current: &mut Value, play
     let cost = effects.amount(EffectQuery::new("node_finish_cost", "count", Stack::Sum)
         .with_label("id", "rogue_5_hp").with_label(location, node))
         .filter(|n| n.is_finite() && *n > 0.0 && n.fract() == 0.0).unwrap_or_default() as i64;
-    let before = player["property"]["hp"]["current"].i64_or_zero();
-    let paid = cost.min(before.saturating_sub(1).max(0));
-    if paid > 0 {
-        add_hp(player, "current", -paid);
-        record_hp_cost(pkg, current, paid);
-    }
+    let paid = inventory::spend_hp_keep_one(state, THEME, player, cost);
+    record_hp_cost(pkg, current, paid);
 }
 
 pub(in crate::rlv2) fn failure_protection(
@@ -702,12 +702,8 @@ pub(in crate::rlv2) fn wrath_on_nonbattle_entry(
             continue;
         }
         let player = &mut current["player"];
-        let mut paid_hp = 0;
-        if let Some(before) = player.pointer("/property/hp/current").and_then(Value::as_i64).filter(|n| *n > 1) {
-            let hp = buff.num("hp").unwrap_or_default() as i64;
-            paid_hp = before.saturating_sub(before.saturating_add(hp).max(1));
-            add_hp(player, "current", -paid_hp);
-        }
+        let cost = (buff.num("hp").unwrap_or_default() as i64).saturating_neg();
+        let paid_hp = inventory::spend_hp_keep_one(state, THEME, player, cost);
         // 失去的是当前希望，不降低希望上限，也不透支之后的招募。
         if let Some(hope) = player.pointer_mut("/property/population").and_then(Value::as_object_mut) {
             let max = hope.field_i64("max").unwrap_or_default();
@@ -801,11 +797,8 @@ pub(in crate::rlv2) fn settle_battle_loot(
         })
         .map(|buff| buff.num("count").unwrap_or(0.0) as i64)
         .sum::<i64>();
-    let hp = player["property"]["hp"]["current"].i64_or_zero();
-    let loss = hp.saturating_sub(1).max(0)
-        .min(facts.sculptures_alive.saturating_mul(cost).max(0));
+    let loss = inventory::spend_hp_keep_one(p.state, THEME, player, facts.sculptures_alive.saturating_mul(cost));
     if loss > 0 {
-        add_hp(player, "current", -loss);
         earn["hp"] = json!(earn["hp"].i64_or_zero().saturating_sub(loss));
         earn["damage"] = json!(earn["damage"].i64_or_zero().saturating_add(loss));
         p.pushes.push(crate::rlv2::push::empty("rlv2BattleEventSimpleEvilTemple"));
@@ -832,6 +825,22 @@ pub(in crate::rlv2) fn tag_rewards(
     }
     rewards.append(loot);
     rewards.sort_by_key(|reward| reward["index"].as_i64());
+}
+
+pub(super) fn battle_coin_options(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    current: &Value,
+    roll: u64,
+    normal_only: bool,
+) -> Vec<Value> {
+    let extra = native_growth::run(state, pkg, THEME, Growth::CoinOptions);
+    super::copper::battle_coins(pkg, detail, current, roll, normal_only, 1 + extra as usize)
+        .into_iter()
+        .enumerate()
+        .map(|(sub, id)| json!({"id": id, "count": 1, "sub": sub}))
+        .collect()
 }
 
 pub(in crate::rlv2) fn duel_rewards(
@@ -865,18 +874,9 @@ pub(in crate::rlv2) fn duel_rewards(
         (false, 3, true) => (1, 1),
         _ => (0, 0),
     };
-    let unlocked = crate::rlv2::development::run_nodes(state, THEME);
-    let coin_choices = 1 + native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::CoinOptions, None) as usize;
     for slot in 0..coins {
-        reward(
-            super::super::rogue_5_copper::stock_coin_options(
-                detail, roll(state, &format!("coin|{slot}")), false, coin_choices,
-            )
-            .into_iter()
-            .enumerate()
-            .map(|(sub, (id, _))| json!({"id": id, "count": 1, "sub": sub}))
-            .collect(),
-        );
+        let seed = roll(state, &format!("coin|{slot}"));
+        reward(battle_coin_options(state, pkg, detail, current, seed, false));
     }
     for id in pick_n(roll(state, "extra-ticket"), &tickets, extra_tickets) {
         let id = super::super::battle_reward::recruit_ticket_variant(pkg, current, THEME, &id, "battle");

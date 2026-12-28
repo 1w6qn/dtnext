@@ -499,7 +499,9 @@ pub(in crate::rlv2) fn scale_node_reward(pkg: &Package, node: &Value, item: &str
         })
 }
 
-pub(in crate::rlv2) fn node_effect_rewards(pkg: &Package, node: &Value, reward_seed: u64) -> Vec<Value> {
+pub(in crate::rlv2) fn node_effect_rewards(
+    state: &mut PlayerState, pkg: &Package, current: &Value, node: &Value, reward_seed: u64,
+) -> Vec<Value> {
     let mut rng = SeededRng::new(reward_seed);
     effect_buffs(pkg, node)
         .filter(|buff| buff.key == "totem_effect_reward")
@@ -507,7 +509,7 @@ pub(in crate::rlv2) fn node_effect_rewards(pkg: &Package, node: &Value, reward_s
             let id = match buff.text("id")?.as_str() {
                 "pool_battle_only" => {
                     let detail = pkg.rogue_detail(THEME)?;
-                    let candidates = item_pool(&detail, THEME, "relic")
+                    let candidates = crate::rlv2::archive::relics::pool(state, &detail, current, THEME)
                         .into_iter()
                         .filter(|id| {
                             relic_buffs(pkg, THEME, id).is_some_and(|buffs| {
@@ -540,7 +542,7 @@ pub(in crate::rlv2) fn grant_node_rewards(
 ) -> RuleResult<bool> {
     let zone = &current["player"]["cursor"]["zone"];
     let roll = random::keyed(state, current, "sami-node", &format!("{zone}|{}", node["index"]));
-    let rewards = node_effect_rewards(pkg, node, roll);
+    let rewards = node_effect_rewards(state, pkg, current, node, roll);
     if rewards.is_empty() {
         return Ok(false);
     }

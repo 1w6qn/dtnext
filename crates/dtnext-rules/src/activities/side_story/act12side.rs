@@ -89,17 +89,11 @@ fn reward_id(package: &Package, now: i64) -> Option<&'static str> {
 }
 
 pub(crate) fn archived(package: &Package, now: i64) -> bool {
-    package
-        .retro_activity(ARCHIVE_ID)
-        .and_then(|row| row.i64("StartTime"))
-        .is_some_and(|start| now >= start)
+    dtnext_rules_core::activity::retro::archive_open(package, ARCHIVE_ID, now)
 }
 
 fn archive_open(state: &mut PlayerState, package: &Package, now: i64) -> bool {
-    archived(package, now)
-        && state
-            .get(&["retro", "block", ARCHIVE_ID, "open"])
-            .is_some_and(|open| open.as_bool() == Some(true) || open.as_i64() == Some(1))
+    archived(package, now) && dtnext_rules_core::activity::retro::block_open(state, ARCHIVE_ID)
 }
 
 fn owned(state: &mut PlayerState, id: &str) -> i64 {
@@ -420,7 +414,7 @@ fn claim_milestone(
 ) -> RuleResult<Outcome> {
     let progress = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
     let path = ["activity", TYPE, id, "milestone", "got"];
-    let already = read_list(state, &path);
+    let already = crate::reward_claim::claimed(state, &path)?;
     let rows = content::milestones(package, id)?.into_iter().map(|row| {
         let claimed = already.iter().any(|key| key == row.id);
         (row.id, Requirement::PointsOrClaimed { points: row.points, claimed }, row.reward)
@@ -491,22 +485,11 @@ pub(crate) fn medal_progress(
     id: &str,
     medal: &str,
     params: &[String],
-    claimed_missions: &std::collections::HashSet<String>,
 ) -> Option<(i64, i64)> {
     match medal {
-        "medal_activity_12side_03" => {
-            let rows = package
-                .record(ACTIVITY_TABLE, "MissionGroup", id)?
-                .list("MissionIds")?;
-            let completed = (0..rows.len())
-                .filter_map(|index| rows.str(index))
-                .filter(|mission| claimed_missions.contains(*mission))
-                .count();
-            Some((completed as i64, rows.len() as i64))
-        }
         "medal_activity_12side_04" => {
             let claimed: BTreeSet<_> =
-                read_list(state, &["activity", TYPE, id, "milestone", "got"])
+                crate::reward_claim::claimed(state, &["activity", TYPE, id, "milestone", "got"]).ok()?
                     .into_iter()
                     .collect();
             let photos: Vec<_> = content::photos(package, id)
@@ -531,11 +514,7 @@ pub(crate) fn medal_progress(
         }
         "medal_activity_12side_12" => {
             let count = ext_get_i64(state, &[EXT, id, "recycleGifts"])?;
-            let target = if id == ORIGINAL {
-                10
-            } else {
-                params.get(1)?.parse().ok()?
-            };
+            let target = params.get(1)?.parse().ok()?;
             Some((count, target))
         }
         _ => None,

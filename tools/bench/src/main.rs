@@ -37,16 +37,16 @@ struct Args {
     /// request body 从文件读（避免 shell 引号转义问题）
     #[arg(long)]
     body_file: Option<String>,
-    /// 总请求数上限（0 = 按 duration 压满）
+    /// 预热和正式测量各自的请求数上限，0 表示各阶段仅按时长截止
     #[arg(long, default_value_t = 0)]
     requests: u64,
     /// request header，形如 "uid: 1"（可重复；单端点模式或无 uid 轮转时使用）
     #[arg(long = "header")]
     headers: Vec<String>,
-    /// concurrent connections
+    /// 并发连接数，必须大于 0
     #[arg(long, default_value_t = 32)]
     connections: usize,
-    /// duration in seconds
+    /// 正式测量秒数，必须大于 0
     #[arg(long, default_value_t = 5)]
     duration: u64,
     /// 混合负载 spec（JSON 文件）；设置后按 weight 轮转请求
@@ -160,6 +160,10 @@ fn request_template(
 #[tokio::main]
 async fn main_inner() -> anyhow::Result<()> {
     let args = Args::parse();
+    anyhow::ensure!(
+        args.duration > 0 && args.connections > 0,
+        "测量时长和连接数必须大于 0"
+    );
     let (ops, schedule) = build_ops(&args)?;
     let ops = Arc::new(ops);
     let schedule = Arc::new(schedule);

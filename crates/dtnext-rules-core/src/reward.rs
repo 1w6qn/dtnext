@@ -23,12 +23,12 @@ impl Replication {
             item.enum_name("Type", ITEM_TYPE_ENUM) != Some(item_type),
             "复刻兑换物品类型不符",
         )?;
-        let limit = item.int_value("Count").filter(|&n| n > 0)
+        let limit = item.i64("Count").filter(|&n| n > 0)
             .or_internal("复刻物品持有上限无效")?;
         let vouchers_per_copy = row.table("ReplicateTokenItem")
             .filter(|token| token.str("Id") == Some("REP_COIN")
                 && token.enum_name("Type", ITEM_TYPE_ENUM) == Some("REP_COIN"))
-            .and_then(|token| token.int_value("Count"))
+            .and_then(|token| token.i64("Count"))
             .filter(|&n| n > 0)
             .or_internal("复刻情报凭证配置无效")?;
         Ok(Some(Self { limit, vouchers_per_copy }))
@@ -124,6 +124,28 @@ impl RewardBundle {
         }
     }
 
+    // 无仓库分类的礼包在领取时展开，消耗类礼包保留给玩家手动使用。
+    pub fn opens_on_grant(&self, package: Option<&Package>) -> RuleResult<bool> {
+        match self.item_type.as_str() {
+            "UNI_COLLECTION" => Ok(true),
+            "ITEM_PACK" => {
+                let item = package.and_then(|pkg| pkg.item(&self.id))
+                    .filter(|row| row.enum_name("ItemType", ITEM_TYPE_ENUM) == Some("ITEM_PACK"))
+                    .or_internal("礼包缺少物品定义或类型不符")?;
+                match item.enum_name("ClassifyType", dtnext_data::enums::ITEM_CLASSIFY_TYPE) {
+                    Some("NONE") => Ok(true),
+                    Some("CONSUME") => Ok(false),
+                    _ => Err(RuleError::internal("礼包仓库分类无效")),
+                }
+            }
+            _ => Ok(false),
+        }
+    }
+
+    pub fn stores_consumable(&self, package: &Package) -> RuleResult<bool> {
+        Ok(crate::item::is_consumable_type(&self.item_type) && !self.opens_on_grant(Some(package))?)
+    }
+
     pub fn unpack(&self, package: &Package) -> RuleResult<Vec<Self>> {
         let (pack, key, contents) = match self.item_type.as_str() {
             "ITEM_PACK" => (package.item_pack(&self.id), "PackId", "Content"),
@@ -164,7 +186,7 @@ impl RewardBundle {
         valid_id: impl FnOnce(&str) -> bool,
     ) -> Result<Self, RewardDecodeError> {
         let id = record.str("Id").filter(|id| valid_id(id)).ok_or(RewardDecodeError::MissingId)?;
-        let count = record.int_value("Count").filter(|&n| n >= 0).ok_or(RewardDecodeError::InvalidCount)?;
+        let count = record.i64("Count").filter(|&n| n >= 0).ok_or(RewardDecodeError::InvalidCount)?;
         let ty = record.enum_value("Type")
             .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
             .ok_or(RewardDecodeError::InvalidType)?;

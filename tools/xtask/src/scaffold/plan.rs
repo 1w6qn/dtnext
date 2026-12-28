@@ -64,6 +64,21 @@ impl<'a> Plan<'a> {
         };
         let domain = handler
             .map(|(domain, _)| domain.to_string())
+            .or_else(|| {
+                if bare_id {
+                    return None;
+                }
+                let parent = path.rsplit_once('/')?.0;
+                let mut siblings = contracts
+                    .routes()
+                    .filter(|r| r.method == "POST")
+                    .filter(|r| r.path.rsplit_once('/').is_some_and(|(p, _)| p == parent))
+                    .filter_map(|r| Some(r.handler?.split_once("::")?.0));
+                let domain = siblings.next()?;
+                (ops.iter().any(|op| op.domain.as_deref() == Some(domain))
+                    && siblings.all(|other| other == domain))
+                .then(|| domain.to_owned())
+            })
             .unwrap_or_else(|| snake(stem));
         let action = handler
             .map(|(_, action)| action.to_owned())
@@ -150,7 +165,9 @@ impl<'a> Plan<'a> {
                 "// 加入 ordinary_update_domains!\n{domain}: {op} = {number}, \"{domain} 内容包不可用\";\n"
             ));
         } else {
-            registration.push_str(&format!("pub const {op}: u16 = {number};\n"));
+            registration.push_str(&format!(
+                "// 加入 operations!\npub const {op}: u16 = {number};\n"
+            ));
         }
         Ok(())
     }

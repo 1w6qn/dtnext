@@ -289,6 +289,7 @@ pub mod hunt {
         state: &mut PlayerState,
         package: &Package,
         stats: &Value,
+        runs: i64,
     ) -> RuleResult {
         let entries = content::hunt_entries(package, COLLAB_SEQUEL).or_internal("泡影苍霆猎人笔记配置无效")?;
         let base_enemy = |id: &str| {
@@ -333,7 +334,7 @@ pub mod hunt {
                     enemy,
                 ];
                 let previous = state.get_i64_or_zero(&path);
-                state.set_i64(&path, previous.saturating_add(killed))?;
+                state.set_i64(&path, previous.saturating_add(killed.saturating_mul(runs)))?;
             }
         }
         Ok(())

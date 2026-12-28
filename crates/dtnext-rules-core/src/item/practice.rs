@@ -27,6 +27,11 @@ fn refill_target(package: &Package) -> Option<i64> {
     (amount > 0 && amount <= capacity).then_some(amount)
 }
 
+pub fn record_imported_day(state: &mut PlayerState, day: i64) -> RuleResult {
+    ext_set_i64(state, REFILL_DAY, day)?;
+    Ok(())
+}
+
 fn pending_day(state: &mut PlayerState, now: i64) -> Option<i64> {
     let day = game_day_key(now);
     (now > 0 && ext_get_i64(state, REFILL_DAY).is_none_or(|last| last < day)).then_some(day)

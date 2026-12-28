@@ -146,7 +146,6 @@ impl Economy {
                 "请先撤回干员的召唤物再移动",
             )?;
         }
-        self.change_positions(shop, &json!({"positions":positions}), false)?;
-        RuleError::reject_if(self.deployment_count() > self.max_deployment(shop.season), "卫戍协议部署数量超限")
+        self.change_positions(shop, &json!({"positions":positions}), false)
     }
 }

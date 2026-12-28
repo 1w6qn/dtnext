@@ -1,6 +1,7 @@
 use super::{bands, difficulty, relics, reward_pools};
 use crate::rlv2::{
     PoolKind, active_pool_config, battle::{policy::finish::FinishInput, rewards::{RewardPhase, extend_collectible_choices}},
+    development::effects::{self as native_growth, Effect as Growth},
     pool_pick_indices, recruit, rng_below,
 };
 use dtnext_rules_core::prelude::*;
@@ -152,9 +153,19 @@ pub(super) fn append(p: &mut RewardPhase<'_, '_, '_>, groups: &mut Vec<Value>) -
         None => None,
     };
     let weather = (b.snapshot["fertileHope"] == true).then(|| scrap_pools[rng_below(&mut rng, scrap_pools.len())]);
-    for pool in base_scrap.into_iter().chain(weather) {
-        let id = reward_pools::draw_scrap(p.pkg, p.detail, pool, &mut rng)?;
-        groups.push(json!({"index":groups.len(),"done":0,"items":[{"id":id,"count":1,"sub":0}]}));
+    let extra = native_growth::run(p.state, p.pkg, b.theme, Growth::ScrapOptions) as usize;
+    for (slot, pool) in base_scrap.into_iter().chain(weather).enumerate() {
+        let mut candidates = reward_pools::scrap_pool(p.pkg, p.detail, pool)?;
+        let id = candidates.swap_remove(rng_below(&mut rng, candidates.len()));
+        let mut items = vec![json!({"id":id,"count":1,"sub":0})];
+        if extra > 0 {
+            let mut options = reward_pools::rng(p.state, &p.current, &format!("scrap-options|{}|{slot}", b.snapshot["battleId"]));
+            for sub in 1..=extra.min(candidates.len()) {
+                let id = candidates.swap_remove(rng_below(&mut options, candidates.len()));
+                items.push(json!({"id":id,"count":1,"sub":sub}));
+            }
+        }
+        groups.push(json!({"index":groups.len(),"done":0,"items":items}));
     }
     if matches!(stage, "ro6_b_2" | "ro6_b_2_dlc1")
         && b.outcome.enemy_exits.get("enemy_2142_shsggd").is_some_and(|&count| count > 0)

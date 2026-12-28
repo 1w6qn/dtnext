@@ -321,7 +321,7 @@ pub fn apply(
                 *kind,
             )?;
             if matches!(kind, Upgrade::Evolve) {
-                missions::evolve(state, character, *target)?;
+                missions::Training::Elite.record(state, character, *target)?;
                 if let Some((id, count)) = response["item"]["itemId"]
                     .as_str()
                     .and_then(|id| {
@@ -331,6 +331,8 @@ pub fn apply(
                 {
                     gained.insert(id.to_owned(), count);
                 }
+            } else if matches!(kind, Upgrade::Skill) {
+                missions::Training::Skill.record(state, character, *target)?;
             }
             response
         }

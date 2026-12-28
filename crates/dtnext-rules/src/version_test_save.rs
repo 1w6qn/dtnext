@@ -58,7 +58,7 @@ fn profile(
     }
     let default = skills
         .iter()
-        .position(|skill| skill["unlock"] == 1)
+        .position(dtnext_rules_core::character::skill_unlocked)
         .map_or(-1, |index| index as i64);
 
     let mut equip = Map::new();
@@ -66,7 +66,7 @@ fn profile(
     for (info, row) in modules {
         let id = &info.id;
         let visible = grade.0 >= info.show_phase;
-        let unlocked = visible && grade >= (info.unlock_phase, info.unlock_level);
+        let unlocked = info.available_at(grade.0, grade.1);
         let level = if unlocked {
             row.list("ItemCost")
                 .and_then(|list| {
@@ -94,7 +94,7 @@ fn profile(
         }
         equip.insert(
             id.clone(),
-            json!({"hide":i64::from(!visible),"locked":i64::from(!unlocked),"level":level}),
+            json!({"hide":i64::from(!visible),"locked":i64::from(!info.free_unlock() && !unlocked),"level":level}),
         );
     }
     Ok(json!({"skinId":skin,"defaultSkillIndex":default,"skills":skills,"equip":equip,"currentEquip":current_equip}))
@@ -118,12 +118,12 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
 
     let mut roster = Vec::new();
     let favor = load_max_favor(package).or_internal("满配模板缺少内容包信赖上限")?;
-    for id in keys.into_iter().filter(|id| id.starts_with("char_")) {
+    for id in keys {
         let def = some_or!(
             package.character(&id),
             continue
         );
-        if def.bool("IsNotObtainable") == Some(true) {
+        if !def.is_obtainable_operator(&id) {
             continue;
         }
         let grade = some_or!(highest_phase(&def), continue);
@@ -162,21 +162,24 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
                 );
             }
         }
-        if !templates.is_empty() {
-            templates.insert(id.clone(), base.clone());
-        }
-
         let potential = max_potential_rank(&def)
             .ok_or_else(|| RuleError::internal(format!("测试账号缺少有效潜能配置：{id}")))?;
         let mut operator = json!({
             "charId":id,"favorPoint":favor,
             "potentialRank":potential,
             "mainSkillLvl":skill_level,"level":grade.1,"exp":0,"evolvePhase":grade.0,
-            "gainTime":now,"skin":skin,"voiceLan":"CN_MANDARIN",
-            "defaultSkillIndex":base["defaultSkillIndex"].take(),"skills":base["skills"].take(),
-            "equip":base["equip"].take(),"currentEquip":base["currentEquip"].take()
+            "gainTime":now,"voiceLan":crate::home::initial_voice_language(package, &id, None)?
         });
-        if !templates.is_empty() {
+        if templates.is_empty() {
+            operator["skin"] = base["skinId"].take();
+            for field in ["defaultSkillIndex", "skills", "equip", "currentEquip"] {
+                operator[field] = base[field].take();
+            }
+        } else {
+            templates.insert(id.clone(), base);
+            for (field, value) in crate::char_ops::template_root_fields() {
+                operator[field] = value;
+            }
             operator["currentTmpl"] = json!(id);
             operator["tmpl"] = Value::Object(templates);
         }
@@ -279,7 +282,7 @@ fn maxed_seed(
         .or_internal("Content does not define the maximum level and AP")?;
     let doctor_level = authored.max();
     let max_ap = authored
-        .ap(doctor_level)
+        .max_ap(doctor_level)
         .or_internal("Content does not define the maximum level and AP")?;
     let mut seed = PlayerState::default_minimal();
     let mut save: Value = dtnext_json::from_slice(&seed.to_bytes())
@@ -313,6 +316,7 @@ fn maxed_seed(
     let mut state = PlayerState::from_save_json(
         &serde_json::to_vec(&save).map_err(|err| RuleError::internal(err.to_string()))?,
     )?;
+    dtnext_rules_core::favor::reconcile_import(&mut state, package)?;
     progress::seed_stage_access(&mut state, package, now)?;
     crate::training_ground::seed_template_completion(&mut state, package, now)?;
     base::seed(&mut state, package, base_ready_at)?;
@@ -331,5 +335,7 @@ fn maxed_seed(
     special_operator_completion::seed(&mut state, package, now)?;
     medal_seed::seed(&mut state, package, now)?;
     crate::mail::seed_template_archive(&mut state, package, registered_at, now)?;
+    // 预载历史进度不产生首次登录的实时通知。
+    crate::system_push::RequestNotices::take_all(&mut state)?;
     Ok(state)
 }

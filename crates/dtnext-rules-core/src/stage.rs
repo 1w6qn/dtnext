@@ -103,10 +103,18 @@ pub const DUNGEON: &str = "dungeon";
 pub const FAIL_STATE: i64 = 1;
 pub const PASS_STATE: i64 = 2;
 pub const COMPLETE_STATE: i64 = 3;
-const FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
+const ONCE_DROP: i64 = 1;
+const COMPLETE_DROP: i64 = 8;
 
 pub const fn rank_passed(rank: i64) -> bool {
     rank >= PASS_STATE
+}
+
+pub fn mainline_open_time(package: &Package, stage: Record<'_>) -> Option<i64> {
+    let zone = stage.str("ZoneId").filter(|id| id.starts_with("main_"))?;
+    package.root(dtnext_data::tables::ZONE_TABLE)?
+        .dict_record("MainlineAdditionInfo", zone)?
+        .i64("ZoneOpenTime").filter(|&start| start > 0)
 }
 
 pub fn zone_with_type<'a>(package: &'a Package, id: &str) -> Option<(&'a str, Record<'a>)> {
@@ -198,6 +206,21 @@ pub struct StageDropEntry {
     pub occ_percent: i64,
     pub item_id: String,
     pub item_type: String,
+}
+
+impl StageDropEntry {
+    pub fn from_display(row: Record<'_>) -> Option<Self> {
+        let drop_type = row.enum_value("DropType")?;
+        if !matches!(drop_type, 2 | 3 | 4 | 7 | 9) {
+            return None;
+        }
+        Some(Self {
+            drop_type,
+            occ_percent: row.enum_value("OccPercent")?,
+            item_id: row.nonempty_str("Id")?.to_owned(),
+            item_type: row.enum_name("Type", ITEM_TYPE_ENUM)?.to_owned(),
+        })
+    }
 }
 
 /// 悖论模拟关卡只在 HandbookStageData 中收录，进度存入 troop.addon.<charId>.stage。
@@ -397,7 +420,7 @@ pub fn stage_from_record(
     let stage_id = record.nonempty_str("StageId").filter(|&id| id == stage_id)?.to_owned();
     let zone_id = record.nonempty_str("ZoneId")?.to_owned();
     // 部分关卡以 -1 表示不适用，只有成功解码后才归一化为零。
-    let amount = |field| record.int_value(field).map(|n| n.max(0));
+    let amount = |field| record.i64(field).map(|n| n.max(0));
     let ap_cost = amount("ApCost")?;
     let ap_fail_return = amount("ApFailReturn")?;
     let exp_gain = amount("ExpGain")?;
@@ -406,6 +429,7 @@ pub fn stage_from_record(
     let complete_favor = amount("CompleteFavor")?;
     let practice_ticket_cost = amount("PracticeTicketCost")?;
     let danger_level = record.str("DangerLevel").unwrap_or("").to_string();
+    let stage_type = record.enum_name("StageType", dtnext_data::enums::STAGE_TYPE)?;
     let mut first_rewards = Vec::new();
     let mut first_pass_rewards = Vec::new();
     let mut drop_entries = Vec::new();
@@ -419,34 +443,28 @@ pub fn stage_from_record(
         if let Some(list) = drop_info.list("DisplayDetailRewards") {
             for entry in list.records() {
                 let Some(drop_type) = entry.enum_value("DropType") else { continue };
-                let Some(item_id) = entry.nonempty_str("Id") else { continue };
-                let Some(item_type) = entry.enum_name("Type", ITEM_TYPE_ENUM) else { continue };
-                if FIRST_CLEAR_DROP_TYPES.contains(&drop_type) {
-                    // Keep display-only IDs for previews and activity-specific
-                    // overrides, without treating missing quantity as a reward.
+                if matches!(drop_type, ONCE_DROP | COMPLETE_DROP) {
+                    let Some(item_id) = entry.nonempty_str("Id") else { continue };
+                    let Some(item_type) = entry.enum_name("Type", ITEM_TYPE_ENUM) else { continue };
+                    // 展示行不带数量。首通和三星奖励按关卡所属内容补齐。
                     if !first_rewards
                         .iter()
                         .chain(&first_pass_rewards)
                         .any(|bundle| bundle.id == item_id)
                     {
-                        let count = if item_id == "4002" && item_type == "DIAMOND" && drop_type == 8
-                        {
-                            amount("DiamondOnceDrop")?
-                        } else {
-                            0
+                        let count = match (item_type, item_id) {
+                            ("DIAMOND", "4002") if drop_type == COMPLETE_DROP => amount("DiamondOnceDrop")?,
+                            ("CHAR" | "FURN", _) | ("MATERIAL", "3105") => 1,
+                            ("ACTIVITY_ITEM", _) => {
+                                crate::activity::story_collection::first_coin(package, &stage_id, item_id).unwrap_or(0)
+                            }
+                            _ => 0,
                         };
-                        first_rewards.push(RewardBundle::new(item_id, count, item_type));
+                        let rewards = if drop_type == ONCE_DROP { &mut first_pass_rewards } else { &mut first_rewards };
+                        rewards.push(RewardBundle::new(item_id, count, item_type));
                     }
-                    continue;
-                }
-                if matches!(drop_type, 2 | 3 | 4 | 7 | 9) {
-                    let Some(occ_percent) = entry.enum_value("OccPercent") else { continue };
-                    drop_entries.push(StageDropEntry {
-                        drop_type,
-                        occ_percent,
-                        item_id: item_id.to_owned(),
-                        item_type: item_type.to_owned(),
-                    });
+                } else if let Some(drop) = StageDropEntry::from_display(entry) {
+                    drop_entries.push(drop);
                 }
             }
         }
@@ -457,7 +475,7 @@ pub fn stage_from_record(
     Some(StandardBattleStage {
         stage_id,
         zone_id,
-        campaign: record.enum_name("StageType", dtnext_data::enums::STAGE_TYPE)? == "CAMPAIGN",
+        campaign: stage_type == "CAMPAIGN",
         ap_cost,
         ap_fail_return,
         exp_gain,

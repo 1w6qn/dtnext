@@ -18,11 +18,9 @@ const EXT: &[&str] = &["dnExt", "autochessVerify1"];
 const RUN: &[&str] = &[EXT[0], EXT[1], "run"];
 const TRAINING: &str = "mode_training";
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct Catalog {
     activity: Activity,
-    missions: Vec<progression::Mission>,
+    missions: Vec<dtnext_rules_core::mission::MissionDef>,
 }
 
 #[derive(Deserialize)]
@@ -88,13 +86,11 @@ impl Catalog {
                 .or_bad_request("当前原包没有首期卫戍协议活动表，请选择该期原包")?;
             let activity = serde_json::from_value::<Activity>(row)
                 .map_err(|err| RuleError::bad_request(format!("当前原包的首期卫戍协议不完整：{err}")))?;
-            let (group, rows) = dtnext_rules_core::mission::activity_missions(package, ID)
+            let (group, missions) = dtnext_rules_core::mission::activity_missions(package, ID)
                 .or_bad_request("当前原包缺少首期卫戍协议任务组")?;
-            let missions = rows.into_iter().map(|row| serde_json::from_value::<progression::Mission>(
-                json!({"id":row.id,"template":row.template,"param":row.param,"rewards":row.rewards})
-            )).collect::<Result<Vec<_>, _>>()
-                .map_err(|err| RuleError::bad_request(format!("当前原包卫戍任务定义无效：{err}")))?;
-            if missions.is_empty() || missions.len() != group.mission_ids.len() {
+            if missions.is_empty() || missions.len() != group.mission_ids.len()
+                || missions.iter().any(|row| super::autochess::progression::objective(row, ID).is_none())
+            {
                 return Err(RuleError::bad_request("当前原包卫戍任务组不完整"));
             }
             Ok(Arc::new(Self { activity, missions }))

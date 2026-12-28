@@ -1,5 +1,4 @@
 //! 固定设施和养成的瞬时生产上界。资源池限定已核对的内容包，遇到未覆盖的技能退回仓容界。
-use dtnext_rules_core::tables::BUILDING_TABLE;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -89,7 +88,6 @@ struct Context<'a> {
     facilities: FacilityCounts,
     power_staff: &'a [&'a String],
     formulas: Vec<String>,
-    max_duration: i64,
 }
 
 impl Context<'_> {
@@ -279,11 +277,9 @@ impl Context<'_> {
                 "manu_prod_spd&bd" if desc.contains("基建内") => {
                     p.first()?.max(0.0) + p.get(1)?.max(0.0) * number_after(desc, "最多")? as f64
                 }
-                "manu_prod_spd_bd_n1" if p.is_empty() => {
-                    // 转换说明命中计数分支，但没有百分比，整站可能保留旧投影。
-                    retained = true;
-                    0.0
-                }
+                "manu_prod_spd_bd_n1" if p.is_empty() => 0.0,
+                "manu_prod_bd" if p.len() == 1 => positive(),
+                "manu_formula_spd&cost_bd" => p.first()?.max(0.0) * number_after(desc, "最多")? as f64,
                 "manu_prod_spd_bd" | "manu_prod_spd&limit&bd" => {
                     if p.iter().any(|v| *v < 0.0) {
                         return None;
@@ -298,13 +294,12 @@ impl Context<'_> {
                     let count = term_count(self.power_staff.iter().copied(), self.package, &term);
                     p.first()?.max(0.0) * (count / step) as f64
                 }
-                "manu_prod_spd_addition" => ramp_speed_value(desc, i64::MAX)?,
+                "manu_prod_spd_addition" | "manu_prod_cost_min" => ramp_speed_value(desc, i64::MAX)?,
                 "manu_skill_spd1" => {
                     let (term, unit) = class_speed(desc)?;
                     retained |= self.class_projection_can_keep_old(term);
                     unit * self.skill_count(term)? as f64
                 }
-                "manu_prod_cost_min" => ramp_speed_value(desc, self.max_duration)?,
                 "manu_formula_spd&bd" if desc.contains("同一个制造站") => positive(),
                 "manu_formula_spd&bd"
                     if desc.starts_with("进驻制造站时，<@cc.kw>")
@@ -391,27 +386,15 @@ mod opening;
 mod profile;
 
 fn formula_types(package: &Package, recipes: &BTreeSet<String>) -> Result<Vec<String>, String> {
+    if recipes.is_empty() {
+        return Err("没有可用配方".to_owned());
+    }
     recipes
         .iter()
         .map(|id| formula_buff_type(package, id))
         .collect::<Option<BTreeSet<_>>>()
         .map(|types| types.into_iter().collect::<Vec<_>>())
         .ok_or_else(|| "缺少配方关联的技能类型".to_owned())
-}
-
-fn max_recipe_duration(package: &Package, recipes: &BTreeSet<String>) -> Result<i64, String> {
-    recipes
-        .iter()
-        .map(|id| {
-            package
-                .record(BUILDING_TABLE, "ManufactFormulas", id)?
-                .i64("CostPoint")
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or("缺少配方生产点")?
-        .into_iter()
-        .max()
-        .ok_or_else(|| "没有可用配方".to_owned())
 }
 
 struct ProductRates {
@@ -505,7 +488,6 @@ pub fn manufacture_speed_ceiling(
             facilities: FacilityCounts { ..facilities },
             power_staff: &power_staff,
             formulas,
-            max_duration: max_recipe_duration(package, recipes)?,
         };
         ctx.profile(rooms, &roster, &links, &control)
     };

@@ -29,11 +29,7 @@ fn consumable_expiry(
                 return Err(RuleError::internal("周常理智补给缺少有效限时物品定义"));
             }
         }
-        // 官服周常补给和日常代理卡到下下周一 04:00 前一秒失效。HasTs 不能确定有效天数。
-        return crate::reset::game_week_start_day(now)
-            .checked_add(14)
-            .and_then(|day| day.checked_mul(86400))
-            .and_then(|ts| ts.checked_sub(14401)).or_internal("任务消耗品有效期溢出");
+        return Ok(crate::reset::following_game_week_end(now));
     }
     Err(RuleError::internal(format!(
         "任务消耗品缺少已核验的来源期限：{} ({source_type})",
@@ -53,7 +49,7 @@ pub(super) fn grant_rewards(
         if reward.id.is_empty() || reward.count <= 0 {
             continue;
         }
-        if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
+        if reward.stores_consumable(pkg)? {
             let expiry = if source_type == super::ACTIVITY_MISSION_TYPE
                 && reward.id == ARKODC_SUPPLY_PACK
                 && reward.item_type == "VOUCHER_MGACHA"

@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::window;
-use crate::activities::shared::sidestory;
 
 pub mod fog;
 
@@ -13,10 +12,6 @@ const RETRO: &str = "permanent_sidestory_4_Twilight_Of_Wolumonde";
 const TYPE: &str = "TYPE_ACT9D0";
 const COIN: &str = "act11d0_token_currency";
 const RERUN_COIN: &str = "act11d0_token_currency_rep_1";
-
-pub fn stage_belongs(stage_id: &str) -> bool {
-    stage_id.starts_with("act11d0_")
-}
 
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
     window::edition_at(package, now, reward_period, [RERUN, ORIGINAL])
@@ -30,33 +25,10 @@ pub fn missions_available(package: &Package, now: i64) -> bool {
     edition_at(package, now, true).is_some()
 }
 
-pub(crate) fn retro_stage(package: &Package, stage_id: &str, now: i64) -> bool {
-    stage_belongs(stage_id) && sidestory::archive_open(package, RETRO, now)
-}
-
-pub(crate) fn stage_open(package: &Package, stage_id: &str, now: i64) -> Option<bool> {
-    if !stage_belongs(stage_id) {
-        return None;
-    }
-    Some(match active_id(package, now) {
-        Some(edition) => sidestory::edition_zone_open(package, stage_id, edition, RERUN, ORIGINAL, now),
-        None => sidestory::archive_open(package, RETRO, now),
-    })
-}
-
-pub(crate) fn player_stage_open(
-    state: &mut PlayerState,
-    package: &Package,
-    stage_id: &str,
-    now: i64,
-) -> bool {
-    if !stage_belongs(stage_id) {
-        return true;
-    }
-    if retro_stage(package, stage_id, now) {
-        return sidestory::archive_unlocked(state, RETRO);
-    }
-    fog::require_unlocked(state, package, stage_id, now).is_ok()
+crate::activities::shared::sidestory::story_stages! {
+    "act11d0_", RETRO;
+    active: active_id,
+    allowed: |state, stage, archived| archived || fog::stage_unlocked(state, stage),
 }
 
 /// 活动开启、复刻继承进度或区域分期开放时，已满足前置的入口可能没有新的通关事件。
@@ -64,13 +36,7 @@ pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now
     if active_id(package, now).is_none() {
         return Ok(());
     }
-    sidestory::seed_stage_entries(
-        state,
-        package,
-        now,
-        ["act11d0_st01", "act11d0_ex01", "act11d0_mo01"],
-        |_, id| stage_open(package, id, now) == Some(true),
-    )
+    STAGES.seed_entries(state, package, now, ["act11d0_st01", "act11d0_ex01", "act11d0_mo01"])
 }
 
 crate::activities::shared::currency::edition_shops! {
@@ -85,22 +51,6 @@ pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
     ) {
         drops.append_coin_drops(round, edition, coin, "ACTIVITY_COIN");
     }
-}
-
-pub(crate) fn favor_gain(
-    package: &Package,
-    stage: &str,
-    started_at: i64,
-    char_id: &str,
-    base: i64,
-) -> f64 {
-    let boosted = stage_belongs(stage)
-        && active_id(package, started_at).is_some()
-        && matches!(
-            char_id,
-            "char_358_lisa" | "char_345_folnic" | "char_294_ayer" | "char_328_cammou"
-        );
-    base as f64 * if boosted { 1.5 } else { 1.0 }
 }
 
 #[derive(Default)]
@@ -161,6 +111,7 @@ pub(crate) mod mission_rules {
         pub stage: &'a str,
         pub rank: i64,
         pub kills: i64,
+        pub runs: i64,
         pub squad_size: usize,
         pub enemy_stats: &'a Value,
         pub extra_info: &'a Value,
@@ -219,7 +170,7 @@ pub(crate) mod mission_rules {
         let param_num = |index| param_at(meta, index).parse::<i64>().ok();
         match (meta.template.as_str(), param_at(meta, 0)) {
             ("CompleteAnyStage", "0") | ("CompleteStageAct", "1") => i64::from(
-                param_at(meta, 1) == battle.stage && stage_clear::meets_rank(meta, battle.rank, None),
+                param_at(meta, 1) == battle.stage && stage_clear::meets_rank(meta, battle.rank),
             ),
             ("CompleteStage", "0") => i64::from(param_at(meta, 1) == battle.stage && rank_passed(battle.rank)),
             ("EnemyKill", "0")
@@ -278,7 +229,7 @@ pub(crate) mod mission_rules {
             }) {
                 continue;
             }
-            let amount = increment(&meta, battle);
+            let amount = increment(&meta, battle).saturating_mul(battle.runs);
             if amount <= 0 {
                 continue;
             }

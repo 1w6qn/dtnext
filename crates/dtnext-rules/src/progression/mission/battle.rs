@@ -87,7 +87,8 @@ pub(crate) struct CollectionBattle<'a> {
     pub started_at: i64,
     pub ap_spent: i64,
     pub rank: i64,
-    pub kills: i64,
+    pub total_kills: i64,
+    pub runs: i64,
     pub campaign: bool,
     pub squad: &'a Value,
 }
@@ -106,9 +107,9 @@ pub(crate) fn on_collection_battle(
     }
     advance_collection_branch(state, pkg, now, "CostAp", "0", battle.ap_spent)?;
     if battle.campaign {
-        advance_collection_branch(state, pkg, now, "CompleteCampaign", "1", battle.kills)?;
+        advance_collection_branch(state, pkg, now, "CompleteCampaign", "1", battle.total_kills)?;
     }
-    advance_collection_branch(state, pkg, now, "StageWithEnemyKill", "1", battle.kills)?;
+    advance_collection_branch(state, pkg, now, "StageWithEnemyKill", "1", battle.total_kills)?;
     if !rank_passed(battle.rank) {
         return Ok(());
     }
@@ -117,23 +118,23 @@ pub(crate) fn on_collection_battle(
             && params.get(rank_index).is_none_or(|rank| battle.rank >= int_or(rank, 2))
     };
     let any_stage = |params: &[String]| qualifies(params, 2);
-    collection::advance(state, pkg, now, "CompleteStageAnyType", 1, any_stage)?;
-    advance_collection_branch(state, pkg, now, "CompleteStageOrCampaign", "0", 1)?;
-    collection::advance(state, pkg, now, "EnemyKillInAnyStage", battle.kills, any_stage)?;
+    collection::advance(state, pkg, now, "CompleteStageAnyType", battle.runs, any_stage)?;
+    advance_collection_branch(state, pkg, now, "CompleteStageOrCampaign", "0", battle.runs)?;
+    collection::advance(state, pkg, now, "EnemyKillInAnyStage", battle.total_kills, any_stage)?;
     let Some(stage) = stage_record_at(pkg, battle.stage_id, battle.started_at) else { return Ok(()) };
     let kind = stage_type(stage);
     if kind == Some("MAIN") && stage.i64("ApCost").is_some_and(|cost| cost > 0) {
-        collection::advance(state, pkg, now, "CompleteMainStage", 1, |params| qualifies(params, 1))?;
+        collection::advance(state, pkg, now, "CompleteMainStage", battle.runs, |params| qualifies(params, 1))?;
     }
     if kind == Some("DAILY") && battle.stage_id.starts_with("wk_") {
-        collection::advance(state, pkg, now, "CompleteDailyStage", 1, |params| {
+        collection::advance(state, pkg, now, "CompleteDailyStage", battle.runs, |params| {
             params.first().is_some_and(|branch| branch == "1")
                 && params.get(1).is_some_and(|category| category == "MATERIAL")
         })?;
     }
     if matches!(kind, Some("MAIN" | "SUB" | "ACTIVITY" | "DAILY")) {
         let squad_chars = dtnext_rules_core::squad::squad_char_stats(state, battle.squad);
-        collection::advance(state, pkg, now, "BattleFinishWithChar", 1, |params| {
+        collection::advance(state, pkg, now, "BattleFinishWithChar", battle.runs, |params| {
             qualifies(params, 3)
                 && params.get(1).is_some_and(|id| squad_chars.iter().any(|(char_id, _, _)| char_id == id))
         })?;

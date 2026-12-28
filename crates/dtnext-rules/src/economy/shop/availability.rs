@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 
-pub(super) fn low_catalog(table: &Value, now: i64) -> Result<(), &'static str> {
+pub(in crate::economy) fn low_catalog(table: &Value, now: i64) -> Result<(), &'static str> {
     const MISSING: &str = "资质凭证区缺少当前期货单（groups / groupsInfo / goodList）。";
     const INVALID: &str = "资质凭证区当期货单的分组、门槛或商品引用不完整。";
     let groups = table["groups"]

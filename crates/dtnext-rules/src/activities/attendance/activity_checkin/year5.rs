@@ -1,10 +1,9 @@
-use super::Event;
 pub(crate) mod stages;
 
 use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::activity::window::{ActivityPeriod, ActivityWindow};
 use super::{
-    activity_row_type, activity_state, activity_window, detail, granted_json, require_type,
-    write_activity, ITEM_ENUM,
+    activity_state, detail, granted_json, write_activity, Event, ITEM_ENUM,
 };
 pub(crate) use dtnext_rules_core::activity::MAIN_ENTRY as LIMITED_ENTRY;
 use dtnext_rules_core::prelude::*;
@@ -26,27 +25,8 @@ const FAVOR: &[&str] = &[
 ];
 
 pub(crate) fn active(package: &Package, now: i64) -> bool {
-    package.activity_info(ID).is_some_and(|row| {
-        row.str("Id") == Some(ID)
-            && activity_row_type(package, row) == Some(TYPE)
-            && row
-                .i64("StartTime")
-                .is_some_and(|start| start > 0 && now >= start)
-            && row.i64("EndTime").is_some_and(|end| now <= end)
-    })
-}
-
-fn eligible_stage(package: &Package, stage_id: &str) -> bool {
-    package
-        .stage(stage_id)
-        .is_some_and(|stage| {
-            let kind = stage.enum_name("StageType", dtnext_data::enums::STAGE_TYPE);
-            matches!(kind, Some("MAIN" | "DAILY"))
-                || (kind == Some("SUB")
-                    && stage
-                        .str("ZoneId")
-                        .is_some_and(|zone| zone.starts_with("main_")))
-        })
+    ActivityWindow::for_activity(package, ID, TYPE)
+        .is_some_and(|window| window.allows(ActivityPeriod::Play, now))
 }
 
 pub(crate) fn chapter_stage(package: &Package, stage_id: &str) -> bool {
@@ -93,7 +73,7 @@ pub(crate) fn open_chapter(
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage_id: &str, now: i64) -> &'static [&'static str] {
-    if active(package, now) && eligible_stage(package, stage_id) {
+    if active(package, now) && crate::activities::shared::favor::main_or_resource(package, stage_id) {
         FAVOR
     } else {
         &[]
@@ -150,17 +130,8 @@ pub(crate) fn record_ap(
     started_at: i64,
     stage_id: &str,
     ap: i64,
-    is_retro: bool,
 ) -> RuleResult<bool> {
-    if ap <= 0 || !active(package, started_at) {
-        return Ok(false);
-    }
-    if !eligible_stage(package, stage_id)
-        && !(is_retro
-            && package
-                .retro_stage(stage_id)
-                .is_some())
-    {
+    if ap <= 0 || !active(package, started_at) || !crate::activities::shared::favor::main_or_resource(package, stage_id) {
         return Ok(false);
     }
     let mut activity = activity(state, ID)?;
@@ -204,10 +175,9 @@ pub(super) fn claim(
     event: Event<'_>,
     count: i64,
 ) -> RuleResult<Map<String, Value>> {
-    let Event { package, now, id } = event;
-    require_type(package, id, TYPE)?;
+    let Event { package, id, .. } = event;
     RuleError::reject_if(id != ID, "未知战备物资活动")?;
-    activity_window(package, id, now)?;
+    event.require_reward(TYPE)?;
     RuleError::reject_if(!(1..=i64::from(i32::MAX)).contains(&count), "rewardCount 必须是正整数")?;
     let config = detail(package, "Year5GeneralData", id).or_internal("战备物资配置缺失")?;
     let step = config
@@ -242,11 +212,4 @@ pub(super) fn claim(
     };
     write_activity(state, TYPE, id, activity)?;
     Ok(Map::from_iter([("reward".into(), granted_json(&items))]))
-}
-
-pub(crate) fn hidden_story_open(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "cowLevel", EG6, "rts"])
-        .is_some_and(|ts| ts > 0)
-        || stage_cleared(state, EG6)
 }

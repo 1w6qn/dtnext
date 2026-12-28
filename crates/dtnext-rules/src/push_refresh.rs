@@ -184,7 +184,7 @@ fn collect_unlocks(
         }
     }
     if let Some(package) = package.filter(|_| changed("dungeon") || changed("inventory")) {
-        let special = crate::mainss::accessible_special_stories(state, package, now);
+        let special = crate::combat::special_story::unlocked(state, package, now);
         let special = seen.take("special", special);
         if !special.is_empty() {
             out.push(message("specialStageUnlock", json!({"unlockList":special})));
@@ -285,11 +285,6 @@ pub fn refresh(
         }
     }
 
-    if let Some(package) = package {
-        if crate::item::auto_use_expired_ap(state, package, now)? {
-            out.push(message("apSupplyAutoUse", json!({})));
-        }
-    }
     if let Some(crisis) = crisis {
         collect_crisis_unlocks(state, crisis, &mut seen, &mut out);
     }

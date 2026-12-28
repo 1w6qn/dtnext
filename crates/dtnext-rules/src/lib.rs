@@ -155,10 +155,10 @@ pub use accrue::{
 pub use clue::{
     accrue_meeting, delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue,
     get_meetingroom_reward, load_clue_constants, put_clue_to_the_board,
-    put_clue_to_the_board_auto, send_clue, send_clue_auto,
+    put_clue_to_the_board_auto,
     take_clue_from_board, BoardOutcome, ClueBoxOutcome, ClueConstants, DailyClueOutcome,
     DeleteClueOutcome, MeetingAccrual, MeetingRewardOutcome, ReceiveClueOutcome,
-    SendClueOutcome, CLUE_BASE_SECONDS, CLUE_TABLE, MEETING_PHASE_EFFICIENCY,
+    CLUE_BASE_SECONDS, CLUE_TABLE, MEETING_PHASE_EFFICIENCY,
 };
 pub use construction::{
     build_room, complete_upgrade_room, degrade_room, room_can_level_down, room_max_level,
@@ -191,10 +191,9 @@ pub use manufacture::{
     ManufactureAccrual, SettleOutcome,
 };
 pub use meeting_board::{
-    confirm_message_board_reward, default_message_leave, empty_board, get_info_share_reward,
+    confirm_message_board_reward, default_message_leave, empty_board,
     get_message_board_content, load_meeting_board_constants,
-    others_message_board_content, start_info_share, BoardContent,
-    BoardRewardOutcome, InfoShareOutcome, MeetingBoardConstants,
+    others_message_board_content, BoardContent, BoardRewardOutcome, MeetingBoardConstants,
 };
 pub use mood::{
     active_buffs, apply_dorm_mood_exchange, buff_group_key,
@@ -202,8 +201,8 @@ pub use mood::{
     parse_mood_cost_points, parse_mood_eliminate, parse_room_wide_relief_points, parse_vup_values,
     points_to_scale, recompute_char_scales_at,
     sum_by_group_max, work_consumes, ActiveBuff, ControlProjection,
-    DormBuffEntry, DormBuffSplit, DormScope, MoodOutcome, DORM_BASE_POINTS,
-    DORM_PER_COMFORT_POINTS, DORM_PER_LEVEL_POINTS, MAX_AP, WORK_BASE_SCALE,
+    DormBuffEntry, DormBuffSplit, DormScope, MoodOutcome, DORM_PER_COMFORT_POINTS,
+    MAX_AP, WORK_BASE_SCALE,
 };
 pub use preset::{change_preset_name, edit_lock_queue, LockQueueOutcome, PresetNameOutcome};
 pub use resource_points::{
@@ -221,11 +220,9 @@ pub use specialization::{
     SpecCond, SpecReject, SpecUpgradeOutcome, UpgradeRequest,
 };
 pub use trading::{
-    accelerate_order, accrue_trading_with_package, change_sale_solution,
-    delete_order, delivery_batch, delivery_order,
-    refresh_trading_timeline,
-    settle_sale, AccelerateOutcome, DeleteOrderOutcome, DeliveryOutcome,
-    SaleSolutionOutcome, StrategyOutcome, TradingAccrual, TradingConstants,
+    accelerate_order, accrue_trading_with_package, delete_order, delivery_batch, delivery_order,
+    refresh_trading_timeline, AccelerateOutcome, DeleteOrderOutcome, DeliveryOutcome,
+    StrategyOutcome, TradingAccrual, TradingConstants,
 };
 pub use workshop::{apply_workshop_projection, neutral_workshop_buff};
 pub use workshop_synth::{
@@ -277,7 +274,9 @@ pub use gacha::{
     choose_pool_up, pool_detail, GachaTables, PoolInfo, GACHA_TABLE,
 };
 pub use grant::{grant_reward, grant_rewards};
-pub use dtnext_rules_core::item::{ap_regeneration_summary, refresh_ap_clock, status_currency};
+pub use dtnext_rules_core::item::{
+    ap_regeneration_summary, record_edited_ap_cap, refresh_ap_clock, status_currency,
+};
 pub use item::{grant_ap, use_item, use_items, UseItemOutcome, UseItemRequest};
 pub use pay::{
     confirm_order as pay_confirm_order, create_order as pay_create_order,
@@ -292,7 +291,7 @@ pub use reslock::{apply_reslock, ReslockKind};
 pub use credit_shop::refresh_daily as credit_shop_refresh_daily;
 pub use shop::{refresh_gp_shop, refresh_ls_shop, ShopListKind, ShopTables};
 pub use shop_buy::{
-    decompose_potential_item, purchase_shop_good, refresh_monthly_shop, use_voucher_skin,
+    decompose_potential_item, purchase_shop_good, use_voucher_skin,
     BuyOutcome, ShopInputs, ShopPurchase,
 };
 pub use template_shop::{

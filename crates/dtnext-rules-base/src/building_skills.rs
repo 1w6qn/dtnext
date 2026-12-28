@@ -58,8 +58,8 @@ impl Operator {
         })
     }
 
-    pub fn buffs(&self, package: &Package, room: &str, dispersed: bool, highest: bool) -> Vec<ActiveBuff> {
-        active_buffs_with_slot_selection(package, &self.id, self.level, self.phase, room, dispersed, highest)
+    pub fn buffs(&self, package: &Package, room: &str, dispersed: bool) -> Vec<ActiveBuff> {
+        active_buffs(package, &self.id, self.level, self.phase, room, dispersed)
     }
 }
 
@@ -70,26 +70,6 @@ pub fn active_buffs(
     evolve_phase: i64,
     room_type: &str,
     dispersed: bool,
-) -> Vec<ActiveBuff> {
-    active_buffs_with_slot_selection(
-        package,
-        char_id,
-        level,
-        evolve_phase,
-        room_type,
-        dispersed,
-        false,
-    )
-}
-
-pub fn active_buffs_with_slot_selection(
-    package: &Package,
-    char_id: &str,
-    level: i64,
-    evolve_phase: i64,
-    room_type: &str,
-    dispersed: bool,
-    highest_per_slot: bool,
 ) -> Vec<ActiveBuff> {
     let mut out = Vec::new();
     if dispersed {
@@ -126,20 +106,10 @@ pub fn active_buffs_with_slot_selection(
             Some((buff_id, (cond_phase, cond_level)))
         }).collect::<Option<Vec<_>>>();
         let Some(rows) = rows else { continue };
-        let rows = rows.into_iter();
-        if highest_per_slot {
-            let selected = rows
-                .filter(|&(_, condition)| condition <= (evolve_phase, level))
-                .max_by_key(|&(_, condition)| condition);
-            out.extend(selected.and_then(&load_buff));
-        } else {
-            out.extend(
-                rows.filter(|&(_, (cond_phase, cond_level))| {
-                    evolve_phase >= cond_phase && level >= cond_level
-                })
-                .filter_map(&load_buff),
-            );
-        }
+        let selected = rows.into_iter()
+            .filter(|&(_, condition)| condition <= (evolve_phase, level))
+            .max_by_key(|&(_, condition)| condition);
+        out.extend(selected.and_then(&load_buff));
     }
     out
 }

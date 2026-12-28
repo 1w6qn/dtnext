@@ -9,31 +9,11 @@ pub(super) struct TemporaryRecruit {
 }
 
 impl RecruitTicket<'_> {
-    pub(super) fn guaranteed_rarity(&self, detail: &Record<'_>, ticket: &Value) -> Option<i64> {
-        let free = self
-            .info
-            .list("ExtraFreeRarity")
-            .and_then(|list| list.i64(0));
+    pub(super) fn guaranteed_rarity(&self) -> Option<i64> {
         if self.temporary {
             return self.rarities.i64(0);
         }
-        if free.is_some() {
-            return free;
-        }
-        if let Some((_, rarity)) = self
-            .rules
-            .forced_starting_ticket
-            .filter(|(id, _)| self.initial && *id == self.ticket_id)
-        {
-            return Some(rarity);
-        }
-        if let Some(rarity) = initial::marked_starting_rarity(detail, self.current, ticket) {
-            return Some(rarity);
-        }
-        self.rules
-            .qualified_temporary
-            .is_some_and(|test| test(self.current, self.initial, self.ticket_id))
-            .then_some(3)
+        self.info.list("ExtraFreeRarity")?.i64(0)
     }
 
     pub(super) fn draw_temporary(

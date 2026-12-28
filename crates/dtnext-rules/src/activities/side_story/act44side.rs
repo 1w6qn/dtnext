@@ -32,7 +32,6 @@ const FAVOR_CHARACTERS: [&str; 4] = [
     "char_4203_kichi",
     "char_4199_makiri",
 ];
-const ORIGINAL_MEDAL_TARGET: i64 = 175_000;
 
 pub struct StartGame {
     pub activity_id: String,
@@ -245,7 +244,7 @@ fn play(
                         let path = ["activity", TYPE, activity_id, "milestone", "point"];
                         let points = state.get_i64_or_zero(&path);
                         state.set_i64(&path, points.saturating_add(game.income()))?;
-                        settle_activity_medals(state, package, now, ActivityScope::Informant)?;
+                        settle_activity_medals(state, package, now, ActivityScope::MilestonePoint(activity_id))?;
                     }
                 }
                 Action::Select(index) => game.select(&activity, index, training, &mut rng)?,
@@ -353,44 +352,13 @@ pub fn claim(
     if !activity.window.allows(ActivityPeriod::Claim, now) || !entry_unlocked(state) {
         return Err(RuleError::bad_request("成交回馈未开放"));
     }
-    let points = milestone_points(state, activity_id).unwrap_or(0);
+    let points = state.get_i64_or_zero(&["activity", TYPE, activity_id, "milestone", "point"]);
     let reached = Request::one_or_all(milestone_id, points, now)
         .milestones(activity.milestones, "奖励档位不存在或宝物袋不足")?;
     let got_path = ["activity", TYPE, activity_id, "milestone", "got"];
     let got = reward_claim::claimed(state, &got_path).map_err(invalid_game)?;
     reached.direct(&got)?
         .grant_recorded(state, package, now, &got_path, got, Medals::None)
-}
-
-pub(crate) fn milestone_points(state: &mut PlayerState, id: &str) -> Option<i64> {
-    state.get_i64(&["activity", TYPE, id, "milestone", "point"])
-}
-
-pub(crate) fn medal_progress(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
-    target: i64,
-) -> Option<(i64, i64)> {
-    let active = edition_at(package, now, true)?;
-    match (active, id) {
-        (ORIGINAL, ORIGINAL) => milestone_points(state, ORIGINAL).map(|points| (points, target)),
-        // 较新的内容包仅保留复刻的勋章配置，首开期间仍按当期门槛结算。
-        (ORIGINAL, RERUN) => {
-            milestone_points(state, ORIGINAL).map(|points| (points, ORIGINAL_MEDAL_TARGET))
-        }
-        (RERUN, RERUN) => {
-            let current = milestone_points(state, RERUN);
-            let original = milestone_points(state, ORIGINAL);
-            current
-                .into_iter()
-                .chain(original)
-                .max()
-                .map(|points| (points, target))
-        }
-        _ => None,
-    }
 }
 
 pub(crate) mod mission_rules {
@@ -417,12 +385,13 @@ pub(crate) mod mission_rules {
         started_at: i64,
         stage_id: &str,
         rank: i64,
+        runs: i64,
     ) -> RuleResult {
         if !rank_passed(rank) || !crate::act44side::stage_belongs(stage_id) || !entry_unlocked(state) {
             return Ok(());
         }
         let edition = some_or!(crate::act44side::edition_at(pkg, started_at, false), return Ok(()));
-        stage_clear::ClearRule::Informant.apply(state, pkg, edition, Some((stage_id, rank)))
+        stage_clear::ClearRule::Informant.apply(state, pkg, edition, Some((stage_id, rank, runs)))
     }
 
     pub(crate) fn claim_open(

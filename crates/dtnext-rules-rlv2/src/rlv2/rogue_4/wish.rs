@@ -1,5 +1,6 @@
 use dtnext_rules_core::prelude::*;
-use super::mechanics::{available_fragments, IDEA};
+use std::collections::BTreeSet;
+use super::mechanics::{available_fragments, IDEA, THEME};
 use super::super::*;
 
 pub(super) const BELL: &str = "rogue_4_relic_explore_5";
@@ -26,10 +27,6 @@ const HANDS: [&str; 8] = [
     "rogue_4_relic_legacy_165",
     "rogue_4_relic_hand_1",
     "rogue_4_relic_hand_2",
-];
-const BOOKS: [(&str, &str); 2] = [
-    ("rogue_4_relic_hand_4", "rogue_4_relic_book_4"),
-    ("rogue_4_relic_hand_5", "rogue_4_relic_book_5"),
 ];
 
 fn held(current: &Value, id: &str) -> bool {
@@ -61,16 +58,26 @@ fn suited(pkg: &Package, id: &str, roster: &[(&str, i64)], rarity: i64) -> bool 
         })
 }
 
-fn specific_reward(pkg: &Package, current: &Value, player: &Value) -> Option<&'static str> {
+fn paired_book<'a>(detail: &Record<'a>, hand: &str) -> Option<&'a str> {
+    detail.dict_record("Relics", hand)?.records("Buffs").find_map(|buff| {
+        buff.list("Blackboard")?.find_by_str("Key", "reliance_relics")?.nonempty_str("ValueStr")
+    })
+}
+
+fn specific_reward<'a>(
+    pkg: &Package, detail: &Record<'a>, current: &Value, player: &Value, unavailable: &BTreeSet<&str>,
+) -> Option<&'a str> {
     let roster = subprofessions(pkg, current);
     if let Some(id) = HANDS
         .into_iter()
-        .find(|id| !held(current, id) && suited(pkg, id, &roster, 5))
+        .find(|id| !unavailable.contains(*id) && suited(pkg, id, &roster, 5))
     {
         return Some(id);
     }
-    if let Some((_, book)) = BOOKS.into_iter().find(|(hand, book)| {
-        held(current, hand) && !held(current, book) && suited(pkg, hand, &roster, 4)
+    if let Some(book) = HANDS.into_iter().find_map(|hand| {
+        let book = paired_book(detail, hand)?;
+        (held(current, hand) && !unavailable.contains(book) && suited(pkg, hand, &roster, 4))
+            .then_some(book)
     }) {
         return Some(book);
     }
@@ -79,13 +86,13 @@ fn specific_reward(pkg: &Package, current: &Value, player: &Value) -> Option<&'s
         (150, "rogue_4_relic_legacy_146"),
         (80, "rogue_4_relic_legacy_174"),
     ] {
-        if gold >= amount && !held(current, id) {
+        if gold >= amount && !unavailable.contains(id) {
             return Some(id);
         }
     }
     let hp = player["property"]["hp"]["current"].i64_or_zero();
     if hp == 1 {
-        if let Some(id) = KING.into_iter().find(|id| !held(current, id)) {
+        if let Some(id) = KING.into_iter().find(|id| !unavailable.contains(*id)) {
             return Some(id);
         }
     }
@@ -93,7 +100,7 @@ fn specific_reward(pkg: &Package, current: &Value, player: &Value) -> Option<&'s
         && hp > 0
         && player["property"]["hp"]["max"].as_i64() == Some(hp)
     {
-        return LORD.into_iter().find(|id| !held(current, id));
+        return LORD.into_iter().find(|id| !unavailable.contains(*id));
     }
     None
 }
@@ -105,14 +112,16 @@ fn reward(id: &str) -> Value {
 fn random_reward(
     pkg: &Package,
     current: &Value,
+    unavailable: &BTreeSet<&str>,
     rng: &mut SeededRng,
-    offered: &std::collections::BTreeSet<String>,
+    offered: &BTreeSet<String>,
 ) -> RuleResult<Option<Value>> {
     let start = rng_below(rng, 3);
     for n in 0..3 {
         let rarity = 2 + ((start + n) % 3) as i64;
-        let candidates =
-            super::super::rogue_4_mechanics::reward_candidates(pkg, current, rarity, offered.len() + 1, rng)?;
+        let candidates = super::mechanics::reward_candidates(
+            pkg, current, unavailable, rarity, offered.len() + 1, rng,
+        )?;
         if let Some(id) = candidates
             .iter()
             .filter_map(|item| item["id"].as_str())
@@ -149,11 +158,12 @@ pub(in crate::rlv2) fn configure(
     let mut choices = Map::new();
     let mut extra = Map::new();
     let mut all = Vec::new();
-    let mut offered = std::collections::BTreeSet::new();
+    let unavailable = crate::rlv2::archive::relics::unavailable(state, detail, current, THEME);
+    let mut offered = BTreeSet::new();
     let mut rng = SeededRng::new(random::keyed(state, current, "sarkaz-wish", &event.to_string()));
 
     let specific = yearning
-        .then(|| specific_reward(pkg, current, player))
+        .then(|| specific_reward(pkg, detail, current, player, &unavailable))
         .flatten();
     if let Some(id) = specific {
         offered.insert(id.to_owned());
@@ -178,7 +188,7 @@ pub(in crate::rlv2) fn configure(
         let item = if number == 5 {
             specific.map(reward)
         } else {
-            random_reward(pkg, current, &mut rng, &offered)?
+            random_reward(pkg, current, &unavailable, &mut rng, &offered)?
         };
         let Some(item) = item else { continue };
         if let Some(id) = item["id"].as_str() {

@@ -13,6 +13,7 @@ clap.workspace = true
 dtnext-data.workspace = true
 dtnext-json.workspace = true
 dtnext-plan-stream.workspace = true
+dtnext-rules-core.workspace = true
 dtnext-unityfs.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -65,14 +65,7 @@ fn project(
         .team_quest_journal
         .as_ref()
         .ok_or_else(|| ShardError::unavailable("共竞目标小队状态暂不可用"))?;
-    let (mut stats, mut share) = rules::progress::read(state, &content.target_id);
-    let (imported_stats, imported_share) = rules::imported_stats(state, content);
-    for (value, imported) in stats.iter_mut().zip(imported_stats) {
-        *value = (*value).max(imported);
-    }
-    for (value, imported) in share.iter_mut().zip(imported_share) {
-        *value = (*value).max(imported);
-    }
+    let (stats, share) = rules::progress::personal(state, content)?;
     let invite_path = ["invite", "ACTIVITY", content.id.as_str()];
     let imported_closed = state
         .get(&invite_path)

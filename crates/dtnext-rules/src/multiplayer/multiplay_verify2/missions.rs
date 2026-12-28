@@ -77,10 +77,6 @@ pub(crate) fn medal_progress(
             let total = stages()?.map(|stage| stage_score(state, stage).min(3)).sum();
             (total, target(2)?)
         }
-        dtnext_rules_core::activity::act44side::MEDAL_TEMPLATE => (
-            state.get_i64_or_zero(&["activity", FAMILY, ID, "milestone", "point"]),
-            target(1)?,
-        ),
         _ => return None,
     })
 }

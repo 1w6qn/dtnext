@@ -337,7 +337,7 @@ pub fn accrue_favor_bubbles(
                 written += 1;
             }
         }
-        for (inst, comfort) in private_room_owners(state) {
+        for (inst, comfort) in private_room_owners(state, package)? {
             if write_bubble(
                 state,
                 inst,
@@ -394,13 +394,15 @@ fn stationed_inst_ids(state: &mut PlayerState) -> Vec<i64> {
     out
 }
 
-fn private_room_owners(state: &mut PlayerState) -> Vec<(i64, i64)> {
+fn private_room_owners(state: &mut PlayerState, package: &Package) -> RuleResult<Vec<(i64, i64)>> {
     let slots = state
         .object_keys(&["building", "rooms", "PRIVATE"])
         .unwrap_or_default();
     let mut owners = Vec::new();
     for slot in slots {
-        let comfort = state.get_i64_or_zero(&["building", "rooms", "PRIVATE", slot.as_str(), "comfort"]);
+        let level = crate::construction::completed_room_level(state, &slot, "PRIVATE");
+        let stored = state.get_i64_or_zero(&["building", "rooms", "PRIVATE", slot.as_str(), "comfort"]);
+        let comfort = crate::diy::clamp_room_comfort(Some(package), "PRIVATE", level, stored)?;
         let Some(Value::Array(list)) = state.get(&["building", "rooms", "PRIVATE", &slot, "owners"])
         else {
             continue;
@@ -414,21 +416,15 @@ fn private_room_owners(state: &mut PlayerState) -> Vec<(i64, i64)> {
         ids.dedup();
         owners.extend(ids.into_iter().map(|inst| (inst, comfort)));
     }
-    owners
+    Ok(owners)
 }
 
 /// 总氛围计入全部宿舍，楼层副手只取对应地下层的宿舍。
 fn dorm_comfort(state: &mut PlayerState, package: &Package) -> RuleResult<(i64, HashMap<i64, i64>)> {
     let ranks = layout_dorm_storey_rank(package)?;
-    let slots = state
-        .object_keys(&["building", "rooms", "DORMITORY"])
-        .unwrap_or_default();
     let mut total = 0;
     let mut floors = HashMap::new();
-    for slot in slots {
-        let comfort = state
-            .get_i64_or_zero(&["building", "rooms", "DORMITORY", slot.as_str(), "comfort"])
-            .max(0);
+    for (slot, comfort) in crate::diy::dorm_comforts(state, package)? {
         total += comfort;
         if let Some(&rank) = ranks.get(&slot) {
             floors.insert(rank, comfort);

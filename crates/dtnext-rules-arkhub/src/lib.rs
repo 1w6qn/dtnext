@@ -1,3 +1,4 @@
+use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 
@@ -18,8 +19,14 @@ pub use pixel::{
 pub const ACTIVITY_ID: &str = "act1arkhub";
 pub const HUB: &[&str] = &["activity", "ARK_HUB", ACTIVITY_ID];
 const PHASE_TWO: i64 = 1_787_040_000;
-const COIN: &[&str] = &["activity", "ARK_HUB", ACTIVITY_ID, "coin"];
-const SHOP_COIN: &[&str] = &["tshop", "shop_act1arkhub", "coin"];
+const WALLET: ActivityWallet<'static> = ActivityWallet {
+    shop: "shop_act1arkhub",
+    token: "act1arkhub_token_seal",
+    activity_coin: ["activity", "ARK_HUB", ACTIVITY_ID, "coin"],
+    mirror: ActivityMirror::Always,
+    init: WalletInit::RepairNulls,
+    invalid_balance: "巡展纪念章余额无效",
+};
 const PRIVATE: &[&str] = &["dnExt", "arkhub"];
 
 pub fn unit_id(uid: &str) -> u64 {
@@ -31,12 +38,17 @@ pub fn configuration(package: &Package) -> Option<dtnext_data::Record<'_>> {
     package.activity_data()?.dict_record("TypeActArkHubData", ACTIVITY_ID)
 }
 
-fn initialize(state: &mut PlayerState) -> RuleResult {
-    let coin = state
-        .get_i64(COIN)
-        .or_else(|| state.get_i64(SHOP_COIN))
-        .unwrap_or_default();
-    if state.get(HUB).is_none() {
+pub fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
+    if reward.id != WALLET.token {
+        return Ok(false);
+    }
+    initialize(state, reward.count)?;
+    Ok(true)
+}
+
+fn initialize(state: &mut PlayerState, added: i64) -> RuleResult {
+    if state.object_row(HUB).is_none_or(|hub| hub.is_null()) {
+        state.set_if_missing_or_null(&HUB[..2], || json!({}))?;
         let secretary = state.get(&["status", "secretary"]).unwrap_or(json!(""));
         let skin = state
             .get(&["status", "secretarySkinId"])
@@ -48,22 +60,20 @@ fn initialize(state: &mut PlayerState) -> RuleResult {
             state,
             HUB,
             json!({
-                "coin": coin, "secretary": secretary, "secretarySkinId": skin,
+                "secretary": secretary, "secretarySkinId": skin,
                 "secretarySkinSp": special, "protectTs": -1, "squads": [],
                 "globalBan": false, "reviewedPixelArts": {}
             }),
         )?;
     }
-    if state.get_i64(COIN).is_none() {
-        state.set_i64(COIN, coin)?;
+    let coin = state.get_i64(&WALLET.activity_coin);
+    let shop = state.get_i64(&["tshop", WALLET.shop, "coin"]);
+    // 巡展任务过去同时写背包和活动余额，已兑换的纪念章不能从背包再次入账。
+    if (coin.is_some() || shop.is_some()) && state.inventory_count(WALLET.token) > 0 {
+        state.inventory_remove_with_delta(WALLET.token)?;
     }
-    if state.get(&["tshop", "shop_act1arkhub"]).is_none() {
-        state.set_value(
-            &["tshop", "shop_act1arkhub"],
-            json!({"coin": coin, "info": [], "progressInfo": {}}),
-        )?;
-    } else if state.get_i64(SHOP_COIN).is_none() {
-        state.set_i64(SHOP_COIN, coin)?;
+    if added != 0 || coin.is_none() || coin != shop {
+        WALLET.credit(state, added)?;
     }
     Ok(())
 }
@@ -78,10 +88,15 @@ pub fn execute(
     if matches!(
         action,
         "enterHall" | "profile" | "syncInfo" | "reservePrivateRoom"
+            | "setSecretary" | "setSquad" | "advanceGuide"
+            | "prepareCapture" | "prepareGuideCapture" | "startCapture" | "joinDuel"
+            | "claimDailySupply" | "claimGuideReward" | "buyItem" | "useItem"
+            | "recordExchangeRequest" | "presetCreatureExchange"
+            | "publishPixelArt" | "collectPixelArt" | "savePixelArt"
     ) {
         hall::check_entry(state, package, now, action == "syncInfo")?;
     }
-    initialize(state)?;
+    initialize(state, 0)?;
     let art = || pixel::Artwork::from_request(args, now);
     let response = match action {
         "syncInfo" | "enterHall" | "getFriendUidList" | "getPixelArt" => json!({}),

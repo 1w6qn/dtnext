@@ -138,7 +138,7 @@ pub(super) fn band_ref_rows(detail: &Record<'_>) -> RuleResult<Vec<(String, Band
     }).collect()
 }
 
-pub(super) fn normal_band_id<'a>(detail: &Record<'a>, band: &'a str) -> &'a str {
+pub fn normal_band_id<'a>(detail: &Record<'a>, band: &'a str) -> &'a str {
     detail.dict_record("BandRef", band)
         .and_then(|row| row.nonempty_str("NormalBandId"))
         .unwrap_or(band)
@@ -215,6 +215,16 @@ pub(in crate::rlv2) fn base_relic_id<'a>(pkg: &'a Package, theme: &str, id: &'a 
     relic_family_row(pkg, theme, id)
         .and_then(|row| row.list("RelicData")?.find_by_i64("EquivalentGrade", 0))
         .and_then(|row| row.nonempty_str("RelicId")).unwrap_or(id)
+}
+
+// 高难度版本入手后，图鉴同时点亮同组不高于该版本的条目。
+pub(in crate::rlv2) fn attained_relic_ids<'a>(pkg: &'a Package, theme: &str, id: &'a str) -> Vec<&'a str> {
+    let Some(group) = relic_family_row(pkg, theme, id) else { return vec![id] };
+    let members = || group.records("RelicData").filter_map(|row| {
+        Some((row.nonempty_str("RelicId")?, row.i64("EquivalentGrade")?))
+    });
+    let Some((_, grade)) = members().find(|(member, _)| *member == id) else { return vec![id] };
+    members().filter_map(|(member, level)| (level <= grade).then_some(member)).collect()
 }
 
 /// Select a single native variant at the run's equivalent grade, without mutating its saved slot.

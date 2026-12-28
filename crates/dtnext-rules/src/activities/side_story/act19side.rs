@@ -6,9 +6,8 @@ use crate::medal_progress::settle_activity_medals;
 use crate::activities::shared::window::ActivityPeriod;
 pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::retro;
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory::{self, Archive};
+use crate::activities::shared::sidestory;
 
 pub(crate) const ORIGINAL: &str = "act19side";
 pub(crate) const RERUN: &str = "act19sre";
@@ -16,7 +15,7 @@ pub(crate) const RETRO: &str = "permanent_sidestory_15_Dorothy's_Vision";
 const TYPE: &str = "TYPE_ACT9D0";
 const ORIGINAL_COIN: &str = "act19side_token_reagents";
 const RERUN_COIN: &str = "act19side_token_reagents_rep_1";
-const FAVOR: [&str; 3] = ["char_4048_doroth", "char_1027_greyy2", "char_135_halo"];
+pub(crate) const FAVOR: [&str; 3] = ["char_4048_doroth", "char_1027_greyy2", "char_135_halo"];
 // 首开内容表从 12:00 预载，官方公告和版本维护结束时间均为 16:00。
 const ORIGINAL_OPEN: i64 = 1_657_008_000;
 
@@ -41,13 +40,9 @@ pub fn has_activity(package: &Package, now: i64) -> bool {
 }
 
 crate::activities::shared::sidestory::story_stages! {
-    "act19side_", [RERUN, ORIGINAL], Archive::ListedStage(RETRO);
+    "act19side_", RETRO;
     active: |pkg, now| edition_at(pkg, now, false),
-    entered: entered,
-    allowed: |state, stage, archived| {
-        (!archived || retro::block_open(state, RETRO)) && hidden::unlocked(state, stage)
-    },
-    favor: FAVOR,
+    allowed: |state, stage, _| hidden::unlocked(state, stage),
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
@@ -169,12 +164,13 @@ pub(crate) mod mission_rules {
         started_at: i64,
         stage_id: &str,
         rank: i64,
+        runs: i64,
     ) -> RuleResult {
         if !matches!(rank, 2 | 3) {
             return Ok(());
         }
         if let Some(edition) = edition_at(pkg, started_at, false) {
-            update_missions(state, pkg, edition, Some((stage_id, rank)))?;
+            update_missions(state, pkg, edition, Some((stage_id, rank, runs)))?;
         }
         Ok(())
     }
@@ -183,7 +179,7 @@ pub(crate) mod mission_rules {
         state: &mut PlayerState,
         pkg: &Package,
         edition: &str,
-        battle: Option<(&str, i64)>,
+        battle: Option<(&str, i64, i64)>,
     ) -> RuleResult {
         if !entered(state) {
             return Ok(());
@@ -198,13 +194,13 @@ pub(crate) mod mission_rules {
         state: &mut PlayerState,
         pkg: &Package,
         meta: &MissionDef,
-        battle: Option<(&str, i64)>,
+        battle: Option<(&str, i64, i64)>,
     ) -> RuleResult<bool> {
         if !mission_active(state, pkg, meta) {
             return Ok(false);
         }
         let saved = saved_value(state, meta).max(0);
-        let value = some_or!(EditionClears::RankOnce.progress(state, meta, saved, battle), return Ok(false));
+        let value = some_or!(edition_progress(state, meta, saved, battle), return Ok(false));
         write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)
     }
 

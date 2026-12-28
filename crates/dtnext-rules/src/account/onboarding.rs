@@ -60,7 +60,7 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleR
         return crate::onboarding_phase::clear(state);
     }
     let levels = gamedata::player_levels(package);
-    let Some(ap) = levels.as_ref().as_ref().and_then(|curve| curve.ap(1)) else { return Ok(()) };
+    let Some(ap) = levels.as_ref().as_ref().and_then(|curve| curve.max_ap(1)) else { return Ok(()) };
     let Some(data) = gamedata::root(package) else { return Ok(()) };
     let Some((gold, shards)) = data.i64("InitPlayerGold")
         .zip(data.i64("InitPlayerDiamondShard"))
@@ -73,7 +73,7 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleR
     if distinct.len() != ids.len()
         || !distinct.contains(AMIYA)
         || ids.iter().any(|id| !package.character(id)
-            .is_some_and(|record| record.bool("IsNotObtainable") == Some(false)))
+            .is_some_and(|record| record.is_obtainable_operator(id)))
         || package.stage("main_00-01").is_none()
         || home::starter_appearance(package).is_none()
     {

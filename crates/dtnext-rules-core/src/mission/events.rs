@@ -33,20 +33,8 @@ pub fn on_squad_formation(
 }
 
 fn slot_profession(state: &mut PlayerState, pkg: &Package, slot: &SquadSlot) -> Option<String> {
-    use crate::character::char_profession;
-    use dtnext_data::record::strings;
-
-    let inst = slot.char_inst_id.to_string();
-    let base = state.get_str(&["troop", "chars", &inst, "charId"])?;
-    // 编队未指定形态时使用基础职业，不跟随干员详情页的 currentTmpl。
-    let selected = slot.current_tmpl.as_deref().unwrap_or(&base);
-    if selected != base {
-        let ids = pkg.patch_info(&base)?.list("TmplIds");
-        if !strings(ids).any(|id| id == selected) || !slot.template_unlocked(state, pkg) {
-            return None;
-        }
-    }
-    char_profession(pkg, selected)
+    let operator = crate::character::char_row(state, slot.char_inst_id)?;
+    crate::character::char_profession(pkg, slot.profile(operator)?.id())
 }
 
 pub fn on_change_squad_name(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
@@ -264,14 +252,19 @@ pub fn on_upgrade_skill(
     pkg: &Package,
     target_level: i64,
 ) -> RuleResult<usize> {
-    let mut touched = add_progress_branch(state, pkg, MissionTemplate::UpgradeSkill, "0", 1)?;
-    if target_level <= 0 {
-        return Ok(touched);
-    }
-    touched += MissionExecutor::new(state, pkg).apply(MissionTemplate::UpgradeSkill, |_, meta| {
-        (param_at(meta, 0) == "1").then_some(ProgressUpdate::Level(target_level))
-    })?;
-    Ok(touched)
+    skill_progress(state, pkg, MissionTemplate::UpgradeSkill, target_level)
+}
+
+fn skill_progress(
+    state: &mut PlayerState, pkg: &Package, template: MissionTemplate, level: i64,
+) -> RuleResult<usize> {
+    MissionExecutor::new(state, pkg).apply(template, |_, meta| {
+        match param_at(meta, 0) {
+            "0" => Some(ProgressUpdate::Increment(1)),
+            "1" if level >= int_or(param_at(meta, 1), 1) => Some(ProgressUpdate::Maximum(1)),
+            _ => None,
+        }
+    })
 }
 
 pub fn on_receive_social_point(
@@ -305,13 +298,7 @@ pub fn on_upgrade_specialization(
     pkg: &Package,
     level: i64,
 ) -> RuleResult<usize> {
-    let mut touched = add_progress_branch(state, pkg, MissionTemplate::UpgradeSpecialization, "0", 1)?;
-    if level > 0 {
-        touched += add_progress_where(state, pkg, MissionTemplate::UpgradeSpecialization, 1, &|meta| {
-            param_at(meta, 0) == "1" && level >= int_or(param_at(meta, 1), 1)
-        })?;
-    }
-    Ok(touched)
+    skill_progress(state, pkg, MissionTemplate::UpgradeSpecialization, level)
 }
 
 pub fn on_accelerate_order(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {

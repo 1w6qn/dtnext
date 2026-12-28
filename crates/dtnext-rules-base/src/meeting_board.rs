@@ -10,20 +10,13 @@ use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 pub struct MeetingBoardConstants {
     pub visitor_bonus: i64,
     pub visitor_bonus_limit: i64,
-    pub credit_initiative_limit: i64,
-    pub credit_passive_limit: i64,
-    pub credit_guaranteed: i64,
 }
 
 pub fn load_meeting_board_constants(package: &Package) -> Option<MeetingBoardConstants> {
     let clue = package.root(CLUE_TABLE)?.table("MessageLeaveBoardConstData")?;
-    let building = package.root(BUILDING_TABLE)?;
     Some(MeetingBoardConstants {
         visitor_bonus: clue.i64("VisitorBonus").filter(|n| *n >= 0)?,
         visitor_bonus_limit: clue.i64("VisitorBonusLimit").filter(|n| *n >= 0)?,
-        credit_initiative_limit: building.i64("CreditInitiativeLimit").filter(|n| *n >= 0)?,
-        credit_passive_limit: building.i64("CreditPassiveLimit").filter(|n| *n >= 0)?,
-        credit_guaranteed: building.i64("CreditGuaranteed").filter(|n| *n >= 0)?,
     })
 }
 
@@ -188,34 +181,6 @@ fn award_board_credit(state: &mut PlayerState, leave: &mut Value, now: i64, rewa
     Ok(())
 }
 
-fn social_reward(state: &mut PlayerState, slot: &str) -> Value {
-    state.get(&["building", "rooms", "MEETING", slot, "socialReward"])
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({ "daily": 0, "search": 0 }))
-}
-
-fn update_info_share(state: &mut PlayerState, slot: &str, now: i64, reward: &Value) -> RuleResult {
-    let daily = reward["daily"].i64_or_zero();
-    let search = reward["search"].i64_or_zero();
-    let path = ["building", "rooms", "MEETING", slot, "infoShare"];
-    let mut share = state.get(&path).filter(Value::is_object).unwrap_or_else(|| json!({}));
-    share["ts"] = json!(now);
-    share["reward"] = json!(i64::from(daily.saturating_add(search) > 0));
-    state.set_value(&path, share)?;
-    Ok(())
-}
-
-pub fn start_info_share(state: &mut PlayerState, package: Option<&Package>, now: i64) -> RuleResult {
-    crate::accrue::accrue_char_ap(state, now)?;
-    let slot = some_or!(meeting_slot(state), return Ok(()));
-    let reward = social_reward(state, &slot);
-    update_info_share(state, &slot, now, &reward)?;
-    if let Some(package) = package {
-        crate::mission::on_start_info_share(state, package, now)?;
-    }
-    Ok(())
-}
-
 /// 客户端从 transferExpireTime 读取截止时间，从 transferringSocialPoint 读取发起者奖励。
 fn info_share_constants(package: &Package) -> RuleResult<(i64, i64)> {
     let root = package.root(CLUE_TABLE).or_internal("内容包缺少情报分享规则")?;
@@ -262,32 +227,32 @@ pub fn start_info_share_session(state: &mut PlayerState, package: &Package, now:
     RuleError::reject_if(share.field_i64("ts").unwrap_or(0) > now, "情报分享仍在进行")?;
     RuleError::reject_if(share.field_i64("reward").unwrap_or(0) > 0, "请先领取上次情报分享奖励")?;
     let board = room.field_object("board").or_bad_request("情报线索尚未集齐")?;
-    let stock = room.field_array("ownStock").or_bad_request("自有线索库存不存在")?;
     let mut consumed = std::collections::BTreeSet::new();
     for faction in &constants.factions {
         let id = board.get(faction).and_then(Value::as_str).or_bad_request("情报线索尚未集齐")?;
         if !consumed.insert(id.to_string())
-            || !stock.iter().any(|clue| {
+            || !crate::clue::stocks(&room).any(|clue| {
                 clue.field_str("id") == Some(id)
                     && clue.field_str("type") == Some(faction.as_str())
                     && clue.field_i64("inUse") == Some(1)
-                    && clue.field_i64("ts").is_some_and(|ts| ts > now)
+                    && clue.field_i64("ts").is_none_or(|ts| ts > now)
             })
         {
             return Err(RuleError::bad_request("线索板包含无效或过期线索"));
         }
     }
-    let remaining = stock
-        .iter()
-        .filter(|clue| {
-            !clue.field_str("id").is_some_and(|id| consumed.contains(id))
-        })
-        .cloned()
-        .collect();
     let (duration, _) = info_share_constants(package)?;
     let deadline = now.saturating_add(duration);
     crate::accrue::accrue_char_ap(state, now)?;
-    state.set_value(&["building", "rooms", "MEETING", &slot, "ownStock"], Value::Array(remaining))?;
+    for key in crate::clue::STOCK_KEYS {
+        let Some(stock) = room.field_array(key) else { continue };
+        let remaining: Vec<_> = stock.iter().filter(|clue| {
+            !clue.field_str("id").is_some_and(|id| consumed.contains(id))
+        }).cloned().collect();
+        if remaining.len() != stock.len() {
+            state.set_value(&["building", "rooms", "MEETING", &slot, key], Value::Array(remaining))?;
+        }
+    }
     // 原生递归合并 modified，空对象不会移除旧键；逐项同步实际消耗前的板。
     for faction in board.keys() {
         state.remove_value_with_delta(&["building", "rooms", "MEETING", &slot, "board", faction])?;
@@ -309,16 +274,17 @@ pub fn building_visitors(state: &mut PlayerState, now: i64) -> Value {
     let sharing = ext_get(state, &["socialRelations", "shareVisitors"])
         .filter(|session| session["share"].as_i64() == Some(deadline))
         .and_then(|mut session| session.get_mut("visitors").map(Value::take));
-    let valid = |visitors: Option<Value>| {
+    let valid = |visitors: Option<Value>, since: i64| {
         let Some(Value::Object(mut visitors)) = visitors else { return json!({}); };
         visitors.retain(|uid, ts| {
-            !uid.is_empty() && ts.as_i64().is_some_and(|ts| ts > 0 && ts <= now)
+            !uid.is_empty() && ts.as_i64().is_some_and(|ts| ts > since && ts <= now)
         });
         Value::Object(visitors)
     };
     let mut response = json!({"share": deadline});
-    response["recent"] = valid(recent);
-    response["sharing"] = valid(sharing);
+    // 访客助理仅展示 24 小时，交流结算则保留整个会话的访客。
+    response["recent"] = valid(recent, now.saturating_sub(86_400).max(0));
+    response["sharing"] = valid(sharing, 0);
     response
 }
 
@@ -378,74 +344,44 @@ pub fn friend_limit(package: Option<&Package>, state: &mut PlayerState) -> RuleR
     base.checked_add(extra).or_internal("好友上限溢出")
 }
 
-fn credit_per_visit(package: &Package, state: &mut PlayerState, guaranteed: i64) -> RuleResult<i64> {
-    let Some(level) = meeting_slot_level(state) else { return Ok(guaranteed); };
-    friend_slot_inc(package, level).filter(|value| *value >= 0)
-        .or_internal("内容包缺少会客室等级的拜访信用参数")
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct InfoShareOutcome {
-    pub friend_count: i64,
-    pub credit_per_visit: i64,
-    pub search_credit: i64,
-}
-
-pub fn get_info_share_reward(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    friend_count: i64,
-) -> RuleResult<InfoShareOutcome> {
-    let package = package.or_internal("情报信用需要内容包")?;
-    let cfg = load_meeting_board_constants(package).or_internal("内容包缺少会客室信用参数")?;
-    let per_visit = credit_per_visit(package, state, cfg.credit_guaranteed)?;
-    crate::accrue::accrue_char_ap(state, now)?;
-    let Some(slot) = meeting_slot(state) else {
-        return Ok(InfoShareOutcome {
-            friend_count,
-            credit_per_visit: per_visit,
-            search_credit: 0,
-        });
-    };
-    let mut reward = social_reward(state, &slot);
-    let current_search = reward["search"].i64_or_zero();
-    let search_credit = if friend_count > 0 {
-        current_search
-            .saturating_add(friend_count.saturating_mul(per_visit))
-            .min(cfg.credit_initiative_limit)
-    } else {
-        current_search
-    };
-    if search_credit != current_search {
-        reward["search"] = json!(search_credit);
-        state.set_value(&["building", "rooms", "MEETING", &slot, "socialReward"], &reward)?;
-    }
-    update_info_share(state, &slot, now, &reward)?;
-    Ok(InfoShareOutcome {
-        friend_count,
-        credit_per_visit: per_visit,
-        search_credit,
-    })
-}
-
-/// 真正的好友访问仍推进任务。原包给出了交流奖励额度，但未规定
-/// 玩家每日能领取多少次；会客室 MaxVisitorNum 不是这个上限。
+/// PRTS「信用」规定每场交流仅计首次拜访，国服 04:00 刷新每日十次额度。
 pub fn credit_active_share_visit(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     friend_id: &str,
     deadline: i64,
-    _previous_share_visit: i64,
+    previous_share_visit: i64,
 ) -> RuleResult<i64> {
+    const DAILY_VISITS: i64 = 10;
     crate::mission::on_visit_building(state, package)?;
-    if let Some(duration) = package.root(CLUE_TABLE)
-        .and_then(|clue| clue.i64("CommunicationDuration")).filter(|value| *value > 0)
-    {
-        if deadline > 0 && (deadline.saturating_sub(duration)..deadline).contains(&now) {
-            tracing::debug!(friend_id, "原包缺少每日线索交流来访奖励次数，好友访问仍记账但不额外发信用");
-        }
+    if deadline <= now {
+        return Ok(0);
     }
-    Ok(0)
+    let clue = package.root(CLUE_TABLE).or_internal("内容包缺少线索交流规则")?;
+    let duration = clue.i64("CommunicationDuration").filter(|value| *value > 0)
+        .or_internal("内容包的线索交流时长无效")?;
+    let start = deadline.saturating_sub(duration);
+    let session = ["meetingBoard", "visitedShare", friend_id];
+    // 对方的访客列表可能还在等待跨分片投递。用本方已提交的会话截止时间补足去重。
+    if now < start || (start..deadline).contains(&previous_share_visit)
+        || ext_get_i64(state, &session) == Some(deadline)
+    {
+        return Ok(0);
+    }
+    ext_set_i64(state, &session, deadline)?;
+    let day = crate::reset::game_day_key(now);
+    let visits = if ext_get_i64(state, &["meetingBoard", "shareVisits", "day"]) == Some(day) {
+        ext_get_i64(state, &["meetingBoard", "shareVisits", "count"]).or_internal("线索交流拜访次数缺失")?
+    } else {
+        0
+    };
+    if visits >= DAILY_VISITS {
+        return Ok(0);
+    }
+    let bonus = clue.i64("ParticipantsBonus").filter(|value| *value >= 0)
+        .or_internal("内容包的线索交流拜访奖励无效")?;
+    crate::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint).credit(state, bonus)?;
+    ext_set(state, &["meetingBoard", "shareVisits"], json!({"day":day, "count":visits + 1}))?;
+    Ok(bonus)
 }

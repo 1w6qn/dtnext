@@ -10,7 +10,7 @@ use crate::act32side::battle as crystal_arrow;
 use crate::act3d0::battle as obsidian;
 use crate::activities::shared::battle::{BattleReport, BattleStage};
 use crate::activities::shared::stages::{
-    resolve_obsidian_stage, resolve_stage_at, stage_from_record, stage_record_at,
+    resolve_obsidian_stage, resolve_stage_at, stage_record_at,
 };
 use crate::ext::ext_set;
 use crate::{act17side, act42side};
@@ -33,7 +33,7 @@ impl Start {
         stage: &str,
         options: &BattleStartOptions<'_>,
     ) -> RuleResult<Option<Self>> {
-        let deep_sea = if act17side::is_stage(stage) {
+        let deep_sea = if act17side::stage_belongs(stage) {
             let Some(setup) =
                 act17side::battle::freeze(state, package, now, stage, options.is_retro, options.is_replay)?
             else {
@@ -181,8 +181,9 @@ impl<'a> Activities<'a> {
         };
         if report_policy != BattleReport::Standard
             || self.act24_id.is_some()
+            || stage_id.starts_with("main_08-")
             || crate::quest::zone_mission_id(stage_id).is_some()
-            || self.mainss_activity == Some("act4mainss")
+            || matches!(self.mainss_activity, Some("act3mainss" | "act4mainss"))
             || self.interlock.is_some()
         {
             merge_activity_battle_stats(report, battle_data);
@@ -201,24 +202,14 @@ impl<'a> Activities<'a> {
                 .obsidian_entry
                 .map_or(ObsidianEdition::Permanent, |entry| entry.edition);
             resolve_obsidian_stage(package, stage_id, edition, started_at).map(|(stage, _)| stage)
-        } else if self.shared == SharedStage::Retro {
-            package
-                .retro_stage(stage_id)
-                .and_then(|row| stage_from_record(package, stage_id, &row, started_at))
-        } else if crate::act12side::is_stage(stage_id) {
-            resolve_stage_at(package, stage_id, self.now)
         } else {
             resolve_stage_at(package, stage_id, started_at)
         }
     }
 
     pub(super) fn can_replay(&self, stage_id: &str) -> bool {
-        let record = if self.shared == SharedStage::Retro {
-            self.package.retro_stage(stage_id)
-        } else {
-            stage_record_at(self.package, stage_id, self.started_at)
-        };
-        record.and_then(|row| row.bool("CanBattleReplay")) == Some(true)
+        stage_record_at(self.package, stage_id, self.started_at)
+            .and_then(|row| row.bool("CanBattleReplay")) == Some(true)
     }
 
     pub(super) fn mainss(&self) -> bool {
@@ -270,14 +261,6 @@ impl<'a> Activities<'a> {
             settlement.configure_trial(stage, complete_state, report)?;
         }
         Ok(())
-    }
-
-    pub(super) fn restore_retro_stage(&self, stage_id: &str, stage: &mut StandardBattleStage) -> Option<()> {
-        if self.deep_sea.as_ref().is_some_and(|setup| setup.is_retro()) {
-            let row = self.package.retro_stage(stage_id)?;
-            *stage = stage_from_record(self.package, stage_id, &row, self.started_at)?;
-        }
-        Some(())
     }
 
     pub(super) fn battle(

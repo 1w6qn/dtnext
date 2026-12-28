@@ -288,19 +288,7 @@ fn annihilation_done(
             .as_ref()
             .and_then(Value::as_object)
             .is_some_and(|instances| {
-                instances.iter().any(|(id, instance)| {
-                    let count = package
-                        .record("campaign_table", "Campaigns", id)
-                        .and_then(|stage| stage.list("BreakLadders"))
-                        .map_or(0, |ladders| ladders.len());
-                    count > 0
-                        && instance.field_array("rewardStatus").is_some_and(|claimed| {
-                            claimed.len() >= count
-                                && claimed[..count]
-                                    .iter()
-                                    .all(|value| value.as_i64() == Some(1))
-                        })
-                })
+                instances.iter().any(|(id, instance)| crate::campaign::fully_rewarded(package, id, instance))
             })
 }
 

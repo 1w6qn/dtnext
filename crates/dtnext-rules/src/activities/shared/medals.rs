@@ -1,9 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use dtnext_data::Package;
 use dtnext_rules_core::activity;
 use dtnext_rules_core::medal::{
-    activity_consumption, param_num, Derived, MedalActivity, MedalDef,
+    activity_consumption, param_num, Derived, MedalDef,
 };
 use dtnext_state::PlayerState;
 
@@ -15,30 +15,18 @@ mod scope;
 pub(crate) use conditions::Act42D0Battle;
 pub(crate) use scope::ActivityScope;
 
+pub(crate) const MILESTONE_POINT: &str = "ActivityMilestonePoint";
 const ARKODC_VAR_MEDAL: &str = "ArkodcVarSeqAtLeast";
 
 /// 仅沿用表内参数的模板可以复用通用回算缓存。
 pub(crate) enum Selection {
     Table,
-    Override(Vec<String>),
     Computed(Derived),
 }
 
 pub(crate) struct Editions<'a> {
     pkg: &'a Package,
     now: i64,
-    wolumonde: Option<&'static str>,
-    casimir_open: bool,
-    ideal_city: Option<&'static str>,
-    act19side: Option<&'static str>,
-    siracusano: Option<&'static str>,
-    lone_trail: Option<&'static str>,
-    volcano: Option<&'static str>,
-    tuning: Option<&'static str>,
-    firework_open: bool,
-    gunsmith_open: bool,
-    ruin_open: bool,
-    snow: Option<&'static str>,
 }
 
 fn stat_ids(text: &str) -> impl Iterator<Item = &str> {

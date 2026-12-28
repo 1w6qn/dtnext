@@ -131,7 +131,7 @@ pub(super) fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result
     let day = num(&ctx.save[dungeon]["game"]["day"]);
     ensure!(day > 0, "演算尚未开始");
     ensure!(
-        !monthly || dungeon == "main" && !flag(&ctx.save["status"]["isChallenge"]),
+        !monthly || ctx.ordinary_main(dungeon),
         "当前不能进行战争浪潮"
     );
     ensure!(
@@ -223,22 +223,24 @@ pub(super) fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result
         );
         operators.push(operator(ctx, id).context("出战干员不存在")?);
     }
-    let mut runes: Vec<Value> = strings(&squad["tools"])
-        .filter_map(|id| {
-            ctx.data["itemTrapData"][id]["buffId"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(|s| json!(s))
-        })
-        .collect();
+    let mut runes = Vec::new();
+    let mut standard_tools = Vec::new();
     let max_tool_count = ctx.data["basicConst"].config_count("toolCntLimitInSquad")?;
     let mut tool_stock = BTreeMap::new();
     for id in strings(&squad["tools"]) {
-        if matches!(
-            ctx.items[id]["itemType"].as_str(),
-            Some("BUILDING" | "TACTICAL")
-        ) {
-            tool_stock.insert(id, economy::item_count(ctx, id)?.clamp(0, max_tool_count));
+        let kind = ctx.trap_type(&ctx.data["itemTrapData"][id]);
+        if !matches!(kind, Some("BATTLE" | "TACTICAL")) {
+            continue;
+        }
+        let count = economy::item_count(ctx, id)?.min(max_tool_count);
+        if count <= 0 {
+            continue;
+        }
+        if let Some(buff) = ctx.data["itemTrapData"][id]["buffId"].as_str().filter(|s| !s.is_empty()) {
+            runes.push(json!(buff));
+            standard_tools.push(id);
+        } else {
+            tool_stock.insert(id, count);
         }
     }
     challenge::extra_runes(ctx, &mut runes);
@@ -270,6 +272,15 @@ pub(super) fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result
         }
         ctx.save[dungeon]["game"]["ap"] = json!(ap - cost);
         world::record_ap(ctx, dungeon, cost);
+        for id in &standard_tools {
+            economy::change_item(ctx, id, -1)?;
+        }
+        if !standard_tools.is_empty() && ctx.ordinary_mode() {
+            if standard_tools.len() >= 6 {
+                economy::record_achievement(ctx, "achieve_2_21", 1, 1);
+            }
+            economy::add_achievement(ctx, "achieve_2_22", 1, 20);
+        }
         for id in inst {
             append_once(&mut ctx.save["troop"]["usedChar"], json!(id));
         }
@@ -365,7 +376,9 @@ fn finish_month(
     let mut rewards = Vec::new();
     if first {
         let mut rows = list(&entry["rewardItemList"]).to_vec();
-        if (num(&entry["startTime"])..=num(&entry["endTime"])).contains(&ctx.now) {
+        if ctx.now < ctx.basic.config_positive("fullStoredTime")?
+            && (num(&entry["startTime"])..=num(&entry["endTime"])).contains(&ctx.now)
+        {
             rows.push(ctx.data["basicConst"]["monthlyCoin"].clone());
         }
         rewards = grant_global(ctx, &rows)?;

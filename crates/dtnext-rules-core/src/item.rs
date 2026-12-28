@@ -8,7 +8,8 @@ mod ap;
 pub mod practice;
 pub mod consumable;
 pub use ap::{
-    ap_regeneration_summary, current_ap, debit_ap, grant_ap, refresh_ap_clock, refund_ap,
+    ap_regeneration_summary, current_ap, debit_ap, grant_ap, record_edited_ap_cap, record_imported_ap_period,
+    refresh_ap_clock, refund_ap,
 };
 
 pub fn merge_count(items: &mut Vec<(String, i64)>, id: &str, count: i64) {
@@ -329,12 +330,13 @@ fn is_pack_reward_type(ty: &str) -> bool {
     status_currency(ty).is_some()
         || is_inventory_type(ty)
         || is_consumable_type(ty)
-        || ty == "PLAYER_AVATAR"
+        || matches!(ty, "PLAYER_AVATAR" | "STICKER" | "MAGAZINE_LEAF")
 }
 
 pub fn is_direct_reward_type(ty: &str) -> bool {
     is_pack_reward_type(ty)
-        || matches!(ty, "AP_GAMEPLAY" | "FURN" | "CHAR_SKIN" | "HOME_BACKGROUND")
+        || matches!(ty, "AP_GAMEPLAY" | "FURN" | "CHAR_SKIN" | "HOME_BACKGROUND"
+            | "HOME_THEME" | "NAME_CARD_SKIN" | "EMOTICON_SET" | "AUTOCHESS_SKIN")
 }
 
 pub fn pack_content(pkg: &Package, item_id: &str, uses: i64) -> RuleResult<Vec<RewardBundle>> {
@@ -365,10 +367,10 @@ pub fn grant(
             Ok(())
         }
         "PLAYER_AVATAR" => {
-            state.set_value(
-                &["avatar", "avatar_icon", item_id],
-                serde_json::json!({ "ts": now, "src": "other" }),
-            )?;
+            let path = ["avatar", "avatar_icon", item_id];
+            if !state.contains(&path) {
+                state.set_value(&path, json!({ "ts": now, "src": "other" }))?;
+            }
             Ok(())
         }
         _ if is_consumable_type(item_type) => {

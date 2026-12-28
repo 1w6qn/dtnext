@@ -2,6 +2,7 @@ mod cost;
 mod payment;
 
 use super::*;
+use dtnext_rules_core::ext::{ONBOARDING_PHASE, ONBOARDING_STARTED};
 use dtnext_rules_core::random::{weighted_at, RandomSource};
 pub(super) use dtnext_rules_core::random::SeededRng as Rng;
 
@@ -11,59 +12,92 @@ struct LinkageWell {
     looping: bool,
 }
 
-/// 不同期新人名单共用一个存档名额。首次确定后保留原名单和累计次数。
-fn newbee_cnt(state: &mut PlayerState) -> i64 {
-    state.get_i64_or_zero(&["gacha", "newbee", "cnt"])
+impl GachaTables {
+    pub fn refresh_player(&self, state: &mut PlayerState, now: i64) -> RuleResult<bool> {
+        let mut changed = self.refresh_newbee(state)?;
+        changed |= self.refresh_free_draws(state, now)?;
+        Ok(changed)
+    }
+
+    fn refresh_newbee(&self, state: &mut PlayerState) -> RuleResult<bool> {
+        let path = ["gacha", "newbee"];
+        if !state.contains(&path) {
+            if !fresh_origin_v3(state)?
+                || ext_get_i64(state, ONBOARDING_PHASE).is_some_and(|phase| phase != ONBOARDING_STARTED)
+            {
+                return Ok(false);
+            }
+            // 两次新人特惠名单调整均仅适用于版本更新后注册的玩家。
+            let registered = state.get_i64(&["status", "registerTs"])
+                .filter(|ts| *ts > 0)
+                .or_internal("新人寻访缺少账号注册时间")?;
+            let id = match registered {
+                1_722_499_200.. => "BOOT_0_1_3",
+                1_680_768_000.. => "BOOT_0_1_2",
+                _ => "BOOT_0_1_1",
+            };
+            let limit = self.pool(id).and_then(|pool| pool.times)
+                .or_internal("内容包缺少该注册期的新人寻访或次数")?;
+            return Ok(state.set_value(&path, json!({"poolId": id, "cnt": limit, "openFlag": true}))?);
+        }
+
+        // 仅旧本服同时写入数值开关、本池累计次数和私有连续计数。官方 cnt 已是剩余次数。
+        let Some(flag @ (0 | 1)) = state.get_i64(&["gacha", "newbee", "openFlag"]) else {
+            return Ok(false);
+        };
+        let Some(id) = state.get_str(&["gacha", "newbee", "poolId"]) else {
+            return Ok(false);
+        };
+        let Some(limit) = self.pool(&id).and_then(|pool| pool.times) else {
+            return Ok(false);
+        };
+        let used = state.get_i64_or_zero(&["gacha", "normal", &id, "cnt"]);
+        if !(1..=limit).contains(&used)
+            || state.get_i64(&["gacha", "newbee", "cnt"]) != Some(used)
+            || flag != i64::from(used < limit)
+            || ext_get_i64(state, &["gacha", "normal", &id, "nonHit"])
+                .is_none_or(|misses| !(0..=used).contains(&misses))
+        {
+            return Ok(false);
+        }
+        state.set_i64(&["gacha", "newbee", "cnt"], limit - used)?;
+        state.set_value(&["gacha", "newbee", "openFlag"], Value::Bool(used < limit))?;
+        Ok(true)
+    }
+
+    fn assert_newbee_quota(&self, state: &mut PlayerState, pool: &PoolInfo, count: i64) -> RuleResult {
+        if pool.rule_type != "NEWBEE" {
+            return Ok(());
+        }
+        self.refresh_newbee(state)?;
+        let remaining = state.get_i64_or_zero(&["gacha", "newbee", "cnt"]);
+        let open = state.get(&["gacha", "newbee", "openFlag"])
+            .is_some_and(|flag| flag.as_bool() == Some(true) || flag.as_i64() == Some(1));
+        RuleError::reject_if(
+            !open || state.get_str(&["gacha", "newbee", "poolId"]).as_deref() != Some(pool.pool_id.as_str()),
+            "该新人寻访未开放或已关闭",
+        )?;
+        RuleError::reject_if(remaining < count, "新人寻访剩余次数不足")
+    }
 }
 
-fn assert_newbee_quota(state: &mut PlayerState, pool: &PoolInfo, count: i64) -> RuleResult {
-    if pool.rule_type != "NEWBEE" {
-        return Ok(());
-    }
-    let limit = pool
-        .times
-        .or_internal("内容包缺少有效的新手寻访次数 GachaTimes")?;
-    let used = newbee_cnt(state);
-    let assigned = state
-        .get_str(&["gacha", "newbee", "poolId"])
-        .filter(|id| !id.is_empty());
-    if assigned.as_ref().is_some_and(|id| *id != pool.pool_id)
-        || ((assigned.is_some() || used > 0)
-            && state.get_i64(&["gacha", "newbee", "openFlag"]) == Some(0))
-    {
-        return Err(RuleError::bad_request("该新人寻访未开放或已关闭"));
-    }
-    if used < 0 || used > limit - count {
-        return Err(RuleError::bad_request(format!(
-            "新手池抽取次数已用完（{used}/{limit}）"
-        )));
-    }
-    Ok(())
-}
-
-fn advance_newbee(state: &mut PlayerState, pool: &PoolInfo) -> RuleResult<bool> {
+fn advance_newbee(state: &mut PlayerState, pool: &PoolInfo, progress: &DrawProgress) -> RuleResult<bool> {
     if pool.rule_type != "NEWBEE" {
         return Ok(false);
     }
-    let next = newbee_cnt(state) + 1;
-    let limit = pool
-        .times
-        .or_internal("内容包缺少有效的新手寻访次数 GachaTimes")?;
-    state.set_value(
-        &["gacha", "newbee", "poolId"],
-        Value::String(pool.pool_id.clone()),
-    )?;
-    state.set_i64(&["gacha", "newbee", "cnt"], next)?;
-    let last = next >= limit;
-    state.set_i64(&["gacha", "newbee", "openFlag"], if last { 0 } else { 1 })?;
-    // Only force the final six-star if this account has not already obtained a six-star here.
-    // Older/imported histories without a trustworthy counter retain the existing minimum guarantee.
-    let non_hit = ext_get_i64(state, &["gacha", "normal", &pool.pool_id, "nonHit"]);
-    let previous_count = state.get_i64_or_zero(&["gacha", "normal", &pool.pool_id, "cnt"]);
-    Ok(last
-        && !non_hit.is_some_and(|misses| {
-            previous_count == next - 1 && misses >= 0 && misses < previous_count
-        }))
+    let remaining = state.get_i64_or_zero(&["gacha", "newbee", "cnt"]) - 1;
+    state.set_i64(&["gacha", "newbee", "cnt"], remaining)?;
+    if remaining > 0 {
+        return Ok(false);
+    }
+    state.set_value(&["gacha", "newbee", "openFlag"], Value::Bool(false))?;
+    // 导入档可能仅有剩余次数。只以本池实际六星或完整的私有连续记录解除保底。
+    let pity = &progress.pity;
+    let seen_six = progress.shared.source == "six_star"
+        || (pool.times == pity.cnt.checked_add(1)
+            && ext_get_i64(state, &["gacha", "normal", &pool.pool_id, "nonHit"])
+                .is_some_and(|misses| (0..pity.cnt).contains(&misses)));
+    Ok(!seen_six)
 }
 
 fn advance_limit_cnt(state: &mut PlayerState, pool_id: &str) -> RuleResult {
@@ -379,7 +413,7 @@ fn pull_one_v3(
     let pool = draw.pool;
     let tables = draw.tables;
     let pool_id = pool.pool_id.as_str();
-    let force_six = advance_newbee(state, pool)?;
+    let force_six = advance_newbee(state, pool, progress)?;
     if pool.rule_type == "LIMITED" {
         advance_limit_cnt(state, pool_id)?;
     }
@@ -473,8 +507,8 @@ pub fn draw(
     )?;
     let draw_pool = validate_draw(package, tables, state, pool, now)?;
     let shared = prepare_pity_v3(state, tables, pool_id, now)?;
-    assert_newbee_quota(state, pool, count as i64)?;
-    payment::refresh_limit_free(state, tables, pool_id, now)?;
+    tables.assert_newbee_quota(state, pool, count as i64)?;
+    tables.refresh_limit_free(state, pool_id, now)?;
     draw_pool.pay(state, package, now, use_tkt, draw)?;
     // 初始化目标保障时需要读取抽前的共享保底。
     store_pity_record(state, &shared)?;

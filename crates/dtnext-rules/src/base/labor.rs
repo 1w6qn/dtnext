@@ -1,13 +1,9 @@
-// 中枢等级决定无人机兑换币种，容量按自然充能结算后的库存判断。
-
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::BUILDING_TABLE;
 
-/// 未解锁时的旧口径：1 源石换 10 架。
-const DIAMOND_TO_LABOR: i64 = 10;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuyLaborReject {
+    Locked,
     InvalidCount,
     NotEnoughResource,
     Capacity,
@@ -19,7 +15,6 @@ pub struct BuyLaborOutcome {
     pub applied: bool,
     pub reject: Option<BuyLaborReject>,
     pub ap_spent: i64,
-    pub diamond_spent: i64,
     pub labor_gained: i64,
     pub labor_value: i64,
 }
@@ -30,8 +25,8 @@ struct LaborConstants {
     unlock_level: i64,
 }
 
-fn load_constants(package: Option<&Package>) -> RuleResult<LaborConstants> {
-    let root = package.and_then(|pkg| pkg.root(BUILDING_TABLE))
+fn load_constants(package: &Package) -> RuleResult<LaborConstants> {
+    let root = package.root(BUILDING_TABLE)
         .or_internal("内容包缺少无人机兑换规则")?;
     let positive = |key| root.i64(key).filter(|n| *n > 0)
         .ok_or_else(|| RuleError::internal(format!("内容包无人机兑换参数无效：{key}")));
@@ -53,14 +48,13 @@ pub fn buy_labor_at(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-    buy_count: Option<i64>,
     cost_ap: Option<i64>,
 ) -> RuleResult<BuyLaborOutcome> {
     crate::construction::apply_timed_change(
         state,
         package,
         now,
-        |candidate| buy_labor_inner(candidate, package, buy_count, cost_ap, now),
+        |candidate| buy_labor_inner(candidate, package, cost_ap, now),
         |outcome| outcome.applied,
     )
 }
@@ -68,10 +62,10 @@ pub fn buy_labor_at(
 fn buy_labor_inner(
     state: &mut PlayerState,
     package: Option<&Package>,
-    buy_count: Option<i64>,
     cost_ap: Option<i64>,
     now: i64,
 ) -> RuleResult<BuyLaborOutcome> {
+    let package = package.or_internal("无人机兑换缺少内容包")?;
     let constants = load_constants(package)?;
     let rejected = |reason, labor_value| Ok(BuyLaborOutcome {
         reject: Some(reason),
@@ -83,47 +77,26 @@ fn buy_labor_inner(
     };
     let current = labor.field_i64("value").unwrap_or_default();
     let max_value = labor.field_i64("maxValue").unwrap_or(current);
-    let count = buy_count.or_else(|| cost_ap.map(|ap| ap.saturating_mul(constants.ratio)));
-    let Some(count) = count.filter(|count| *count > 0) else {
+    if crate::construction::highest_level(state, "CONTROL") < constants.unlock_level {
+        return rejected(BuyLaborReject::Locked, current);
+    }
+    let Some(ap_spent) = cost_ap.filter(|cost| *cost > 0) else {
         return rejected(BuyLaborReject::InvalidCount, current);
     };
-    let with_ap = crate::construction::highest_level(state, "CONTROL") >= constants.unlock_level;
-    // costAp 是理智报价，不能折成源石或按冲突的 buyCount 多扣理智。
-    if cost_ap.is_some_and(|ap| {
-        !with_ap || ap <= 0 || ap.checked_mul(constants.ratio) != Some(count)
-    }) {
-        return rejected(BuyLaborReject::InvalidCount, current);
-    }
-    let units = if with_ap { count } else { count.saturating_mul(DIAMOND_TO_LABOR) };
+    let units = ap_spent.saturating_mul(constants.ratio);
     if units > max_value.saturating_sub(current) {
         return rejected(BuyLaborReject::Capacity, current);
     }
-    let (ap_spent, diamond_spent) = if with_ap {
-        let cost = (count - 1) / constants.ratio + 1;
-        if !dtnext_rules_core::item::debit_ap(state, package, now, cost)? {
-            return rejected(BuyLaborReject::NotEnoughResource, current);
-        }
-        (cost, 0)
-    } else {
-        if state.get_i64_or_zero(&["status", "androidDiamond"]) < count {
-            return rejected(BuyLaborReject::NotEnoughResource, current);
-        }
-        dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
-            .debit(state, None, "至纯源石", count)?;
-        (0, count)
-    };
-    let next = current.saturating_add(units).min(max_value);
-    if next != current {
-        state.set_i64(&["building", "status", "labor", "value"], next)?;
+    if !dtnext_rules_core::item::debit_ap(state, Some(package), now, ap_spent)? {
+        return rejected(BuyLaborReject::NotEnoughResource, current);
     }
-    if let Some(pkg) = package.filter(|_| with_ap) {
-        crate::mission_progress::on_cost_ap(state, pkg, ap_spent)?;
-    }
+    let next = current + units;
+    state.set_i64(&["building", "status", "labor", "value"], next)?;
+    crate::mission_progress::on_cost_ap(state, package, ap_spent)?;
     Ok(BuyLaborOutcome {
         applied: true,
         ap_spent,
-        diamond_spent,
-        labor_gained: next - current,
+        labor_gained: units,
         labor_value: next,
         reject: None,
     })

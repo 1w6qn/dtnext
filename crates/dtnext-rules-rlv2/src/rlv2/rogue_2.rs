@@ -102,8 +102,6 @@ pub(in crate::rlv2) mod battle_finish {
             }
             archive::battle(p.state, p.pkg, b.snapshot, b.outcome, b.stage, r.victory, r.damage.hp)?;
             commission::battle(p.pkg, p.player, b.snapshot, b.outcome, r.victory);
-            if r.victory && b.snapshot["caerulaHighmore"].as_bool() == Some(true) { run_counter_add(p.state, &["highmoreWins"], 1); }
-            if r.victory { run_counter_add(p.state, &["wonStages", b.stage], 1); }
             Ok(())
         }
         fn after_verdict(&self, p: &mut BattlePhase<'_, '_, '_>, _r: &mut Resolution, _perfect: bool) -> RuleResult {
@@ -144,13 +142,6 @@ pub(in crate::rlv2) mod battle_finish {
             let regular = crate::rlv2::buffs::experience(combat::battle_exp(b.stage), bonuses);
             let extra = combat::virtue_exp(p.state, p.detail, &p.current)?;
             Ok(Experience { base: Some(regular + extra), bonuses: Vec::new() })
-        }
-        fn record_gain(&self, p: &mut RewardPhase<'_, '_, '_>, property: &Value, earn: &Value) -> RuleResult {
-            run_counter_add(p.state, &["expEarned"], earn["exp"].i64_or_zero());
-            run_counter_add(p.state, &["hopeGained"], earn["populationMax"].i64_or_zero());
-            archive::record_capacity(p.state, property)?;
-            modes::progress(p.pkg, &p.current, p.player, "ITEM_GET", "POPULATION", earn["populationMax"].i64_or_zero());
-            Ok(())
         }
         fn apply_gain(&self, p: &mut RewardPhase<'_, '_, '_>, property: &mut Value, earn: &mut Value) -> RuleResult {
             if p.perfect {

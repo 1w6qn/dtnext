@@ -20,28 +20,26 @@ pub(in crate::rlv2) fn grant_gold(state: &mut PlayerState, player: &mut Value, c
     }
 }
 
-fn has_ending(outer: &Value) -> bool {
-    common::has_normal_ending(outer)
+fn has_ending(state: &mut PlayerState, outer: &Value) -> bool {
+    ExplorationCounts::load(state, THEME).endings("NORMAL").next().is_some()
         || outer["record"]["bandGrade"]
             .as_object()
             .is_some_and(|rows| !rows.is_empty())
 }
 
 pub(in crate::rlv2) fn sync_outer(
+    state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
     outer: &mut Value,
     played: bool,
     now: i64,
 ) {
-    let investigation_open = has_ending(outer) && super::super::rogue_3_story::expansion_open(detail, 1, now);
+    let investigation_open = has_ending(state, outer) && super::super::rogue_3_story::expansion_open(detail, 1, now);
     if outer["collect"]["mode"]["NORMAL"].is_null() {
         outer["collect"]["mode"]["NORMAL"] = json!({"state":1,"progress":null});
     }
-    let recruit = &mut outer["collect"]["recruitSet"]["recruit_group_random"];
-    if recruit.is_null() || played && recruit["state"].i64_or_zero() < 1 {
-        *recruit = json!({"state":i64::from(played),"progress":[0,1]});
-    }
+    common::sync_random_group(outer, played);
     for (mode, allowed) in [(INTERVIEW, played), (INVESTIGATION, investigation_open)] {
         let slot = &mut outer["collect"]["mode"][mode];
         if slot.is_null() || allowed && slot["state"].i64_or_zero() == 0 {
@@ -80,7 +78,7 @@ pub(in crate::rlv2) fn check_entry(
         let mut outer = state
             .get(&["rlv2", "outer", THEME])
             .unwrap_or_else(|| json!({}));
-        sync_outer(pkg, detail, &mut outer, true, now);
+        sync_outer(state, pkg, detail, &mut outer, true, now);
         RuleError::reject_if(outer["challenge"]["grade"][id].i64_or_zero() == 0, "该深入调查条目尚未开放")?;
     }
     Ok(())
@@ -97,27 +95,6 @@ pub(in crate::rlv2) fn prepare_run(
     let mode = current["game"]["mode"].str_or_empty()
         .to_owned();
     if mode == "NORMAL" {
-        let random = state.get_i64(&[
-            "rlv2",
-            "outer",
-            THEME,
-            "collect",
-            "recruitSet",
-            "recruit_group_random",
-            "state",
-        ]);
-        if random != Some(1) {
-            let mut pending = PendingQueue::take(&mut current["player"]);
-            for event in pending.as_mut_slice() {
-                if let Some(options) = event
-                    .pointer_mut("/content/initRecruitSet/option")
-                    .and_then(Value::as_array_mut)
-                {
-                    options.retain(|option| option.as_str() != Some("recruit_group_random"));
-                }
-            }
-            pending.install(&mut current["player"]);
-        }
         return Ok(());
     }
     let id = current["game"]["predefined"].str_or_empty()
@@ -404,11 +381,7 @@ pub(in crate::rlv2) fn level_rewards(
     if investigation(current).is_none() || levels <= 0 {
         return;
     }
-    let mut pool = item_pool(detail, THEME, "relic");
-    let owned = current["inventory"]["relic"].as_object();
-    pool.retain(|id| {
-        !owned.is_some_and(|items| items.values().any(|relic| relic["id"].as_str() == Some(id)))
-    });
+    let mut pool = crate::rlv2::archive::relics::pool(state, detail, current, THEME);
     let mut rng = SeededRng::new(random::keyed(
         state, current, "battle", &format!("investigation-prize|{battle_id}"),
     ));
@@ -421,35 +394,11 @@ pub(in crate::rlv2) fn level_rewards(
 }
 
 pub(in crate::rlv2) fn record_battle(
-    state: &mut PlayerState,
-    pkg: &Package,
-    _snapshot: &Value,
-    outcome: &BattleOutcome,
-    won: bool,
-    perfect: bool,
+    state: &mut PlayerState, outcome: &BattleOutcome, won: bool, perfect: bool,
 ) {
-    if outcome.interrupt {
-        return;
-    }
-    let game = state.run_part("game")
-        .unwrap_or(Value::Null);
-    if game["theme"].as_str() != Some(THEME) {
-        return;
-    }
-    match game["mode"].as_str() {
-        Some(INTERVIEW) => {
-            let task = pkg.rogue_detail(THEME).and_then(|detail| monthly::month_objective(
-                pkg, &detail, THEME, game["predefined"].as_str()?, game["start"].as_i64()?,
-            ));
-            if let Some(task) = task {
-                run_counter_add(state, &["samiInterviewTask"], task.for_battle(outcome));
-            }
-        }
-        Some(INVESTIGATION) => {
-            run_counter_add(state, &["samiKills"], outcome.kill_cnt.max(0));
-            run_counter_add(state, &["samiPerfect"], i64::from(won && perfect));
-        }
-        _ => {}
+    if !outcome.interrupt && state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some(INVESTIGATION) {
+        run_counter_add(state, &["samiKills"], outcome.kill_cnt.max(0));
+        run_counter_add(state, &["samiPerfect"], i64::from(won && perfect));
     }
 }
 
@@ -506,7 +455,7 @@ pub(in crate::rlv2) fn challenge_tasks(
                         >= arg.parse().unwrap_or(i64::MAX),
                 ),
                 "ITEM_GET" if arg == "GOLD" => common::run_count(state, "samiGold"),
-                "ITEM_GET" if arg == "RELIC" => common::run_count(state, "samiRelics"),
+                "ITEM_GET" if arg == "RELIC" => common::run_count(state, "gainedRelics"),
                 "BATTLE_STATE" => common::run_count(state, "samiPerfect"),
                 "ENEMY_KILL" => common::run_count(state, "samiKills"),
                 "TOTEM_USE" => common::run_count(state, "totemsUsed"),

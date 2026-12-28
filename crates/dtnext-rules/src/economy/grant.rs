@@ -15,7 +15,12 @@ pub use dtnext_rules_core::reward::{
     merge_item, merge_items, GrantOutcome, RewardBundle, RewardDecodeError,
 };
 
-pub(super) const MAX_CHAR_GRANTS_PER_BUNDLE: i64 = 8;
+pub(super) const MAX_CHAR_GRANTS_PER_BUNDLE: i64 = 10_000;
+
+fn char_grants(reward: &RewardBundle) -> RuleResult<std::ops::Range<i64>> {
+    RuleError::internal_if(reward.count > MAX_CHAR_GRANTS_PER_BUNDLE, "单次发放干员数量超限")?;
+    Ok(0..reward.count)
+}
 
 // 奖励回执要求没有潜能变化时也保留 potent: null。
 fn char_get_json(received: &CharGetOutcome) -> Value {
@@ -73,15 +78,14 @@ pub(crate) fn grant_rewards_with_char_granter(
             continue;
         }
         if reward.item_type == "CHAR" {
-            let count = reward.count.min(MAX_CHAR_GRANTS_PER_BUNDLE);
-            for _ in 0..count {
+            for _ in char_grants(reward)? {
                 let received = grant_char(state, package, now, &reward.id)?;
                 out.reward_items.push(json!({
                     "type": reward.item_type, "id": reward.id, "count": 1,
                     "charGet": char_get_json(&received),
                 }));
             }
-            merge_item(&mut out.items, RewardBundle { count, ..reward.clone() });
+            merge_item(&mut out.items, reward.clone());
         } else {
             let granted = grant_rewards(state, Some(package), now, std::slice::from_ref(reward))?;
             for item in granted {
@@ -195,7 +199,9 @@ pub(crate) fn checked_totals<'a>(
             vec!["status", field]
         } else if ty == "FURN" {
             vec!["building", "furniture", id, "count"]
-        } else if is_consumable_type(ty) || matches!(ty, "CHAR" | "CHAR_SKIN" | "PLAYER_AVATAR" | "HOME_BACKGROUND" | "AP_GAMEPLAY") {
+        } else if is_consumable_type(ty) || matches!(ty,
+            "CHAR" | "CHAR_SKIN" | "PLAYER_AVATAR" | "HOME_BACKGROUND" | "HOME_THEME"
+            | "NAME_CARD_SKIN" | "STICKER" | "MAGAZINE_LEAF" | "AUTOCHESS_SKIN" | "EMOTICON_SET" | "AP_GAMEPLAY") {
             continue;
         } else {
             vec!["inventory", id]
@@ -226,14 +232,6 @@ pub(crate) fn grant_exact(
     Ok(())
 }
 
-pub(crate) fn collection_rewards(package: &Package, pack: &RewardBundle) -> RuleResult<Vec<RewardBundle>> {
-    let mut items = pack.unpack(package)?;
-    for item in &mut items {
-        item.count = item.count.min(9_999);
-    }
-    Ok(items)
-}
-
 #[track_caller]
 fn grant_into(
     state: &mut PlayerState,
@@ -253,18 +251,13 @@ fn grant_into(
         }
         return Ok(granted);
     }
-    if reward.item_type == "UNI_COLLECTION" {
-        let package = package.or_internal("收藏包发放需要内容包")?;
-        let contents = collection_rewards(package, reward)?;
-        // 普通收藏包按单条发放，回执只展开第一层，保留子项原有的数量和类型。
-        let mut granted = false;
-        for nested in &contents {
-            if grant_reward(state, Some(package), now, nested)? {
-                receipt.add(nested);
-                granted = true;
-            }
+    if reward.opens_on_grant(package)? {
+        let contents = grant_confirmed_bundle(state, package, now, reward)?
+            .or_internal("礼包未完整发放")?;
+        if let Receipt::Batch(items) = receipt {
+            merge_items(items, contents);
         }
-        return Ok(granted);
+        return Ok(true);
     }
 
     let version = state.version();
@@ -275,14 +268,8 @@ fn grant_into(
         }
         granted
     } else if reward.item_type == "CHAR" {
-        let Some(package) = package else {
-            tracing::warn!(
-                item = id,
-                "reward granting: CHAR needs the content package; reward skipped"
-            );
-            return Ok(false);
-        };
-        for _ in 0..reward.count.min(MAX_CHAR_GRANTS_PER_BUNDLE) {
+        let package = package.or_internal("干员奖励需要内容包")?;
+        for _ in char_grants(reward)? {
             let outcome = grant_char(state, package, now, id, "NORMAL")?;
             tracing::info!(
                 char = id,
@@ -312,13 +299,20 @@ pub(crate) fn grant_confirmed_bundle(
         return Ok(None);
     }
     let expanded;
-    let rewards: &[RewardBundle] = if reward.item_type == "UNI_COLLECTION" {
+    let rewards: &[RewardBundle] = if reward.opens_on_grant(package)? {
         let Some(package) = package else { return Ok(None) };
-        let contents = collection_rewards(package, reward)?;
-        if contents.iter().any(|entry| entry.item_type == "UNI_COLLECTION") {
-            return Ok(None);
+        expanded = reward.unpack(package)?;
+        for item in &expanded {
+            if item.opens_on_grant(Some(package))? {
+                return Ok(None);
+            }
+            // 带限时补给的礼包必须由能提供来源期限的活动发放。
+            if item.item_type == "AP_SUPPLY" && package.ap_supply(&item.id)
+                .and_then(|row| row.bool("HasTs")) != Some(false)
+            {
+                return Err(RuleError::internal("礼包理智补给缺少来源期限"));
+            }
         }
-        expanded = contents;
         &expanded
     } else {
         std::slice::from_ref(reward)
@@ -346,7 +340,7 @@ pub(crate) fn grant_activity_rewards(
 ) -> RuleResult<Vec<RewardBundle>> {
     let mut items = Vec::new();
     for reward in rewards {
-        if !dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
+        if !reward.stores_consumable(package)? {
             if !grant_into(state, Some(package), now, reward, Receipt::Batch(&mut items))? {
                 return Err(RuleError::internal(format!(
                     "活动 {activity_id} 奖励未发放：{}",

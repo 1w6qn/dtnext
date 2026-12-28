@@ -47,21 +47,23 @@ fn available<'a>(
     content::detail(package, id).or_internal("缺少火蓝之心活动配置")
 }
 
-fn init(state: &mut PlayerState, detail: Record<'_>, id: &str) -> RuleResult {
+fn init(state: &mut PlayerState, package: &Package, detail: Record<'_>, id: &str, now: i64) -> RuleResult {
     let root = ["activity", TYPE, id];
     if !state.get(&root).is_some_and(|v| v.is_object()) {
         state.set_value(&root, json!({}))?;
     }
-    let favor: Vec<_> = content::dict(detail, "FavorUpList")
-        .map(|(key, _)| key)
-        .collect();
+    let favor = if active_id(package, now) == Some(id) {
+        crate::activities::shared::favor::roster(id, detail, now)?
+    } else {
+        Vec::new()
+    };
+    state.set_value(&["activity", TYPE, id, "favorList"], json!(favor))?;
     for (key, value) in [
         ("faction", json!("")),
         ("ticket", json!(0)),
         ("gachaCoin", json!(0)),
         ("clue", json!({})),
         ("box", json!({})),
-        ("favorList", json!(favor)),
     ] {
         let path = ["activity", TYPE, id, key];
         if !state.get(&path).is_some_and(|value| !value.is_null()) {
@@ -89,7 +91,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     for id in [ORIGINAL, RERUN] {
         if within_reward_window(package, now, id) {
             if let Some(detail) = content::detail(package, id) {
-                init(state, detail, id)?;
+                init(state, package, detail, id, now)?;
             }
         }
     }
@@ -129,7 +131,7 @@ pub fn select_faction(
     RuleError::reject_if(!content::dict(detail, "CampBasicInfo").any(|(camp, _)| camp == selection), "未知的火蓝之心阵营")?;
     let selected = faction(state, id);
     RuleError::reject_if(!selected.is_empty() && selected != selection, "火蓝之心阵营已经选定")?;
-    init(state, detail, id)?;
+    init(state, package, detail, id, now)?;
     state.set_value(&["activity", TYPE, id, "faction"], json!(selection))?;
     open_box(state, id, FIRST_BOX)?;
     Ok(())
@@ -181,7 +183,7 @@ pub fn get_milestone_reward(
         .and_then(|row| content::reward(package, row)).or_bad_request("该里程碑的奖励不可领取")?;
     let rewards = dtnext_rules_core::reward::replicate_rewards(state, package, id, vec![bundle])?;
     RuleError::internal_if(rewards.len() != 1, "火蓝之心里程碑奖励不能分批转换")?;
-    init(state, detail, id)?;
+    init(state, package, detail, id, now)?;
     let item = grant_rewards_with_chars(state, package, now, &rewards)?
         .reward_items
         .into_iter().next().or_internal("火蓝之心里程碑奖励未入账")?;
@@ -304,7 +306,7 @@ pub fn gacha(
     }
     let mut outcome = DrawOutcome::default();
     let mut rewards = Vec::new();
-    init(state, detail, id)?;
+    init(state, package, detail, id, now)?;
     for &index in &picked {
         let good = &config.goods[index];
         match &good.reward {

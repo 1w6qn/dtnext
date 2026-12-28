@@ -108,6 +108,56 @@ pub(super) fn count_professions(professions: &[String], group: &[&str]) -> i64 {
     professions.iter().filter(|role| group.contains(&role.as_str())).count() as i64
 }
 
+pub(super) fn settle_standard_bands(
+    state: &mut PlayerState, pkg: &Package, theme: &str, outer: &mut Value, current: &Value,
+    brief: &Value, success: bool,
+) {
+    let (gold, roster_target) = match theme {
+        "rogue_1" => ("goldGained", 20),
+        "rogue_2" => ("goldEarned", 20),
+        "rogue_3" => ("samiGold", 15),
+        _ => return,
+    };
+    let zone3 = crate::ext::ext_get_i64(state, &["rlv2", "run", "clearedZones", "zone_3"]).unwrap_or(0);
+    let gold_gained = run_count(state, gold);
+    let exp_earned = run_count(state, "expEarned");
+    let bands = &mut outer["collect"]["band"];
+    let mut track = |id: i64, value: i64, target: i64, cumulative: Option<&str>| {
+        let slot = &mut bands[format!("{theme}_band_{id}")];
+        if slot["state"].i64_or_zero() > 0 {
+            return;
+        }
+        let saved = slot["progress"][0].i64_or_zero();
+        let progress = match cumulative {
+            Some(field) => {
+                let total = crate::ext::ext_get_i64(state, &["rlv2", "progress", theme, field]).unwrap_or(0);
+                saved.max(total).saturating_add(value)
+            }
+            None => saved.max(value),
+        };
+        *slot = if progress >= target {
+            json!({"state":1,"progress":null})
+        } else {
+            json!({"state":0,"progress":[progress,target]})
+        };
+    };
+    track(2, zone3, 1, None);
+    track(3, gold_gained, 200, Some(gold));
+    track(9, exp_earned, 1000, Some(exp));
+    if success {
+        let hp = brief["endProperty"]["hp"].as_i64()
+            .unwrap_or_else(|| current["player"]["property"]["hp"]["current"].i64_or_zero());
+        track(4, hp, 10, None);
+        let chars = &current["troop"]["chars"];
+        let roles: Vec<_> = chars.object_values()
+            .filter_map(|member| member_profession(pkg, member)).collect();
+        for (id, group) in (5..).zip(TACTICAL_PROFESSIONS) {
+            track(id, count_professions(&roles, group), 5, None);
+        }
+        track(10, chars.object_values().count() as i64, roster_target, None);
+    }
+}
+
 pub(super) fn current_theme(state: &mut PlayerState) -> Option<String> {
     state
         .get_str(&["rlv2", "current", "game", "theme"])
@@ -149,6 +199,20 @@ pub(super) fn difficulty<'a>(detail: &Record<'a>, mode: &str, grade: i64) -> Opt
     mode_grades(detail, mode).find_map(|(id, row)| (id == grade).then_some(row))
 }
 
+pub(super) fn non_battle_node(pkg: &Package, kind: i64) -> bool {
+    const EVENT: &str = "enum__Torappu_RoguelikeEventType";
+    match pkg.enum_name(EVENT, kind) {
+        None | Some("NONE" | "ALL" | "CHOICES" | "EVENTS" | "UNKNOWN" | "EMPTY") => false,
+        Some(_) => pkg.enum_value(EVENT, "BATTLES").is_some_and(|mask| kind & mask == 0),
+    }
+}
+
+pub(super) fn can_unlock_item(detail: &Record<'_>, game: &Value) -> bool {
+    game["modeGrade"].as_i64()
+        .and_then(|grade| difficulty(detail, game["mode"].str_or_empty(), grade))
+        .is_some_and(|row| row.bool("CanUnlockItem") == Some(true))
+}
+
 pub(super) fn difficulty_open(detail: &Record<'_>, mode: &str, grade: i64, now: i64) -> bool {
     difficulty(detail, mode, grade).is_some_and(|row| enrollment_open(detail, row.str("EnrollId"), now))
 }
@@ -166,20 +230,18 @@ pub(super) fn normal_available(outer: &Value, grade: i64, highest: Option<i64>) 
         || outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"].i64_or_zero() > 0
 }
 
-pub(super) fn has_normal_ending(outer: &Value) -> bool {
-    outer["record"]["endingCnt"]["NORMAL"].object_values().any(|count| count.i64_or_zero() > 0)
+pub(super) fn sync_grade(outer: &mut Value, mode: &str, grade: i64, status: i64) {
+    let slot = &mut outer["collect"]["modeGrade"][mode][grade.to_string()];
+    if slot.is_null() || slot["state"].i64_or_zero() < status {
+        *slot = json!({"state":status});
+    }
 }
 
-pub(super) fn recorded_normal_grades(outer: &Value) -> impl Iterator<Item = i64> + '_ {
-    outer["record"]["modeGrade"]["NORMAL"].object_entries()
-        .filter(|(_, count)| count.i64_or_zero() > 0)
-        .filter_map(|(grade, _)| grade.parse().ok())
-}
-
-pub(super) fn cleared_normal_grades(outer: &Value) -> impl Iterator<Item = i64> + '_ {
-    outer["collect"]["modeGrade"]["NORMAL"].object_entries()
-        .filter(|(_, status)| status["state"].as_i64() == Some(2))
-        .filter_map(|(grade, _)| grade.parse().ok())
+pub(super) fn sync_random_group(outer: &mut Value, played: bool) {
+    let slot = &mut outer["collect"]["recruitSet"]["recruit_group_random"];
+    if slot.is_null() || played && slot["state"].i64_or_zero() == 0 {
+        *slot = json!({"state":i64::from(played),"progress":[i64::from(played),1]});
+    }
 }
 
 pub(super) fn band_grades(outer: &Value) -> impl Iterator<Item = (&str, i64)> {
@@ -189,10 +251,12 @@ pub(super) fn band_grades(outer: &Value) -> impl Iterator<Item = (&str, i64)> {
         .filter_map(|(ending, grade)| Some((ending.as_str(), grade.as_i64()?)))
 }
 
-// 预设局也进入最近探索列表，难度权限只认普通通关和已解锁的等级。
-pub(super) fn completed_grade(outer: &Value, ending_prefix: &str) -> Option<i64> {
-    let bands = band_grades(outer).filter(|(id, _)| id.starts_with(ending_prefix)).map(|(_, n)| n);
-    bands.chain(cleared_normal_grades(outer)).max()
+// PlayerRoguelikeDifficultyStatus.USED 只表示使用过该难度，不能证明达成了结局。
+pub fn completed_grade(outer: &Value, ending_prefix: &str, counts: &super::ExplorationCounts) -> Option<i64> {
+    let bands = band_grades(outer)
+        .filter(|(id, _)| id.starts_with(ending_prefix) && *id != "ro3_ending_c")
+        .map(|(_, n)| n);
+    bands.max().max(counts.normal_grade())
 }
 
 pub(super) fn best_grade_with_history(outer: &Value, ending_prefix: &str) -> Option<i64> {
@@ -252,8 +316,9 @@ pub(super) fn record_history(
     rows.drain(..rows.len().saturating_sub(limit));
 }
 
-pub(super) fn record_won_stages(state: &mut PlayerState, outer: &mut Value) {
-    if let Some(Value::Object(stages)) = crate::ext::ext_get(state, &["rlv2", "run", "wonStages"]) {
+// 官服结算 706、2233、2403 的 stageCnt 同时包含挑战关卡和探索失败的最后一战。
+pub(super) fn record_played_stages(state: &mut PlayerState, outer: &mut Value) {
+    if let Some(Value::Object(stages)) = crate::ext::ext_get(state, &["rlv2", "run", "playedStages"]) {
         for (stage, count) in stages {
             increment(&mut outer["record"]["stageCnt"][stage], count.i64_or_zero());
         }
@@ -492,6 +557,13 @@ pub(crate) fn default_ending(theme: &str) -> String {
     }
 }
 
+pub(super) fn sum_counts(value: &Value) -> i64 {
+    value.object_values()
+        .filter_map(Value::as_i64)
+        .filter(|n| *n > 0)
+        .fold(0, i64::saturating_add)
+}
+
 pub(super) fn run_count(state: &mut PlayerState, key: &str) -> i64 {
     crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
 }
@@ -500,6 +572,13 @@ pub(super) fn run_counts<'a>(
     state: &'a mut PlayerState, branch: &'a str, ids: impl Iterator<Item = &'a str> + 'a,
 ) -> impl Iterator<Item = i64> + 'a {
     ids.map(move |id| crate::ext::ext_get_i64(state, &["rlv2", "run", branch, id]).unwrap_or(0))
+}
+
+pub(super) fn record_max(state: &mut PlayerState, key: &str, amount: i64) -> RuleResult {
+    if amount > run_count(state, key) {
+        crate::ext::ext_set_i64(state, &["rlv2", "run", key], amount)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn run_counter_add(state: &mut PlayerState, path: &[&str], delta: i64) {

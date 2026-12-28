@@ -1,20 +1,20 @@
 {
   "version": 1,
-  "source": "reference/arknights-2.7.71-csharp (Cpp2Il decompiled client 2.7.71)",
+  "source": "Assembly-CSharp/Torappu with explicit client type overrides",
   "note": "Path->type candidates derived from client class-name conventions; method bodies are stubbed by Cpp2Il so call sites carry no literals. ground_truth holds the rare BindToResponse<T>(\"path\") bindings used to measure the heuristic. Do not hand-edit: run cargo xtask contract type-map against the reference tree.",
   "stats": {
-    "files": 23170,
-    "classes": 24518,
-    "request_classes": 747,
+    "files": 23169,
+    "classes": 24563,
+    "request_classes": 748,
     "response_classes": 686,
     "paths": 695,
-    "both": 553,
+    "both": 575,
     "request_only": 3,
     "response_only": 2,
-    "unmatched": 136,
+    "unmatched": 115,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 416
+    "manual_overrides": 435
   },
   "ground_truth": [
     {
@@ -183,6 +183,10 @@
           {
             "name": "user",
             "ty": "JObject"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "result",
@@ -1648,6 +1652,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -1675,6 +1683,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -1702,6 +1714,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -1733,6 +1749,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -1795,6 +1815,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -1826,6 +1850,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -1857,6 +1885,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -1884,6 +1916,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -1915,6 +1951,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -1942,6 +1982,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -2016,6 +2060,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -2106,6 +2154,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -2133,6 +2185,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -2624,6 +2680,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -2721,6 +2781,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -2752,6 +2816,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -2783,6 +2851,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -2810,6 +2882,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -2837,6 +2913,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -3106,6 +3186,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -3425,6 +3509,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           },
@@ -3501,6 +3589,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -3546,6 +3638,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -3567,6 +3663,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -3588,6 +3688,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -3901,6 +4005,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           },
@@ -3938,6 +4046,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -3969,6 +4081,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -4147,7 +4263,16 @@
         "class": "Act1FootballBattleFinishRequest",
         "confidence": "suffix",
         "base": "DefaultFinishBattleRequest",
-        "fields": []
+        "fields": [
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "BattleDataInRequest"
+          }
+        ]
       },
       "response": {
         "class": "Act1FootballBattleFinishResponse",
@@ -4157,6 +4282,46 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
           },
           {
             "name": "goldScale",
@@ -4210,6 +4375,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "result",
@@ -4323,6 +4492,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "rewards",
             "ty": "List<ActivityItemModel>"
           }
@@ -4353,6 +4526,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "reward",
             "ty": "ActivityItemModel"
           }
@@ -4381,6 +4558,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "reward",
@@ -7161,6 +7342,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           },
@@ -7214,6 +7399,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -7837,6 +8026,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -8074,6 +8267,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -8288,6 +8485,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           },
@@ -8341,6 +8542,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -8384,6 +8589,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -8482,6 +8691,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           }
@@ -8517,6 +8730,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -8547,6 +8764,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -8568,6 +8789,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -8589,6 +8814,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -8657,6 +8886,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           },
@@ -8693,6 +8926,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -8719,6 +8956,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -8775,6 +9016,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "change",
             "ty": "bool"
           }
@@ -8791,9 +9036,50 @@
     },
     {
       "path": "/building/changeSaleSolution",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BuildingChangeShopRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "roomSlotId",
+            "ty": "string"
+          },
+          {
+            "name": "stockIndex",
+            "ty": "int"
+          },
+          {
+            "name": "targetFormulaId",
+            "ty": "string"
+          },
+          {
+            "name": "solutionCount",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingChangeShopResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "change",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 BuildingShopHomeState 调用销售站服务。Torappu/BuildingChangeShopRequest.cs 声明房间、货架、配方和数量，BuildingChangeShopResponse.cs 在 PlayerDeltaResponse 上增加 change 布尔字段。"
     },
     {
       "path": "/building/changeStrategy",
@@ -8820,6 +9106,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -8846,6 +9136,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "result",
@@ -8883,6 +9177,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           },
@@ -8911,6 +9209,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -8932,6 +9234,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "reward",
@@ -8962,6 +9268,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -8992,6 +9302,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "payback",
@@ -9026,6 +9340,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9052,6 +9370,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9082,6 +9404,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9108,6 +9434,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9134,6 +9464,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "delivered",
@@ -9168,6 +9502,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9209,6 +9547,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9232,6 +9574,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "normal",
             "ty": "int"
           },
@@ -9240,7 +9586,7 @@
             "ty": "int"
           },
           {
-            "name": "privateRelated",
+            "name": "private",
             "ty": "int"
           }
         ]
@@ -9268,6 +9614,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9295,6 +9645,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9309,15 +9663,67 @@
     },
     {
       "path": "/building/getClueBox",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BuildingMeetingClueUpdateWaitingClueRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingMeetingClueUpdateWaitingClueResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "box",
+            "ty": "List<Clue>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "BUILDING_GET_CLUE_BOX 对应 BuildingMeetingSession.UpdateWaitingClue。响应 box 在嵌套 Clue 类之后声明。"
     },
     {
       "path": "/building/getClueFriendList",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BuildingGetFriendSortListInfoRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingGetFriendSortListInfoResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "List<FriendSortViewModel>"
+          },
+          {
+            "name": "starFriendList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "ServiceCode.BUILDING_FRIEND_GET_SORT_LIST 绑定会客室好友排序，BuildingGetFriendSortListInfoResponse 含 result 和 starFriendList。"
     },
     {
       "path": "/building/getDailyClue",
@@ -9335,6 +9741,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9342,21 +9752,90 @@
     },
     {
       "path": "/building/getInfoShareReward",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BuildingMeetingClueReceiveInfoShareRewardRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingMeetingClueReceiveInfoShareRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "list",
+            "ty": "List<VisitorInfo>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "BUILDING_RECEIVE_INFO_SHARE_REWARD 对应 BuildingMeetingSession 中的 ReceiveInfoShareReward 请求，list 在嵌套 VisitorInfo 类之后。"
     },
     {
       "path": "/building/getInfoShareVisitorsNum",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BuildingMeetingClueGetInfoShareVisitorsRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingMeetingClueGetInfoShareVisitorsResponse",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "num",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "ServiceCode.BUILDING_GET_INFO_SHARE_VISITOR_NUM 对应 GetInfoShareVisitors，响应仅含 num。"
     },
     {
       "path": "/building/getMeetingroomReward",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BuildingMeetingClueGetMeetingRoomRewardRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "type",
+            "ty": "List<int>"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingMeetingClueGetMeetingRoomRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<ItemBundle>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "ServiceCode.BUILDING_GET_MEETING_ROOM_REWARD 对应 BuildingMeetingSession._UpdateSocialReward 构造的 GetMeetingRoomReward 请求。"
     },
     {
       "path": "/building/getMessageBoardContent",
@@ -9374,6 +9853,38 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "thisWeekVisitors",
+            "ty": "List<PayloadMessageBoardThisWeekVisitor>"
+          },
+          {
+            "name": "lastWeekVisitors",
+            "ty": "List<PayloadMessageBoardLastWeekVisitor>"
+          },
+          {
+            "name": "todayVisit",
+            "ty": "int"
+          },
+          {
+            "name": "weeklyVisit",
+            "ty": "int"
+          },
+          {
+            "name": "lastWeekVisit",
+            "ty": "int"
+          },
+          {
+            "name": "lastWeekSpReward",
+            "ty": "int"
+          },
+          {
+            "name": "lastShowTs",
+            "ty": "long"
           }
         ]
       },
@@ -9400,6 +9911,14 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "thisWeekVisitors",
+            "ty": "List<PayloadOthersMessageBoardThisWeekVisitor>"
           }
         ]
       },
@@ -9409,38 +9928,50 @@
       "path": "/building/getRecentVisitors",
       "request": {
         "class": "BuildingGetRecentVisitorsRequest",
-        "confidence": "exact",
+        "confidence": "manual-override",
         "base": "BuildingRequest",
         "fields": []
       },
       "response": {
         "class": "BuildingGetRecentVisitorsResponse",
-        "confidence": "exact",
+        "confidence": "manual-override",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "visitors",
+            "ty": "List<Visitor>"
+          }
+        ]
       },
-      "envelope": "plain"
+      "envelope": "plain",
+      "evidence": "BuildingGetRecentVisitorsResponse 的 visitors 在嵌套 Visitor 类之后声明，未继承 PlayerDeltaResponse。"
     },
     {
       "path": "/building/getThumbnailUrl",
       "request": {
-        "class": "ArtMagazineGetThumbnailUrlRequest",
-        "confidence": "suffix",
-        "base": null,
-        "fields": []
-      },
-      "response": {
-        "class": "ArtMagazineGetThumbnailUrlResponse",
-        "confidence": "suffix",
-        "base": "PlayerDeltaResponse",
+        "class": "BuildingDIYGetPresetThumbnailUrlRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
         "fields": [
           {
-            "name": "playerDataDelta",
-            "ty": "PlayerDataDelta"
+            "name": "solutionId",
+            "ty": "List<int>"
           }
         ]
       },
-      "envelope": "delta"
+      "response": {
+        "class": "BuildingDIYGetPresetThumbnailUrlResponse",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "url",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "ServiceCode.BUILDING_GET_DIY_PRESET_THUMBNAIL_URL 对应基建预设，BuildingDIYGetPresetThumbnailUrlRequest 的 solutionId 为 List<int>，响应为 url 列表。"
     },
     {
       "path": "/building/putClueToTheBoard",
@@ -9463,6 +9994,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9470,9 +10005,33 @@
     },
     {
       "path": "/building/putClueToTheBoardAuto",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BuildingMeetingClueAutoEquipCluesRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingMeetingClueAutoEquipCluesResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "ServiceCode.BUILDING_AUTO_EQUIP_CLUES 和 AutoEquipClues 响应的 count 对应快捷置入。"
     },
     {
       "path": "/building/receiveClueToStock",
@@ -9495,6 +10054,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9509,19 +10072,58 @@
     {
       "path": "/building/sendClue",
       "request": {
-        "class": "BuildingMeetingClueAutoSendClueRequest",
-        "confidence": "suffix",
+        "class": "BuildingMeetingClueSendClueRequest",
+        "confidence": "manual-override",
         "base": "BuildingRequest",
-        "fields": []
+        "fields": [
+          {
+            "name": "friendId",
+            "ty": "string"
+          },
+          {
+            "name": "clueId",
+            "ty": "string"
+          }
+        ]
       },
       "response": {
-        "class": "BuildingMeetingClueAutoSendClueResponse",
-        "confidence": "suffix",
+        "class": "BuildingMeetingClueSendClueResponse",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "BuildingMeetingSession.GiveClue 构造 SendClue 请求并赋值 friendId、clueId，后缀匹配会误选 AutoSendClue。"
+    },
+    {
+      "path": "/building/sendClueAuto",
+      "request": {
+        "class": "BuildingMeetingClueAutoSendClueRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingMeetingClueAutoSendClueResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "count",
@@ -9533,13 +10135,8 @@
           }
         ]
       },
-      "envelope": "delta"
-    },
-    {
-      "path": "/building/sendClueAuto",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "envelope": "delta",
+      "evidence": "BuildingMeetingSession.AutoGiveClue 构造 AutoSendClue 请求，响应含 count、soptAdd。"
     },
     {
       "path": "/building/sendEmoji",
@@ -9566,6 +10163,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "nextTs",
@@ -9600,6 +10201,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9631,6 +10236,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9661,6 +10270,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "supplement",
@@ -9726,6 +10339,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9747,6 +10364,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9768,6 +10389,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "ts",
@@ -9798,6 +10423,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9836,6 +10465,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           }
@@ -9872,6 +10505,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9902,6 +10539,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -9929,6 +10570,26 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "snapshot",
+            "ty": "Snapshot"
+          },
+          {
+            "name": "visitorList",
+            "ty": "List<VisitorInfo>"
+          },
+          {
+            "name": "rewards",
+            "ty": "ItemBundle[]"
+          },
+          {
+            "name": "notice",
+            "ty": "int"
           }
         ]
       },
@@ -9955,6 +10616,26 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "snapshot",
+            "ty": "Snapshot"
+          },
+          {
+            "name": "visitorList",
+            "ty": "List<VisitorInfo>"
+          },
+          {
+            "name": "rewards",
+            "ty": "ItemBundle[]"
+          },
+          {
+            "name": "notice",
+            "ty": "int"
           }
         ]
       },
@@ -9985,6 +10666,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "results",
@@ -10021,6 +10706,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "results",
             "ty": "ItemBundle"
           },
@@ -10038,15 +10727,75 @@
     },
     {
       "path": "/businessCard/editNameCard",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "EditNameCardRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "flag",
+            "ty": "EditNameCardFlag"
+          },
+          {
+            "name": "content",
+            "ty": "EditNameCardContent"
+          }
+        ]
+      },
+      "response": {
+        "class": "EditNameCardResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/businessCard/getOtherPlayerNameCard",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "GetOtherPlayerNameCardRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "uid",
+            "ty": "string"
+          },
+          {
+            "name": "src",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetOtherPlayerNameCardResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "nameCard",
+            "ty": "FriendDataWithNameCard"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/campaignV2/battleFinish",
@@ -10386,6 +11135,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -10418,7 +11171,7 @@
         "base": null,
         "fields": [
           {
-            "name": "chrIdDict",
+            "name": "set",
             "ty": "ListDict<string, int>"
           }
         ]
@@ -10431,6 +11184,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -10490,27 +11247,143 @@
     },
     {
       "path": "/charBuild/batchSetCharVoiceLan",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BatchSetCharVoiceLanRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "voiceLan",
+            "ty": "VoiceLangType"
+          }
+        ]
+      },
+      "response": {
+        "class": "BatchSetCharVoiceLanResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/charBuild/boostPotential",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BoostPotentialRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "targetRank",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BoostPotentialResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/charBuild/changeCharSkin",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "ChangeCharSkinRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          },
+          {
+            "name": "skinId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ChangeCharSkinResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/charBuild/changeCharTemplate",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "ChangeCharTemplateRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          },
+          {
+            "name": "templateId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ChangeCharTemplateResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/charBuild/changeSkinSpState",
@@ -10520,15 +11393,62 @@
     },
     {
       "path": "/charBuild/completeUpgradeSpecialization",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "CompleteUpgradeSpecializationRequest",
+        "confidence": "domain-stripped",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "CompleteUpgradeSpecializationResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/charBuild/evolveChar",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "EvolveCharRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          },
+          {
+            "name": "destEvolvePhase",
+            "ty": "EvolvePhase"
+          }
+        ]
+      },
+      "response": {
+        "class": "EvolveCharResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/charBuild/evolveCharUseItem",
@@ -10559,6 +11479,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -10592,6 +11516,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<ItemGet>"
           }
@@ -10608,21 +11536,101 @@
     },
     {
       "path": "/charBuild/sellChar",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "SellCharRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstIdList",
+            "ty": "int[]"
+          }
+        ]
+      },
+      "response": {
+        "class": "SellCharResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/charBuild/setCharVoiceLan",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "SetCharVoiceLanRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charList",
+            "ty": "int[]"
+          },
+          {
+            "name": "voiceLan",
+            "ty": "VoiceLangType"
+          }
+        ]
+      },
+      "response": {
+        "class": "SetCharVoiceLanResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/charBuild/setDefaultSkill",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "SetDefaultSkillRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          },
+          {
+            "name": "defaultSkillIndex",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "SetDefaultSkillResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/charBuild/setEquipment",
@@ -10638,9 +11646,37 @@
     },
     {
       "path": "/charBuild/upgradeChar",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "UpgradeCharRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          },
+          {
+            "name": "expMats",
+            "ty": "ExpMat[]"
+          }
+        ]
+      },
+      "response": {
+        "class": "UpgradeCharResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/charBuild/upgradeCharLevelMaxUseItem",
@@ -10671,6 +11707,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -10685,15 +11725,75 @@
     },
     {
       "path": "/charBuild/upgradeSkill",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "UpgradeSkillRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          },
+          {
+            "name": "targetLevel",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "UpgradeSkillResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/charBuild/upgradeSpecialization",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "UpgradeSpecializationRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          },
+          {
+            "name": "skillIndex",
+            "ty": "int"
+          },
+          {
+            "name": "targetLevel",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "UpgradeSpecializationResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta"
     },
     {
       "path": "/charBuild/upgradeSpecializedSkillUseItem",
@@ -10728,6 +11828,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -10750,6 +11854,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "instId",
@@ -10780,6 +11888,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -10795,8 +11907,8 @@
       "path": "/charRotation/setPresetRandom",
       "request": {
         "class": "CharRotationSetPresetRandomizedRequest",
-        "confidence": "exact",
-        "base": null,
+        "confidence": "manual-override",
+        "base": "Object",
         "fields": [
           {
             "name": "enabled",
@@ -10810,7 +11922,7 @@
       },
       "response": {
         "class": "CharRotationSetPresetRandomizedResponse",
-        "confidence": "exact",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -10819,7 +11931,8 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.8.01 CharRotationSetPresetRandomizedRequest/Response，见 e52c46d2 的客户端映射。旧参考树缺少此接口。"
     },
     {
       "path": "/charRotation/updatePreset",
@@ -10827,7 +11940,20 @@
         "class": "CharRotationUpdatePresetRequest",
         "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "instId",
+            "ty": "string"
+          },
+          {
+            "name": "flag",
+            "ty": "UpdateFlag"
+          },
+          {
+            "name": "data",
+            "ty": "PresetData"
+          }
+        ]
       },
       "response": {
         "class": "CharRotationUpdatePresetResponse",
@@ -10837,6 +11963,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "result",
@@ -10875,74 +12005,17 @@
     },
     {
       "path": "/crisis/battleFinish",
-      "request": {
-        "class": "HandBookAddonStageBattleFinishRequest",
-        "confidence": "suffix",
-        "base": "CommonFinishBattleRequest",
-        "fields": []
-      },
-      "response": {
-        "class": "HandBookAddonStageBattleFinishResponse",
-        "confidence": "suffix",
-        "base": "CommonFinishBattleResponse",
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "ty": "PlayerDataDelta"
-          },
-          {
-            "name": "firstRewards",
-            "ty": "List<RewardModel>"
-          }
-        ]
-      },
-      "envelope": "delta"
+      "request": null,
+      "response": null,
+      "envelope": "plain",
+      "evidence": "ServiceCode.CRISIS_BATTLE_FINISH 是旧危机合约结算。参考树未找到 V1 结算 DTO，HandBookAddonStageBattleFinishResponse 属于悖论模拟。"
     },
     {
       "path": "/crisis/battleStart",
-      "request": {
-        "class": "HandBookAddonStageBattleStartRequest",
-        "confidence": "suffix",
-        "base": null,
-        "fields": [
-          {
-            "name": "charId",
-            "ty": "string"
-          },
-          {
-            "name": "stageId",
-            "ty": "string"
-          },
-          {
-            "name": "squad",
-            "ty": "CommonStartBattleRequest.SquadModel"
-          },
-          {
-            "name": "stageType",
-            "ty": "StageType"
-          }
-        ]
-      },
-      "response": {
-        "class": "HandBookAddonStageBattleStartResponse",
-        "confidence": "suffix",
-        "base": "CommonStartBattleResponse",
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "ty": "PlayerDataDelta"
-          },
-          {
-            "name": "result",
-            "ty": "int"
-          },
-          {
-            "name": "battleId",
-            "ty": "string"
-          }
-        ]
-      },
-      "envelope": "delta"
+      "request": null,
+      "response": null,
+      "envelope": "plain",
+      "evidence": "ServiceCode.CRISIS_BATTLE_START 是旧危机合约开战。参考树仅保留 CrisisStartBattleBaseRequest 抽象基类和 CrisisV2 派生类，HandBookAddonStageBattleStartRequest 属于悖论模拟。"
     },
     {
       "path": "/crisis/buyGoods",
@@ -10973,6 +12046,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -11023,6 +12100,22 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "permanent",
+            "ty": "List<CrisisLongTermShopItemData>"
+          },
+          {
+            "name": "season",
+            "ty": "List<CrisisSeasonShopItemData>"
+          },
+          {
+            "name": "progressGoodList",
+            "ty": "Dictionary<string, List<CrisisProgressShopItemViewModel>>"
           }
         ]
       },
@@ -11031,32 +12124,10 @@
     },
     {
       "path": "/crisis/getInfo",
-      "request": {
-        "class": "CrisisV2GetInfoRequest",
-        "confidence": "suffix",
-        "base": null,
-        "fields": []
-      },
-      "response": {
-        "class": "CrisisV2GetInfoResponse",
-        "confidence": "suffix",
-        "base": "PlayerDeltaResponse",
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "ty": "PlayerDataDelta"
-          },
-          {
-            "name": "ts",
-            "ty": "long"
-          },
-          {
-            "name": "info",
-            "ty": "CrisisV2CacheServerData"
-          }
-        ]
-      },
-      "envelope": "delta"
+      "request": null,
+      "response": null,
+      "envelope": "plain",
+      "evidence": "ServiceCode.CRISIS_GET_INFO 与 CRISIS_V2_GET_INFO 属于两套危机合约。参考树仅有 CrisisV2GetInfoRequest 和 CrisisV2GetInfoResponse。"
     },
     {
       "path": "/crisis/unlockMapRank",
@@ -11101,16 +12172,80 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
             "name": "mapId",
             "ty": "string"
+          },
+          {
+            "name": "scoreRecord",
+            "ty": "List<int>"
+          },
+          {
+            "name": "scoreCurrent",
+            "ty": "List<int>"
           },
           {
             "name": "isNewRecord",
             "ty": "bool"
           },
           {
+            "name": "commentNew",
+            "ty": "List<string>"
+          },
+          {
+            "name": "commentOld",
+            "ty": "List<string>"
+          },
+          {
+            "name": "runeCount",
+            "ty": "List<int>"
+          },
+          {
             "name": "ts",
             "ty": "long"
+          },
+          {
+            "name": "runeIds",
+            "ty": "List<string>"
           }
         ]
       },
@@ -11150,6 +12285,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "result",
@@ -11195,6 +12334,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<RewardItemModel>"
           }
@@ -11230,6 +12373,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "rewards",
             "ty": "List<RewardItemModel>"
           }
@@ -11254,6 +12401,22 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "permanent",
+            "ty": "List<CrisisLongTermShopItemData>"
+          },
+          {
+            "name": "season",
+            "ty": "List<CrisisSeasonShopItemData>"
+          },
+          {
+            "name": "progressGoodList",
+            "ty": "Dictionary<string, List<CrisisProgressShopItemViewModel>>"
           }
         ]
       },
@@ -11276,6 +12439,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "ts",
@@ -11307,11 +12474,15 @@
             "ty": "PlayerDataDelta"
           },
           {
-            "name": "simpleData",
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "simple",
             "ty": "Dictionary<string, CrisisV2SimpleSnapshot>"
           },
           {
-            "name": "detailData",
+            "name": "detail",
             "ty": "Dictionary<string, CrisisV2DetailSnapshot>"
           }
         ]
@@ -11817,6 +12988,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "charGet",
             "ty": "List<GachaResult>"
           }
@@ -11846,6 +13021,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -11881,6 +13060,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "itemGet",
@@ -11926,6 +13109,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "itemGet",
             "ty": "List<ItemGet>"
           }
@@ -11963,6 +13150,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -12070,6 +13261,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           },
@@ -12108,6 +13303,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           }
@@ -12136,6 +13335,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -12162,6 +13365,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "result",
@@ -12198,6 +13405,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           }
@@ -12226,6 +13437,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "result",
@@ -12260,6 +13475,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -12341,6 +13560,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -12367,6 +13590,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -12389,6 +13616,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -12425,6 +13656,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           },
@@ -12458,6 +13693,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -12538,16 +13777,16 @@
             "ty": "PlayerDataDelta"
           },
           {
-            "name": "type",
-            "ty": "ItemType"
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
-            "name": "id",
-            "ty": "string"
+            "name": "mailList",
+            "ty": "List<MailItem>"
           },
           {
-            "name": "count",
-            "ty": "int"
+            "name": "surveyMailList",
+            "ty": "List<SurveyItem>"
           }
         ]
       },
@@ -12578,6 +13817,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -12614,6 +13857,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           },
@@ -12645,11 +13892,11 @@
         "base": null,
         "fields": [
           {
-            "name": "unlockIdList",
+            "name": "collections",
             "ty": "List<string>"
           },
           {
-            "name": "extraData",
+            "name": "extra",
             "ty": "List<MailArchiveItemData>"
           }
         ]
@@ -12719,7 +13966,16 @@
         "class": "MedalSetCustomDataRequest",
         "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "index",
+            "ty": "string"
+          },
+          {
+            "name": "data",
+            "ty": "Data"
+          }
+        ]
       },
       "response": {
         "class": "MedalSetCustomDataResponse",
@@ -12729,6 +13985,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -12755,6 +14015,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -12785,6 +14049,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -12811,6 +14079,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -12892,6 +14164,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -13395,6 +14671,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -13416,6 +14696,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -13782,6 +15066,14 @@
         "base": "CommonFinishBattleRequest",
         "fields": [
           {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "BattleDataInRequest"
+          },
+          {
             "name": "battleLog",
             "ty": "string"
           }
@@ -13795,6 +15087,46 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
           },
           {
             "name": "seasonId",
@@ -13871,6 +15203,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           },
@@ -13917,6 +15253,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -13948,6 +15288,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -13983,6 +15327,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -14013,6 +15361,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -14043,6 +15395,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -14078,6 +15434,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -14250,6 +15610,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           },
@@ -14299,6 +15663,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "result",
@@ -14396,6 +15764,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -14418,6 +15790,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -14427,19 +15803,31 @@
     {
       "path": "/rlv2/battleFinish",
       "request": {
-        "class": "CrisisV2BattleFinishRequest",
-        "confidence": "suffix",
+        "class": "RoguelikeFinishBattleRequest",
+        "confidence": "manual-override",
         "base": "CommonFinishBattleRequest",
         "fields": [
           {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "BattleDataInRequest"
+          },
+          {
             "name": "battleLog",
             "ty": "string"
+          },
+          {
+            "name": "rlv2Data",
+            "ty": "RoguelikeOutput"
           }
         ]
       },
       "response": {
-        "class": "CrisisV2BattleFinishResponse",
-        "confidence": "suffix",
+        "class": "RoguelikeFinishBattleResponse",
+        "confidence": "manual-override",
         "base": "CommonFinishBattleResponse",
         "fields": [
           {
@@ -14447,20 +15835,49 @@
             "ty": "PlayerDataDelta"
           },
           {
-            "name": "mapId",
-            "ty": "string"
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
-            "name": "isNewRecord",
-            "ty": "bool"
+            "name": "result",
+            "ty": "int"
           },
           {
-            "name": "ts",
-            "ty": "long"
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "ServiceCode.ROGUELIKE_BATTLE_FINISH 对应 RoguelikeSquadState.RoguelikeFinishBattleServiceConfig 绑定的请求和响应。当前请求还含 rlv2Data，区别于旧版 /roguelike/battleEnd。"
     },
     {
       "path": "/rlv2/battlePass/buyReward",
@@ -14563,6 +15980,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -14603,6 +16024,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -14630,6 +16055,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -14673,6 +16102,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -14707,6 +16140,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -14781,15 +16218,97 @@
     },
     {
       "path": "/rlv2/moveAndBattleStart",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikeStartBattleRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "to",
+            "ty": "RoguelikeNodePosition"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "squad",
+            "ty": "CommonStartBattleRequest.SquadModel"
+          }
+        ]
+      },
+      "response": {
+        "class": "DefaultStartBattleResponse",
+        "confidence": "manual-override",
+        "base": "CommonStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
+            "name": "isApProtect",
+            "ty": "bool"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "notifyPowerScoreNotEnoughIfFailed",
+            "ty": "bool"
+          },
+          {
+            "name": "inApProtectPeriod",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "ServiceCode.ROGUELIKE_BATTLE_START 对应 RoguelikeSquadState.RoguelikeStartBattleServiceConfig 绑定的请求和响应，请求的 to、stageId、squad 与抓包一致。"
     },
     {
       "path": "/rlv2/moveTo",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikeMoveToRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "to",
+            "ty": "RoguelikeNodePosition"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeMoveToResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "ServiceCode.ROGUELIKE_MOVE_TO 与 RoguelikeMoveToRequest.to、RoguelikeMoveToResponse 的增量响应均与抓包一致。"
     },
     {
       "path": "/rlv2/nodeMission/closeTip",
@@ -14891,6 +16410,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -14936,6 +16459,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -15109,6 +16636,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -15207,6 +16738,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -15795,6 +17330,14 @@
         "base": "CommonFinishBattleRequest",
         "fields": [
           {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "BattleDataInRequest"
+          },
+          {
             "name": "battleLog",
             "ty": "string"
           }
@@ -15808,6 +17351,46 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
           },
           {
             "name": "score",
@@ -15834,6 +17417,30 @@
         "base": "CommonStartBattleRequest",
         "fields": [
           {
+            "name": "usePracticeTicket",
+            "ty": "bool"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "squad",
+            "ty": "SquadModel"
+          },
+          {
+            "name": "assistFriend",
+            "ty": "SquadFriendData"
+          },
+          {
+            "name": "isReplay",
+            "ty": "bool"
+          },
+          {
+            "name": "startTs",
+            "ty": "long"
+          },
+          {
             "name": "rune",
             "ty": "List<string>"
           },
@@ -15851,6 +17458,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "result",
@@ -18471,6 +20082,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -18531,6 +20146,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<RewardItemModel>"
           }
@@ -18563,6 +20182,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -18599,6 +20222,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<RewardItemModel>"
           }
@@ -18633,6 +20260,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<RewardItemModel>"
           }
@@ -18646,7 +20277,20 @@
         "class": "BuildingBuyFurnitureGoodRequest",
         "confidence": "manual-override",
         "base": "BuildingRequest",
-        "fields": []
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "buyCount",
+            "ty": "int"
+          },
+          {
+            "name": "costType",
+            "ty": "CostType"
+          }
+        ]
       },
       "response": {
         "class": "BuildingBuyFurnitureGoodResponse",
@@ -18656,6 +20300,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -18672,7 +20320,20 @@
         "class": "BuyFurnGroupRequest",
         "confidence": "manual-override",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "goods",
+            "ty": "List<FurnItemInfo>"
+          },
+          {
+            "name": "costType",
+            "ty": "CostType"
+          }
+        ]
       },
       "response": {
         "class": "BuyFurnGroupResponse",
@@ -18682,6 +20343,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -18719,6 +20384,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<RewardItemModel>"
           }
@@ -18753,6 +20422,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<RewardItemModel>"
           }
@@ -18781,6 +20454,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "skinId",
@@ -18822,6 +20499,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<RewardItemModel>"
           }
@@ -18854,6 +20535,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -18890,6 +20575,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<RewardItemModel>"
           }
@@ -18922,6 +20611,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -18960,6 +20653,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -18991,6 +20688,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -19049,6 +20750,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<RewardItemModel>"
           }
@@ -19079,6 +20784,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<RewardItemModel>"
           }
@@ -19102,6 +20811,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "goodList",
@@ -19155,6 +20868,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "goodList",
             "ty": "List<QCObject>"
           },
@@ -19188,6 +20905,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "goodList",
             "ty": "List<EPGSGood>"
           },
@@ -19215,6 +20936,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "goodList",
@@ -19248,6 +20973,18 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "goods",
+            "ty": "List<Good>"
+          },
+          {
+            "name": "groups",
+            "ty": "List<Group>"
           }
         ]
       },
@@ -19269,6 +21006,42 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "weeklyGroup",
+            "ty": "PeriodicityGroup"
+          },
+          {
+            "name": "monthlyGroup",
+            "ty": "PeriodicityGroup"
+          },
+          {
+            "name": "monthlySub",
+            "ty": "List<MonthlySubItem>"
+          },
+          {
+            "name": "levelGP",
+            "ty": "List<LevelGPItem>"
+          },
+          {
+            "name": "oneTimeGP",
+            "ty": "List<NormalGPItem>"
+          },
+          {
+            "name": "chooseGroup",
+            "ty": "List<ChooseGPItem>"
+          },
+          {
+            "name": "condtionTriggerGroup",
+            "ty": "List<CondTrigGPItem>"
+          },
+          {
+            "name": "conditionChooseGroup",
+            "ty": "List<ChooseCondTrigGPItem>"
           }
         ]
       },
@@ -19297,6 +21070,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "Dictionary<string, int>"
           }
@@ -19320,6 +21097,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "goodList",
@@ -19355,6 +21136,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "goodList",
             "ty": "List<LMTGSGood>"
           },
@@ -19382,6 +21167,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "goodList",
@@ -19429,6 +21218,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "goodList",
             "ty": "List<REPGood>"
           },
@@ -19463,6 +21256,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "goodList",
             "ty": "List<ShopSkinItemViewModel>"
           },
@@ -19490,6 +21287,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "goodList",
@@ -19550,6 +21351,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -19803,6 +21608,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -19854,6 +21663,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "friends",
@@ -19976,6 +21789,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "List<FriendSortViewModel>"
           },
@@ -20042,6 +21859,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "reward",
@@ -20153,6 +21974,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -20162,7 +21987,7 @@
       "path": "/social/setCardShowMedal",
       "request": {
         "class": "SetCardShowMedalRequest",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -20179,10 +22004,15 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.8.01 SetCardShowMedalRequest，见 ad91bc6a 的客户端映射。多勋章板改用 medalBoardList。"
     },
     {
       "path": "/social/setFriendAlias",
@@ -20285,6 +22115,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "ItemBundle[]"
           }
@@ -20308,6 +22142,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -20335,6 +22173,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "readCount",
@@ -20365,6 +22207,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -20402,6 +22248,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<RewardItemModel>"
           }
@@ -20431,6 +22281,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "unlockTs",
@@ -20603,6 +22457,46 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
             "name": "goldScale",
             "ty": "float"
           },
@@ -20666,6 +22560,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           },
@@ -20715,6 +22613,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -20746,6 +22648,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -20777,6 +22683,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -20808,6 +22718,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -20835,6 +22749,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -20866,6 +22784,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -20901,6 +22823,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -20928,6 +22854,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -20950,6 +22880,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -20989,6 +22923,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -21294,6 +23232,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "ExaminResultType"
           }
@@ -21317,6 +23259,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "result",
@@ -21351,6 +23297,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -21492,6 +23442,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "ExaminResultType"
           }
@@ -21524,6 +23478,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -21619,6 +23577,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
@@ -21811,6 +23773,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -22010,6 +23976,10 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<ItemGet>"
           }
@@ -22023,7 +23993,12 @@
         "class": "UseItemsRequest",
         "confidence": "domain-stripped",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<Item>"
+          }
+        ]
       },
       "response": {
         "class": "UseItemResponse",
@@ -22033,6 +24008,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "items",
@@ -22071,6 +24050,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "result",

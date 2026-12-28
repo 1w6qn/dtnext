@@ -86,15 +86,11 @@ player_commands! {
                 dtnext_rules::recycle::boost(&mut player.player, package, now, &room_slot_id, &costs)?;
                 Ok(player.delta_reply(response::building_boost_recycle_room_body))
             });
-        SettleSale { room_slot_ids: Vec<String> } =>
-            request(persist::OP_SETTLE_SALE).commit_timed_building(|player, resources| {
-                let trading = resources.trading()?;
-                let delivered = player.deliver_trade(trading, now, &room_slot_ids, |state, package|
-                    dtnext_rules::settle_sale(state, package, trading, &room_slot_ids, now))?;
-                operation_info!("player::building::trading",
-                    rooms = room_slot_ids.len(), orders = delivered.count(), "settleSale");
-                Ok(player.delta_reply(response::building_settle_sale_body))
-            });
+        // 客户端的两个销售站操作属于 SHOP。当前内容包没有开放该房型及其配方。
+        SettleSale => request(persist::OP_SETTLE_SALE).commit_action(|player, _|
+            Ok(player.delta_reply(response::building_settle_sale_body)));
+        ChangeSaleSolution => request(persist::OP_CHANGE_SALE_SOLUTION).commit_action(|player, _|
+            Ok(player.delta_reply(response::building_change_sale_solution_body)));
         DeliveryOrder { slot_id: String, order_id: Option<i64> } =>
             request(persist::OP_DELIVERY_ORDER).commit_timed_building(|player, resources| {
                 let delivered = player.deliver_trade(resources.trading()?, now, &[&slot_id], |state, package|
@@ -139,31 +135,6 @@ player_commands! {
                     found = outcome.room_found, changed = outcome.changed, "changeStrategy");
                 Ok(player.delta_reply(response::building_change_strategy_body))
             });
-        ChangeSaleSolution {
-            slot_id: String,
-            strategy: Option<String>,
-            stock_limit: Option<i64>,
-        } =>
-            request(persist::OP_CHANGE_SALE_SOLUTION).commit_timed_building(|player, resources| {
-                let timed = player.accrue_before_building_action(now)?;
-                let trading = resources.trading()?;
-                let outcome = rules::change_sale_solution(
-                    &mut player.player, trading, &slot_id, strategy.as_deref(), stock_limit,
-                )?;
-                if timed && outcome.changed {
-                    if let Some(package) = player.package.as_deref() {
-                        if rules::trading::LONG_ORDER_MOOD.enabled(&mut player.player) {
-                            rules::mood::refresh_trade_solution_mood(&mut player.player, package, now)?;
-                        } else {
-                            rules::trading::prepare_fixed_orders(&mut player.player, package, now)?;
-                        }
-                    }
-                    rules::refresh_trading_timeline(&mut player.player, trading, &[slot_id.as_str()], now)?;
-                }
-                operation_info!("player::building::trading", slot = slot_id.as_str(),
-                    locked = outcome.strategy_locked, changed = outcome.changed, "changeSaleSolution");
-                Ok(player.delta_reply(response::building_change_sale_solution_body))
-            });
         DeleteOrder { slot_id: String, order_id: i64 } =>
             request(persist::OP_DELETE_ORDER).commit_timed_building(|player, resources| {
                 let trading = resources.trading()?;
@@ -204,11 +175,11 @@ player_rules! { |now, player|
         |package| outcome = construction::clean_room_slot(package, now, &req.room_slot_id)
         log("player::building::construction", slot = req.room_slot_id.as_str(), cleaned = outcome.is_none(),
             reject = ?outcome, "cleanRoomSlot") => building_clean_room_slot_body(i64::from(outcome.is_some()));
-    BuyLabor { buy_count: Option<i64>, cost_ap: Option<i64> } [commit_timed_building OP_BUY_LABOR]
-        |_| outcome = rules::labor::buy_labor_at(player.package.as_deref(), now, buy_count, cost_ap)
+    BuyLabor { cost_ap: Option<i64> } [commit_timed_building OP_BUY_LABOR]
+        |_| outcome = rules::labor::buy_labor_at(player.package.as_deref(), now, cost_ap)
         log("player::building", applied = outcome.applied, reject = ?outcome.reject, ap_spent = outcome.ap_spent,
-            diamond_spent = outcome.diamond_spent, labor_gained = outcome.labor_gained,
-            labor_value = outcome.labor_value, "buyLabor") => building_buy_labor_body;
+            labor_gained = outcome.labor_gained, labor_value = outcome.labor_value,
+            "buyLabor") => building_buy_labor_body;
     UpgradeDiyLevel(_req: BuildingUpgradeDiyLevelRequest) [commit_action OP_UPGRADE_DIY_LEVEL]
         |_| outcome = rules::upgrade_diy_level(now) map_err(anyhow_to_shard)
         log("player::building::workshop", changed = outcome.changed, event_building = outcome.event_building,
@@ -411,7 +382,7 @@ fn change_room_level<T>(
     construction::apply_timed_change(&mut player.player, package, now, |state| {
         let outcome = apply(state, package)?;
         if applied(&outcome) {
-            rules::diy::reproject_dorm_comfort(state, &resources.furniture, package, slot)?;
+            rules::diy::reproject_room_comfort(state, &resources.furniture, package, slot)?;
             if completing && state.get_str(&["building", "roomSlots", slot, "roomId"]).as_deref() == Some("MEETING") {
                 rules::initialize_friend_assist_slots(state, package)?;
             }

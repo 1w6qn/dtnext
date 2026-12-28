@@ -1,37 +1,37 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::story_collection;
 use dtnext_rules_core::stage::{self, StandardBattleStage};
-use super::sidestory::SideStory;
-use crate::{
-    act5d0::STAGES as ACT5D0, act19side::STAGES as ACT19, act20side::STAGES as ACT20, act21side::STAGES as ACT21,
-    act25side::content::STAGES as ACT25, act27side::event::STAGES as ACT27,
-    act29side::STAGES as ACT29, act38side::STAGES as ACT38, act42side::economy::STAGES as ACT42,
-    act44side::STAGES as ACT44, act46side::battle::STAGES as ACT46,
-};
+use super::sidestory::{SideStory, SideStoryStages};
+use dtnext_rules_core::activity::retro;
 use crate::act27side::event as volcano;
 use crate::act32side::{self, battle as crystal_arrow};
 use crate::act3d0::battle::{
     self as obsidian, BattleEdition as ObsidianEdition, BattleEntry as ObsidianBattleEntry,
 };
-use crate::act46side::battle as snow_mountain;
 use crate::activity_checkin::year5;
 
 mod unlock;
 pub(crate) use unlock::scan_unlock_chain;
 
-pub(crate) fn favor_chars(detail: Record<'_>, now: i64) -> RuleResult<Vec<&str>> {
-    let Some(rows) = detail.list("FavorUpList") else { return Ok(Vec::new()) };
-    let mut result = Vec::new();
-    for index in 0..rows.len() {
-        let row = rows.table(index).and_then(|row| row.table("Value"))
-            .or_internal("活动信赖加成条目无效")?;
-        let start = row.require_i64("DisplayStartTime")?;
-        let end = row.require_i64("DisplayEndTime")?;
-        if now >= start && (end <= 0 || now <= end) {
-            result.push(row.require_str("CharId")?);
-        }
-    }
-    Ok(result)
+fn story_stages(stage: &str) -> Option<&'static SideStoryStages> {
+    const STORIES: &[SideStoryStages] = &[
+        crate::act5d0::STAGES,
+        crate::act11d0::STAGES,
+        crate::act13d5::STAGES,
+        crate::act13side::STAGES,
+        crate::act17side::STAGES,
+        crate::act19side::STAGES,
+        crate::act20side::STAGES,
+        crate::act21side::STAGES,
+        crate::act25side::content::STAGES,
+        crate::act27side::event::STAGES,
+        crate::act29side::STAGES,
+        crate::act38side::STAGES,
+        crate::act42side::economy::STAGES,
+        crate::act44side::STAGES,
+        crate::act46side::battle::STAGES,
+    ];
+    STORIES.iter().find(|story| story.belongs(stage))
 }
 
 pub(crate) fn unlocked_stage(
@@ -45,6 +45,9 @@ pub(crate) fn unlocked_stage(
 }
 
 pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> Option<StandardBattleStage> {
+    if let Some(edition) = obsidian::edition_at(package, now, stage_id) {
+        return resolve_obsidian_stage(package, stage_id, edition, now).map(|(stage, _)| stage);
+    }
     let mut stage = match stage_record_at(package, stage_id, now) {
         Some(row) => stage_from_record(package, stage_id, &row, now)?,
         None => stage::paradox_stage(package, stage_id)?,
@@ -52,16 +55,30 @@ pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> O
     if let Some(zone) = crate::default_activity::limited_zone(package, stage_id, now)
         .map(str::to_owned)
         .or_else(|| crate::act9d0::limited_zone(package, stage_id, now))
+        .or_else(|| crate::act12side::effective_zone(package, stage_id, now))
+        .or_else(|| crate::act24side::live_zone(package, stage_id, now))
+        .or_else(|| story_stages(stage_id)?.edition_zone(package, &stage.zone_id, now))
         .or_else(|| crate::act35side::live_zone(package, stage_id, now))
     {
         stage.zone_id = zone;
     }
+    let extras = if crate::act12side::is_stage(stage_id) {
+        crate::act12side::active_id(package, now)
+    } else if crate::act29side::stage_belongs(stage_id) {
+        crate::act29side::active_id(package, now)
+    } else {
+        None
+    };
+    if let Some(edition) = extras {
+        let table = package.record(dtnext_rules_core::tables::ACTIVITY_TABLE, "StageRewardsData", edition)?;
+        if let Some(rows) = table.list("StageRewardsDict")?.find_by_str("Key", stage_id) {
+            for row in rows.list("Value")?.records() {
+                stage.drop_entries.push(stage::StageDropEntry::from_display(row)?);
+            }
+        }
+    }
     crate::act25side::content::stage_variant(package, now, &mut stage);
     volcano::apply_original_challenge(package, now, &mut stage);
-    for story in [&ACT38, &ACT42, &ACT44] {
-        story.restore_original_zone(package, now, &mut stage);
-    }
-    snow_mountain::stage_variant(package, now, &mut stage);
     Some(stage)
 }
 
@@ -70,15 +87,10 @@ pub(crate) fn stage_record_at<'a>(
     stage_id: &str,
     now: i64,
 ) -> Option<dtnext_data::Record<'a>> {
-    if crate::mainss::is_permanent_stage(package, stage_id, now)
-        || crate::act9d0::retro_stage(package, stage_id, now)
-        || crate::act11d0::retro_stage(package, stage_id, now)
-        || crate::act13d5::retro_stage(package, stage_id, now)
-        || [&ACT5D0, &ACT20, &ACT19, &ACT21, &ACT25, &ACT27, &ACT29]
-            .iter().any(|story| story.is_retro(package, stage_id, now))
-        || crate::act35side::retro_stage(package, stage_id, now)
-        || [&ACT38, &ACT42, &ACT44, &ACT46].iter().any(|story| story.is_retro(package, stage_id, now))
-    {
+    if let Some(edition) = obsidian::edition_at(package, now, stage_id) {
+        return obsidian::stage_record(package, stage_id, edition);
+    }
+    if retro::stage_archive(package, stage_id, now).is_some() {
         package.retro_stage(stage_id)
     } else {
         package.stage(stage_id)
@@ -113,21 +125,23 @@ pub(crate) fn stage_from_record(
     now: i64,
 ) -> Option<StandardBattleStage> {
     let zone_id = record.nonempty_str("ZoneId")?;
-    let archived_rewards = if crate::act12side::is_stage(stage_id) && crate::act12side::archived(package, now)
-    {
-        package.retro_stage(stage_id)
-    } else {
-        None
-    };
-    let reward_record = archived_rewards.as_ref().unwrap_or(record);
     let timely_drops = (zone_id == year5::ZONE_ID)
         .then(|| year5::stages::temporary_drops(package, stage_id, now))
         .flatten();
-    let drops = timely_drops.or_else(|| reward_record.table("StageDropInfo"));
+    let drops = timely_drops.or_else(|| record.table("StageDropInfo"));
     let mut stage = stage::stage_from_record(package, stage_id, record, drops)?;
+    for (rank, rewards) in [
+        (stage::PASS_STATE, &mut stage.first_pass_rewards),
+        (stage::COMPLETE_STATE, &mut stage.first_rewards),
+    ] {
+        for reward in rewards.iter_mut().filter(|item| item.count == 0) {
+            if let Some(count) = dtnext_rules_drops::fixed(package, zone_id, stage_id, rank, true, &reward.id) {
+                reward.count = count;
+            }
+        }
+    }
     if timely_drops.is_some() {
-        stage.first_rewards.retain(|reward| reward.id != year5::COIN_ID);
-        stage.drop_entries.retain(|entry| entry.item_id != year5::COIN_ID);
+        year5::stages::configure_tokens(&mut stage, *record);
     }
     if zone_id == year5::ZONE_ID {
         stage
@@ -157,6 +171,7 @@ fn requires_separate_entry(package: &Package, stage_id: &str) -> bool {
         || crate::football::stage_belongs(package, stage_id)
         || crate::halfidle::stage_belongs(stage_id)
         || crate::act42d0::stage_belongs(package, stage_id)
+        || crate::multiplayer::requires_separate_entry(package, stage_id)
 }
 
 pub(crate) fn resolve_player_stage_at(
@@ -173,7 +188,6 @@ pub(crate) fn resolve_player_stage_at(
         return Some((stage, Some(entry)));
     }
     if requires_separate_entry(package, stage_id)
-        || crate::multiplay_verify2::stage_belongs(package, stage_id)
         || (crate::multiplayer::interlock::stage_belongs(stage_id)
             && !crate::multiplayer::interlock::training_open(state, package, stage_id, now))
     {
@@ -184,20 +198,15 @@ pub(crate) fn resolve_player_stage_at(
         || (stage.zone_id == year5::ZONE_ID && !year5::chapter_ready(state, package, now))
         || !crate::mainss::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act9d0::player_stage_open(state, package, &stage.stage_id, now)
-        || (stage.stage_id == year5::EG6 && !year5::hidden_story_open(state))
+        || (stage_id.starts_with("spst_") && !crate::combat::special_story::accessible(state, package, stage_id, now))
         || (act32side::stage_belongs(&stage.stage_id) && !act32side::unlocked(state))
-        || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
-        || !crate::act13d5::player_stage_open(state, package, &stage.stage_id, now)
-        || !ACT5D0.player_open(state, package, &stage.stage_id, now)
+        || story_stages(&stage.stage_id).is_some_and(|story| !story.player_open(state, package, &stage.stage_id, now))
+        || crate::act13side::stage_available(state, package, now, &stage.stage_id) == Some(false)
         || (crate::act36side::is_stage(&stage.stage_id) && !crate::act36side::entered(state))
         || !crate::act12side::stage_available(state, package, now, &stage)
         || !crate::act24side::stage_available(state, package, now, &stage)
         || !crate::act24side::stage_item_unlocked(state, package, &stage.stage_id)
-        || [&ACT19, &ACT20, &ACT21, &ACT25, &ACT27, &ACT29]
-            .iter().any(|story| !story.player_open(state, package, &stage.stage_id, now))
         || !crate::act35side::player_stage_open(state, package, &stage.stage_id, now)
-        || [&ACT38, &ACT42, &ACT44, &ACT46]
-            .iter().any(|story| !story.player_open(state, package, &stage.stage_id, now))
         || SideStory::for_stage(&stage.stage_id).is_some_and(|story| !story.can_start(state, &stage.stage_id))
         || (story_collection::stage_belongs(package, &stage.stage_id)
             && !story_collection::entered(state))
@@ -214,34 +223,24 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
         .or_else(|| SideStory::for_stage(stage_id).map(|story| (story.open)(package, stage_id, now)))
         .or_else(|| story_collection::stage_gate(package, stage_id, now))
         .or_else(|| act32side::stage_belongs(stage_id).then(|| crystal_arrow::stage_open(package, stage_id, now)))
-        .or_else(|| ACT38.open(package, stage_id, now))
-        .or_else(|| ACT42.open(package, stage_id, now))
+        .or_else(|| story_stages(stage_id)?.open(package, stage_id, now))
         .or_else(|| crate::act45side::stage_belongs(stage_id).then(|| crate::act45side::stage_open(package, stage_id, now)))
-        .or_else(|| ACT25.open(package, stage_id, now))
-        .or_else(|| ACT27.open(package, stage_id, now))
         .or_else(|| crate::act36side::is_stage(stage_id).then(|| crate::act36side::stage_open(package, stage_id, now)))
         .or_else(|| crate::act24side::stage_open(package, stage_id, now))
-        .or_else(|| ACT21.open(package, stage_id, now))
-        .or_else(|| ACT19.open(package, stage_id, now))
-        .or_else(|| crate::act11d0::stage_open(package, stage_id, now))
-        .or_else(|| ACT5D0.open(package, stage_id, now))
-        .or_else(|| {
-            (crate::act12side::is_stage(stage_id) && crate::act12side::active_id(package, now).is_some())
-                .then_some(true)
-        })
-        .or_else(|| crate::act13d5::stage_open(package, stage_id, now))
-        .or_else(|| crate::act13side::zone_open(package, now, stage_id))
-        .or_else(|| ACT20.open(package, stage_id, now))
+        .or_else(|| crate::act12side::is_stage(stage_id)
+            .then(|| crate::act12side::effective_zone(package, stage_id, now).is_some()))
         .or_else(|| crate::act35side::stage_open(package, stage_id, now))
-        .or_else(|| ACT29.open(package, stage_id, now))
-        .or_else(|| ACT44.open(package, stage_id, now))
-        .or_else(|| ACT46.open(package, stage_id, now))
         .or_else(|| crate::default_activity::stage_open(package, stage_id, now))
         .or_else(|| crate::act9d0::stage_open(package, stage_id, now));
     if let Some(open) = open {
         return !open;
     }
     if crate::default_activity::stage_belongs(stage_id) {
+        return true;
+    }
+    if package.stage(stage_id).and_then(|stage| dtnext_rules_core::stage::mainline_open_time(package, stage))
+        .is_some_and(|start| now < start)
+    {
         return true;
     }
     let record = some_or!(package.stage_valid_info(stage_id), return false);

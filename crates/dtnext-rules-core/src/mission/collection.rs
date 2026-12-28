@@ -378,7 +378,7 @@ fn advance_matching(
                 crate::ext::ext_set_i64(state, &seen, 1)?;
             }
             let next = value.saturating_add(delta);
-            touched += usize::from(write_node(state, meta, MISSION_STATE_ACTIVE, target, next)?);
+            touched += usize::from(set_node(state, meta, MISSION_STATE_ACTIVE, target, next)?);
         }
     }
     Ok(touched)

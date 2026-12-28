@@ -2,18 +2,15 @@ use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::battle_stats;
 use dtnext_rules_core::prelude::*;
-use crate::activities::shared::sidestory::Archive;
 use super::content::{self, TaskKind};
 use super::{
-    DOING, DONE, ENTRY_STAGE, ORIGINAL, RERUN, RETRO, context, edition_at,
-    main_entry_cleared, retro_unlocked, sync_map, task_path,
+    DOING, DONE, ENTRY_STAGE, RETRO, context, edition_at,
+    sync_map, task_path,
 };
 
 crate::activities::shared::sidestory::story_stages! {
-    "act21side_", [RERUN, ORIGINAL], Archive::Activity(RETRO);
+    "act21side_", RETRO;
     active: |pkg, now| edition_at(pkg, now, false),
-    entered: main_entry_cleared,
-    allowed: |state, _, archived| !archived || retro_unlocked(state),
 }
 
 pub(super) fn seed_stage_entries(

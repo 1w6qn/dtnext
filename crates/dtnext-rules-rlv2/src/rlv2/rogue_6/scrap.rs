@@ -273,7 +273,7 @@ pub(in crate::rlv2) fn gain(
             &seq_path,
             slot.checked_add(1).or_internal("零件实例编号已耗尽")?,
         )?;
-        crate::ext::ext_set_i64(state, &["rlv2", "run", "scrapDiscovered", next], 1)?;
+        super::super::settle::note_discovery(state, "scrap", next)?;
         count_exploration_item(state, 1);
         pushes.push(push::message("rlv2GotRandScrap", json!({"idList":[next]})));
     }
@@ -285,8 +285,23 @@ pub(in crate::rlv2) fn gain(
 }
 
 fn add_value(item: &mut Value, delta: i64) {
-    let value = item.field_i64("value").unwrap_or(0);
-    item["value"] = json!(value.saturating_add(delta).max(0));
+    let mut value = item.field_i64("value").unwrap_or(0).saturating_add(delta).max(0);
+    if item.field_str("id") == Some("rogue_6_scrap_G_05") {
+        value = value.min(999);
+    }
+    item["value"] = json!(value);
+}
+
+pub(super) fn on_nodes_revealed(current: &mut Value, count: i64) -> RuleResult {
+    if count == 0 {
+        return Ok(());
+    }
+    if let Some(items) = inventory_mut(current)? {
+        for item in items.values_mut().filter(|item| item.field_str("id") == Some("rogue_6_scrap_G_03")) {
+            add_value(item, count);
+        }
+    }
+    Ok(())
 }
 
 fn remove(current: &mut Value, inst: &str) -> RuleResult<(Value, bool)> {
@@ -607,8 +622,8 @@ pub fn scrap_identify(
         .filter(|id| cultivated(id))
         .map(|id| (id, false))
         .collect::<Vec<_>>();
-    if let Some(rows) = detail.list("LegacyItems") {
-        for row in rows.records() {
+    if current["game"]["mode"].as_str() == Some("NORMAL") {
+        for row in detail.records("LegacyItems") {
             let (Some(id), Some(data)) = (row.str("Key"), row.table("Value")) else {
                 continue;
             };

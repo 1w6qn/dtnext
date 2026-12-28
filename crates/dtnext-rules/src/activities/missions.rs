@@ -34,7 +34,7 @@ pub(crate) use crate::activities::standalone::halfidle::mission_rules as halfidl
 pub(crate) mod mainss;
 pub(crate) mod stage_clear;
 pub(crate) mod stage_records;
-pub(super) use stage_records::EditionClears;
+pub(super) use stage_records::edition_progress;
 pub use stage_records::{refresh_act32side_missions, refresh_act55side_missions};
 pub(crate) use stage_records::{advance_act55side_missions, refresh_act36side_missions, refresh_act54side_missions};
 

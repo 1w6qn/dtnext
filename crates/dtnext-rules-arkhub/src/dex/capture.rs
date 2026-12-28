@@ -102,7 +102,7 @@ pub(super) fn start(
         let Some(pheromone) = requested_pheromone(dex, now, args)? else {
             return Ok(json!({"code": 201}));
         };
-        dex.encounter = Some(from_pheromone(dex, content, now, uid, pheromone)?);
+        dex.encounter = Some(from_pheromone(dex, content, now, pheromone)?);
     } else {
         RuleError::reject_if(target != 0, "ArkDex capture target no longer exists (201)")?;
         let effect = lure_effect(dex, content)?;
@@ -290,13 +290,21 @@ fn end_capture(
     )?;
     let removed_lure = if used_lure { consume_lure(dex) } else { None };
     let mut creatures = Vec::with_capacity(selected.len());
-    for (creature, species) in selected {
-        creatures.push(brief(&creature));
+    let mut templates = BTreeSet::new();
+    for (mut creature, species) in selected {
+        creature.gain_time = now;
+        templates.insert(creature.template_id);
+        creatures.push(creature.clone());
         dex.collect_creature(creature, species);
     }
+    let collection: Vec<_> = templates
+        .into_iter()
+        .map(|id| dex.collection[&id].collection_entry())
+        .collect();
     dex.encounter = None;
     Ok(
-        json!({ "settleInfo": { "isSuccess": success, "endTime": millis(now), "creatures": creatures, "rewards": rewards },
+        json!({ "settleInfo": { "isSuccess": success, "endTime": millis(now), "creatures": creatures.iter().map(brief).collect::<Vec<_>>(), "rewards": rewards },
+            "alteredCreatures": creatures, "alteredCollections": collection,
             "coin": dex.coin, "itemChanges": item_changes, "activeLure": dex.active_lure, "removedLureId": removed_lure }),
     )
 }

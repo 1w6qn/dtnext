@@ -4,8 +4,8 @@ use super::*;
 mod authored;
 pub(in crate::rlv2) use authored::objective::month_objective;
 pub(in crate::rlv2) use authored::{
-    dungeon_entered, entered_first_zone, note_gold_spent, note_inventory_gain, note_item_gain,
-    note_item_use, note_recruit_hope, record_chaos_change, transit_completed, visit_water_node,
+    dungeon_entered, entered_first_zone, note_gold_spent, note_item_gain,
+    note_item_use, record_chaos_change, transit_completed, visit_water_node,
 };
 
 const THEME: &str = "rogue_6";
@@ -86,14 +86,13 @@ fn draw_task(
     let pick = (rng.next_f64() * total as f64) as i64;
     let (id, target, template) = crate::random::weighted_at(pick, pool)?;
     let class = ["NONE", "C", "B", "A"][class as usize];
-    let mut mission = json!({"type":class,"id":id,"target":target,"value":0,"state":0});
-    if id.starts_with("rogue_4_") {
-        mission["tmpl"] = json!(template);
-    }
+    let mission = json!({"type":class,"tmpl":template,"id":id,"target":target,"value":0,"state":0});
     Some(json!({"type":class,"mission":mission}))
 }
 
-fn initial_missions(detail: &Record<'_>, update: &str, rng: &mut SeededRng) -> RuleResult<Value> {
+fn initial_missions(pkg: &Package, detail: &Record<'_>, update: &str, rng: &mut SeededRng) -> RuleResult<Value> {
+    let refresh = pkg.rogue_root().and_then(|root| root.table("Constant"))
+        .or_internal("缺少集成战略常量")?.require_i64("MonthlyTaskManualRefreshLimit")?;
     let mut list = Vec::new();
     let mut excluded = Vec::new();
     for class in [3, 2, 1, 1] {
@@ -104,7 +103,7 @@ fn initial_missions(detail: &Record<'_>, update: &str, rng: &mut SeededRng) -> R
         );
         list.push(slot);
     }
-    Ok(json!({"updateId":update,"refresh":0,"list":list}))
+    Ok(json!({"updateId":update,"refresh":refresh,"list":list}))
 }
 
 fn mission_seed(state: &mut PlayerState, theme: &str, update: &str, key: &str) -> u64 {
@@ -129,7 +128,11 @@ fn current_period(
         return Ok(Some(mission.clone()));
     }
     let mut rng = SeededRng::new(mission_seed(state, theme, update, "initial"));
-    initial_missions(detail, update, &mut rng).map(Some)
+    initial_missions(pkg, detail, update, &mut rng).map(Some)
+}
+
+fn inactive_missions() -> Value {
+    json!({"updateId":"","refresh":0,"list":[]})
 }
 
 pub(super) fn initialise_missions(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
@@ -142,11 +145,48 @@ pub(super) fn initialise_theme_missions(
     let detail = some_or!(detail(pkg, theme), return Ok(()));
     let path = ["rlv2", "outer", theme, "mission"];
     let mission = state.get(&path).unwrap_or(Value::Null);
-    let updated = current_period(state, pkg, &detail, now, theme, &mission)?;
-    if let Some(updated) = updated.or_else(|| (theme != ROGUE_4).then(|| json!({"updateId":"","refresh":0,"list":[]}))) {
-        if updated != mission {
-            state.set_value(&path, updated)?;
+    let updated = current_period(state, pkg, &detail, now, theme, &mission)?.unwrap_or_else(inactive_missions);
+    if updated != mission {
+        state.set_value(&path, updated)?;
+    }
+    initialise_month_squads(state, pkg, &detail, theme, now)
+}
+
+fn initialise_month_squads<'a>(
+    state: &mut PlayerState, pkg: &'a Package, detail: &Record<'a>, theme: &str, now: i64,
+) -> RuleResult {
+    let start = pkg.rogue_topic(theme).or_internal("缺少集成战略主题")?.require_i64("StartTime")?;
+    if now < start {
+        return Ok(());
+    }
+    let path = ["rlv2", "outer", theme, "monthTeam"];
+    let previous = state.get(&path).unwrap_or_default();
+    let mut team = previous.clone();
+    for field in ["mission", "reward"] {
+        if team[field].is_null() {
+            team[field] = json!({});
         }
+    }
+    let mut valid = Vec::new();
+    for (id, row) in dtnext_data::record::key_values(detail.list("MonthSquad")) {
+        if row.require_i64("StartTime")? > now {
+            continue;
+        }
+        if month_available(pkg, theme, &row, now) {
+            valid.push(id);
+        }
+        let chat = row.require_str("ChatId")?;
+        state.set_if_missing(&["rlv2", "outer", theme, "collect", "chat", chat], || json!(0))?;
+        state.set_if_missing(&["rlv2", "outer", theme, "collect", "chatV2", chat], || json!([]))?;
+        if row.nonempty_str("TaskDes").is_some() && team["mission"][id][1].is_null() {
+            let task = authored::objective::Objective::from_row(pkg, &row).or_internal("月度小队任务配置无效")?;
+            let progress = team["mission"][id][0].i64_or_zero();
+            team["mission"][id] = json!([progress, task.goal]);
+        }
+    }
+    team["valid"] = json!(valid);
+    if team != previous {
+        state.set_value(&path, team)?;
     }
     Ok(())
 }
@@ -164,6 +204,10 @@ pub fn refresh_month_mission(
     if !super::common::topic_open(state, pkg, theme, now) {
         return Ok(false);
     }
+    let cap = super::sample_cap(pkg, theme, now).or_internal("里程碑上限配置无效")?;
+    if state.get_i64_or_zero(&["rlv2", "outer", theme, "bp", "point"]) >= cap {
+        return Ok(false);
+    }
     let detail = some_or!(detail(pkg, theme), return Ok(false));
     let path = ["rlv2", "outer", theme, "mission"];
     let original = state.get(&path).unwrap_or(Value::Null);
@@ -176,14 +220,7 @@ pub fn refresh_month_mission(
     let update = mission["updateId"].str_or_empty().to_owned();
     let rows = some_or!(mission["list"].as_array_mut(), return Ok(false));
     let i = some_or!(usize::try_from(index).ok().filter(|&i| i < rows.len()), return Ok(false));
-    let Some(refresh_limit) = pkg.rogue_root()
-        .and_then(|root| root.table("Constant"))
-        .and_then(|constant| constant.i64("MonthlyTaskManualRefreshLimit"))
-        .filter(|&limit| limit > 0)
-    else {
-        return Ok(false);
-    };
-    if refresh >= refresh_limit || mission_complete(&rows[i]["mission"], theme) {
+    if refresh <= 0 || mission_complete(&rows[i]["mission"]) {
         return Ok(false);
     }
     let class = match rows[i]["type"].as_str() {
@@ -199,15 +236,13 @@ pub fn refresh_month_mission(
     let mut rng = SeededRng::new(mission_seed(state, theme, &update, &format!("{index}|{refresh}")));
     let slot = some_or!(draw_task(&detail, class, &excluded, &mut rng), return Ok(false));
     rows[i] = slot;
-    mission["refresh"] = json!(refresh + 1);
+    mission["refresh"] = json!(refresh - 1);
     state.set_value(&path, mission)?;
     Ok(true)
 }
 
-fn mission_complete(task: &Value, theme: &str) -> bool {
-    let status = task["state"].i64_or_zero();
-    status == 2 || (theme == ROGUE_4 && status == 1
-        && task["value"].as_i64().zip(task["target"].as_i64()).is_some_and(|(value, target)| value >= target))
+fn mission_complete(task: &Value) -> bool {
+    task["state"].i64_or_zero() != 0
 }
 
 const CLEARED_GRID_ZONES: &[&str] = &["rlv2", "run", "monthlyClearedGridZones"];
@@ -313,9 +348,7 @@ pub(crate) fn settle_missions(
 ) -> RuleResult<i64> {
     let detail = some_or!(detail(pkg, theme), return Ok(0));
     let Some(mut mission) = current_period(state, pkg, &detail, now, theme, &outer["mission"])? else {
-        if theme != ROGUE_4 {
-            outer["mission"] = json!({"updateId":"","refresh":0,"list":[]});
-        }
+        outer["mission"] = inactive_missions();
         return Ok(0);
     };
     if won {
@@ -328,18 +361,16 @@ pub(crate) fn settle_missions(
             .collect();
         for slot in mission["list"].as_array_mut().into_iter().flatten() {
             let task = &mut slot["mission"];
-            if mission_complete(task, theme) {
+            if mission_complete(task) {
                 continue;
             }
             let row = some_or!(task["id"].as_str().and_then(|id| rows.get(id)), continue);
             let progress = some_or!(task_progress(state, row, theme, record, won).filter(|&n| n > 0), continue);
             let target = task["target"].as_i64().unwrap_or(i64::MAX);
-            let value = task["value"].i64_or_zero()
-                .saturating_add(progress)
-                .min(target);
+            let value = task["value"].i64_or_zero().saturating_add(progress);
             task["value"] = json!(value);
             if value >= target {
-                task["state"] = json!(if theme == ROGUE_4 { 1 } else { 2 });
+                task["state"] = json!(1);
                 earned = earned.saturating_add(row.require_i64("TokenRewardNum")?);
             }
         }
@@ -378,22 +409,6 @@ pub(in crate::rlv2) fn build_character(
     pkg: &Package, theme: &str, member: super::starting_character::Member<'_>,
 ) -> RuleResult<Value> {
     super::starting_character::build(pkg, theme, member, 1, "MONTHLY", true)
-}
-
-pub(super) fn practitioner_progress(
-    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>,
-    start: i64, theme: &str, id: &str, outer: &mut Value,
-) -> Option<(i64, i64)> {
-    let task = month_objective(pkg, detail, theme, id, start)?;
-    let target = task.goal;
-    let delta = task.run_progress(state);
-    if !outer["monthTeam"].is_object() {
-        outer["monthTeam"] = json!({"reward":{},"mission":{}});
-    }
-    let team = &mut outer["monthTeam"];
-    let previous = team["mission"][id][0].i64_or_zero();
-    let progress = previous.saturating_add(delta).min(target);
-    Some((if theme == ROGUE_4 { progress.max(previous) } else { progress }, target))
 }
 
 pub(super) use authored::project_chat;

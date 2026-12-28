@@ -1,8 +1,7 @@
 use super::*;
 use crate::resource_points::ProductionCeiling;
 
-/// 长单工时界使用的贸易加成。全球技能按族取最高，局部技能按持有者放宽，
-/// 允许贸易分支和最大资源池同时生效。仅由已核对内容包的速度界调用。
+/// 全贸易站加成取最高，局部加成按持有者放宽到满员。
 pub(crate) fn trade_control_ceiling(
     package: &Package,
     state: &mut PlayerState,
@@ -32,11 +31,11 @@ pub(crate) fn trade_control_ceiling(
         }
         let operator = Operator::read(state, &key)?;
         let mut local = 0.0;
-        let mut gain = [0.0_f64; 3];
-        for buff in operator.buffs(package, "CONTROL", false, true) {
+        let mut gain = 0.0_f64;
+        for buff in operator.buffs(package, "CONTROL", false) {
             let family = buff_group_key(&buff.buff_id);
             let desc = &buff.description;
-            let (index, speed) = match family {
+            let speed = match family {
                 "control_tra_limit&spd3" => {
                     local += parse_percent_values(desc).first()?.max(0.0);
                     continue;
@@ -45,19 +44,20 @@ pub(crate) fn trade_control_ceiling(
                     local += 3.0 * parse_percent_values(desc).first()?.max(0.0);
                     continue;
                 }
-                "control_tra_spd" => (0, *parse_percent_values(desc).first()?),
-                "control_prod_tra_spd" => (1, *parse_percent_values(desc).first()?),
-                "control_mp_bd&trade" => (2, resource_scaled_control_value(desc, &production.pool)?.1),
+                "control_tra_spd" | "control_token_tra_spd" | "control_prod_tra_spd" => {
+                    *parse_percent_values(desc).first()?
+                }
+                "control_mp_bd&trade" => resource_scaled_control_value(desc, &production.pool)?.1,
                 _ if control_target_room(&buff.buff_id) == Some("TRADING") => return None,
                 _ => continue,
             };
-            gain[index] = gain[index].max(speed);
+            gain = gain.max(speed);
         }
         if mandatory == Some(inst) {
             required = Some((local, gain));
             continue;
         }
-        if local > 0.0 || gain.iter().any(|&x| x > 0.0) {
+        if local > 0.0 || gain > 0.0 {
             roster.push((local, gain));
         }
     }
@@ -66,34 +66,21 @@ pub(crate) fn trade_control_ceiling(
 }
 
 fn trade_control_seat_bound(
-    seats: usize, roster: Vec<(f64, [f64; 3])>, required: Option<(f64, [f64; 3])>,
+    seats: usize, roster: Vec<(f64, f64)>, required: Option<(f64, f64)>,
 ) -> Option<f64> {
-    // Each occupant consumes one seat. Charge a global family to at most one
-    // occupant, while allowing all positive local effects from those selected.
     let seats = seats.min(roster.len() + usize::from(required.is_some()));
-    let mut best = vec![[f64::NEG_INFINITY; 8]; seats + 1];
+    let mut best = vec![[f64::NEG_INFINITY; 2]; seats + 1];
     if let Some((local, gain)) = required {
-        for (mask, amount) in best.get_mut(1)?.iter_mut().enumerate() {
-            *amount = local + gain.iter().enumerate()
-                .filter(|(i, _)| mask & (1 << i) != 0).map(|(_, v)| v).sum::<f64>();
-        }
-    } else { best[0][0] = 0.0; }
+        *best.get_mut(1)? = [local, local + gain];
+    } else {
+        best[0] = [0.0, 0.0];
+    }
     for (local, gain) in roster {
         for count in (0..seats).rev() {
-            for used in 0..8 {
-                let free = 7 ^ used;
-                let mut take = free;
-                loop {
-                    let extra = gain.iter().enumerate().filter(|(i, _)| take & (1 << i) != 0)
-                        .map(|(_, value)| value).sum::<f64>();
-                    best[count + 1][used | take] =
-                        best[count + 1][used | take].max(best[count][used] + local + extra);
-                    if take == 0 {
-                        break;
-                    }
-                    take = (take - 1) & free;
-                }
-            }
+            let [plain, boosted] = best[count];
+            let next = &mut best[count + 1];
+            next[0] = next[0].max(plain + local);
+            next[1] = next[1].max(boosted.max(plain + gain) + local);
         }
     }
     Some(best.into_iter().flatten().fold(0.0, f64::max))
@@ -280,7 +267,7 @@ pub(crate) fn manufacture_control_ceiling(
             continue;
         }
         let Some(operator) = Operator::read(state, &key) else { continue };
-        let buffs = operator.buffs(package, "CONTROL", false, true);
+        let buffs = operator.buffs(package, "CONTROL", false);
         if !buffs.is_empty() {
             active.insert(inst, buffs);
         }
@@ -325,8 +312,9 @@ pub(crate) fn manufacture_control_ceiling(
             if speed <= 0.0 {
                 continue;
             }
+            let effect = if desc.contains("同种效果取最高") { "MANUFACTURE" } else { family };
             let group = groups
-                .entry((family, local.then_some(*holder)))
+                .entry((effect, local.then_some(*holder)))
                 .or_default();
             let gain = |partner| Gain {
                 holder: *holder,

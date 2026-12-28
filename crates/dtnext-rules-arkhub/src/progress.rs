@@ -103,25 +103,14 @@ fn local_timestamp(value: &str) -> Option<i64> {
 
 fn update_medals(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let counters = [
-        ("medal_activity_1arkhub_01", "pixelCollected", None),
-        ("medal_activity_1arkhub_02", "creatureCollected", None),
-        (
-            "medal_activity_1arkhub_025",
-            "creatureCollected",
-            Some("alterCollected"),
-        ),
+        ("medal_activity_1arkhub_01", "pixelCollected"),
+        ("medal_activity_1arkhub_02", "creatureCollected"),
+        ("medal_activity_1arkhub_025", "alterCollected"),
     ];
-    for (id, counter, extra) in counters {
+    for (id, counter) in counters {
         let Some(params) = package
             .medal(id)
             .and_then(|row| row.list("UnlockParam"))
-        else {
-            continue;
-        };
-        let Some(target) = params
-            .str(2)
-            .and_then(|value| value.parse::<i64>().ok())
-            .filter(|&target| target > 0)
         else {
             continue;
         };
@@ -132,26 +121,35 @@ fn update_medals(state: &mut PlayerState, package: &Package, now: i64) -> RuleRe
         if entry["fts"].as_i64().is_some_and(|ts| ts > 0) {
             continue;
         }
-        let eligible = extra.is_none_or(|counter| {
-            let required = params
-                .str(3)
+        let threshold = |index| {
+            params
+                .str(index)
                 .and_then(|value| value.parse::<i64>().ok())
-                .unwrap_or(1);
-            state.get_i64_or_zero(&private(counter)) >= required
-        });
-        let prior = entry["val"][0][0].i64_or_zero();
-        let mut current = if eligible {
-            state.get_i64_or_zero(&private(counter))
+                .filter(|&target| target > 0)
+                .or_internal("奇象巡展勋章缺少有效收集目标")
+        };
+        let target = if counter == "alterCollected" {
+            // 镀层以图鉴种数为前置，实服 val 记录的是亚种数及其目标。
+            if state.get_i64_or_zero(&private("creatureCollected")) < threshold(2)? {
+                continue;
+            }
+            threshold(3)?
+        } else {
+            threshold(2)?
+        };
+        let prior = if entry["val"][0][1].as_i64() == Some(target) {
+            entry["val"][0][0].i64_or_zero()
         } else {
             0
         };
+        let mut current = state.get_i64_or_zero(&private(counter));
         if counter == "pixelCollected" {
             let npc_pixels = state
                 .object_len(&private("npcPixelArts"))
                 .unwrap_or_default();
             current = current.saturating_add(npc_pixels as i64);
         }
-        let value = prior.max(current).min(target);
+        let value = prior.max(current);
         entry["val"] = json!([[value, target]]);
         if value >= target {
             entry["fts"] = json!(now);

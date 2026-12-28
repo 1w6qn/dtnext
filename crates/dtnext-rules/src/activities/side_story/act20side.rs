@@ -13,7 +13,6 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 pub use crate::activities::shared::battle::BattleStarted;
 use crate::activities::shared::currency::ShopCoin;
 use crate::PlayerEdit;
-use crate::activities::shared::sidestory::Archive;
 use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::activities::missions::{record_act20side, refresh_act20side, Act20sideEvent};
@@ -207,16 +206,14 @@ pub(crate) fn is_competition_stage(package: &Package, stage: &str) -> bool {
 }
 
 crate::activities::shared::sidestory::story_stages! {
-    "act20side_", [RERUN, ORIGINAL], Archive::Activity(PERMANENT);
+    "act20side_", PERMANENT;
     active: active_id,
-    entered: |_| true,
-    allowed: |state, _, archived| !archived || retro_unlocked(state),
     entries: ["act20side_st01", "act20side_ex01", "act20side_s01", "act20side_mo01"],
     favor: battle::FAVORED,
 }
 
 pub(crate) fn retro_unlocked(state: &mut PlayerState) -> bool {
-    crate::activities::shared::sidestory::archive_unlocked(state, PERMANENT)
+    dtnext_rules_core::activity::retro::block_open(state, PERMANENT)
 }
 
 fn workshop_unlocked(state: &mut PlayerState, package: &Package) -> bool {

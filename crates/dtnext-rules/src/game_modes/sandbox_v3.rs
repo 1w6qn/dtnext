@@ -10,7 +10,7 @@ use bag::BagSlot;
 use dtnext_rules_core::prelude::*;
 use crate::TemplateShopTables;
 
-use super::sandbox::{flag, list, number, opens_new_topics, root_defaults, Context, PARTITION};
+use super::sandbox::{flag, list, number, opens_new_topics, require_entry, root_defaults, topic_started, Context, PARTITION};
 const TEMPLATE: &str = "SANDBOX_V3";
 const BAND_SELECT: i64 = 0;
 const INIT_GAP: i64 = 1;
@@ -214,13 +214,15 @@ fn sync_map_music(
     Ok(())
 }
 
-pub fn refresh(player: &mut PlayerState, content: &Content) -> Result<()> {
+pub fn refresh(player: &mut PlayerState, content: &Content, now: i64) -> Result<()> {
     if content.new_topics_open {
         root_defaults(player)?;
     }
     for (topic, data) in content.topics.object_entries() {
         let path = [PARTITION, "template", TEMPLATE, topic];
-        if !content.new_topics_open && player.object_row(&path).is_none() {
+        if !topic_started(&content.basic, topic, now)?
+            || (!content.new_topics_open && player.object_row(&path).is_none())
+        {
             continue;
         }
         content.restore_shop_toolkits(player, topic)?;
@@ -238,8 +240,10 @@ pub fn select_topic(
     content: &Content,
     topic: &str,
     pin: bool,
+    now: i64,
 ) -> Result<Value> {
     ensure!(content.contains(topic), "未知重启锚点主题");
+    require_entry(player, &content.basic, topic, now)?;
     let path = [PARTITION, "template", TEMPLATE, topic];
     ensure!(
         content.new_topics_open || player.object_row(&path).is_some(),
@@ -301,6 +305,7 @@ pub fn apply(
 ) -> Result<Value> {
     let topic = string(request, "topicId")?;
     ensure!(content.contains(topic), "未知重启锚点主题");
+    require_entry(player, &content.basic, topic, now)?;
     let path = [PARTITION, "template", TEMPLATE, topic];
     ensure!(
         content.new_topics_open || (action != Action::CreateGame && player.object_row(&path).is_some()),
@@ -343,11 +348,16 @@ pub fn apply(
         topic, ctx.data, initial.as_ref().unwrap_or(&previous), &ctx.save, &completed_quests,
     );
     super::sandbox_push::merge(&mut response, notices);
-    if ctx.save != previous {
+    let save_changed = ctx.save != previous;
+    if save_changed {
         let status = summary(number(&ctx.save["base"]["level"]), ctx.save["current"].is_object());
         ctx.player.set_value(&[PARTITION, "summary", TEMPLATE, topic], status)?;
         ctx.player.set_value(&path, ctx.save.take())?;
     }
+    let settle_medals = save_changed || ctx.private != previous_private;
     ctx.finish_private("sandboxV3", previous_private)?;
+    if settle_medals {
+        crate::medal_progress::settle_sandbox_medals(player, package, now, topic)?;
+    }
     Ok(response)
 }

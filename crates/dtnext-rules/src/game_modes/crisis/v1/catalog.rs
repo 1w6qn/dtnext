@@ -19,6 +19,7 @@ pub(in crate::game_modes::crisis) struct Rules {
     pub training: Vec<TrainingPeriod>,
     pub ranks: BTreeMap<i64, Rank>,
     pub rune_unlocks: BTreeMap<String, Unlock>,
+    classic_missions: Option<ClassicMissions>,
 }
 
 impl Default for Rules {
@@ -52,6 +53,7 @@ impl Default for Rules {
             training: Vec::new(),
             ranks,
             rune_unlocks: BTreeMap::new(),
+            classic_missions: None,
         }
     }
 }
@@ -87,6 +89,46 @@ pub(in crate::game_modes::crisis) struct Unlock {
     pub cost: i64,
     #[serde(default)]
     pub start_ts: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ClassicMissions {
+    unlock_time: i64,
+    runes: [Vec<String>; 8],
+}
+
+impl ClassicMissions {
+    // 经典赛季常驻任务共用黄铁、起源两份完整目录核实的档位和奖励。
+    fn expand(self, group: &mut Value) -> anyhow::Result<()> {
+        ensure!(
+            self.unlock_time > 0
+                && group["stagePointLevelInfo"].as_object().is_some_and(Map::is_empty)
+                && group["stageChallengeInfo"].as_array().is_some_and(Vec::is_empty),
+            "危机合约 V1 常驻任务排期非法或重复定义"
+        );
+        let mut points = Map::new();
+        for level in 1..=18 {
+            let bounty = [160, 120, 80, 60, 40, 20][(level - 1) / 3];
+            points.insert(level.to_string(), json!({
+                "pointCount": level, "shopCoin": bounty,
+                "runeCoin": i64::from(matches!(level, 4 | 8)),
+                "itemReward": null, "descrption": "",
+            }));
+        }
+        let second_week = crate::reset::latest_game_day_start(self.unlock_time)
+            .checked_add(7 * super::ONE_DAY_SECONDS).context("危机合约 V1 次周时间溢出")?;
+        let stage = json_str(group, "stageId");
+        let tasks = self.runes.into_iter().enumerate().map(|(slot, runes)| json!({
+            "challengeId": format!("normalTask_{}", slot + 1), "slotIndex": slot,
+            "shopCoin": 100, "runeCoin": 0, "itemReward": null, "descrption": "",
+            "ableToUseBenefit": false, "stageId": stage, "runes": runes,
+            "unlockTime": if slot < 6 { self.unlock_time } else { second_week },
+        })).collect();
+        group["stagePointLevelInfo"] = Value::Object(points);
+        group["stageChallengeInfo"] = Value::Array(tasks);
+        Ok(())
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -202,7 +244,7 @@ impl Rules {
     }
 
     pub(in crate::game_modes::crisis) fn load(document: &mut Value) -> anyhow::Result<Self> {
-        let rules = match document.get("serverRules") {
+        let mut rules = match document.get("serverRules") {
             Some(raw) => Self::deserialize(raw).context("危机合约 V1 serverRules")?,
             None => Self::default(),
         };
@@ -215,7 +257,7 @@ impl Rules {
         Ok(rules)
     }
 
-    fn prepare(&self, data: &mut Value) -> anyhow::Result<()> {
+    fn prepare(&mut self, data: &mut Value) -> anyhow::Result<()> {
         let seasons = data
             .get_mut("seasonInfo")
             .and_then(Value::as_array_mut)
@@ -233,6 +275,10 @@ impl Rules {
             if season["permStageGroup"].is_object() {
                 season["permStageGroup"] = json!([std::mem::take(&mut season["permStageGroup"])]);
             }
+            if let Some(missions) = self.classic_missions.take() {
+                let group = season["permStageGroup"].get_mut(0).context("危机合约 V1 缺少常驻任务关卡")?;
+                missions.expand(group)?;
+            }
             if let Some(runes) = season["permStageGroup"]
                 .get_mut(0)
                 .and_then(|group| group.get_mut("runeList"))
@@ -245,6 +291,7 @@ impl Rules {
                 }
             }
         } else {
+            ensure!(self.classic_missions.is_none(), "危机合约 V1 常驻任务缺少赛季");
             ensure!(
                 data["trainingInfo"]["stages"]
                     .as_object()

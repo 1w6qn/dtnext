@@ -153,14 +153,9 @@ impl<'a> Record<'a> {
         (field.kind == FieldType::Scalar(kind)).then_some(field)
     }
 
+    // 同一批 FBO 在不同发布包中可将 Int32 标为 int 或 enum。读取数值只依赖整数布局。
     pub fn i64(&self, name: &str) -> Option<i64> {
         self.integer(self.class.field(name)?)
-    }
-
-    pub fn int_value(&self, name: &str) -> Option<i64> {
-        let field = self.class.field(name)?;
-        (field.ty != "enum").then_some(())?;
-        self.integer(field)
     }
 
     fn integer(&self, field: &SchemaField) -> Option<i64> {

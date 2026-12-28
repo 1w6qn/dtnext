@@ -47,6 +47,10 @@ pub(super) fn contract(
     if let Some(route) = route.filter(|route| route.implemented) {
         ensure!(from.is_none(), "路径 {path} 已存在，不能用 --from 替换契约");
         let row = existing.context("找不到已实现的契约")?;
+        ensure!(
+            row.get("status").is_none_or(|status| status.as_u64() == Some(200)),
+            "{path} 的成功状态码不是 200，契约为此端点保留手写绑定"
+        );
         println!(
             "读取 {}，{path} 已有声明，模板仅供参考。",
             route.file.display()

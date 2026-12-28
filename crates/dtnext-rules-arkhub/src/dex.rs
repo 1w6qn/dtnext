@@ -57,24 +57,27 @@ struct Dex {
 }
 
 impl Dex {
-    fn next_capture_id(&mut self) -> RuleResult<u64> {
-        let id = INSTANCE_BASE
-            .checked_add(self.sequence)
-            .filter(|&id| id <= MAX_JSON_ID)
+    fn next_creature_id(&mut self) -> RuleResult<u64> {
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .filter(|&sequence| sequence <= MAX_JSON_ID - INSTANCE_BASE)
             .or_internal("奇象编号耗尽")?;
-        self.sequence += 1;
-        Ok(id)
+        Ok(INSTANCE_BASE + self.sequence)
     }
 
-    fn collect_creature(&mut self, creature: Creature, species: Species) {
-        self.collection
+    fn collect_creature(&mut self, creature: Creature, species: Species) -> &Species {
+        let record = self
+            .collection
             .entry(species.template_id)
             .and_modify(|entry| {
                 entry.active |= species.active;
                 entry.personas.insert(creature.persona);
             })
             .or_insert(species);
+        record.caught_count = record.caught_count.saturating_add(1);
         self.creatures.insert(creature.unique_id, creature);
+        record
     }
 }
 
@@ -93,6 +96,15 @@ struct Species {
     alter_of: Option<i64>,
     active: bool,
     personas: BTreeSet<u32>,
+    #[serde(default)]
+    caught_count: u32,
+}
+
+impl Species {
+    fn collection_entry(&self) -> Value {
+        let persona = self.personas.iter().fold(0_u32, |mask, &bit| mask | bit);
+        json!({"templateId": self.template_id, "persona": persona, "caughtCount": self.caught_count})
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -103,7 +115,10 @@ struct Creature {
     persona: u32,
     rarity: i64,
     liked: bool,
-    source_uid: String,
+    #[serde(default)]
+    gain_time: i64,
+    #[serde(default)]
+    source: String,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -210,7 +225,13 @@ pub(super) fn execute(
         "endCapture" => capture::finish(state, &mut dex, package, now, args, &uid)?,
         "buyItem" => items::buy_item(&mut dex, &content()?, now, args)?,
         "useItem" => items::use_item(&mut dex, &content()?, now, args, &uid)?,
-        "claimDailySupply" => rewards::daily_supply(&mut dex, &content()?, now)?,
+        "claimDailySupply" => {
+            let unlocked = state
+                .get_i64(CAPTURE_GUIDE)
+                .map_or(!dex.collection.is_empty(), |step| step == 2);
+            RuleError::reject_if(!unlocked, "请先完成奇象捕捉引导")?;
+            rewards::daily_supply(&mut dex, &content()?, now)?
+        }
         "claimGuideReward" => {
             let Some(grant) = rewards::claim_guide(state, &mut dex, package, now, args)? else {
                 return Ok(
@@ -234,11 +255,21 @@ pub(super) fn execute(
 }
 
 fn load_dex(saved: Option<&Value>) -> RuleResult<Dex> {
-    saved
+    let mut dex = saved
         .map(Dex::deserialize)
         .transpose()
         .map(|dex| dex.unwrap_or_default())
-        .map_err(|err| RuleError::internal(format!("Invalid ArkDex state: {err}")))
+        .map_err(|err| RuleError::internal(format!("Invalid ArkDex state: {err}")))?;
+    // 早期图鉴未记录累计获得次数，只能从已解锁特性及现存个体还原下限。
+    for species in dex.collection.values_mut().filter(|row| row.caught_count == 0) {
+        let owned = dex
+            .creatures
+            .values()
+            .filter(|c| c.template_id == species.template_id)
+            .count();
+        species.caught_count = owned.max(species.personas.len()) as u32;
+    }
+    Ok(dex)
 }
 
 fn save_dex(state: &mut PlayerState, dex: Dex, saved: Option<&Value>) -> RuleResult {
@@ -391,10 +422,10 @@ fn owned_items(dex: &Dex) -> Vec<Value> {
 fn profile(dex: &Dex) -> Value {
     json!({
         "coin": dex.coin,
-        "dailyTaskTs": dex.supply_day.map(|day| day * 86_400 - 4 * 3600),
+        "dailyTaskTs": dex.supply_day.map(dtnext_rules_core::reset::game_day_start_from_key),
         "items": owned_items(dex),
         "activeLure": dex.active_lure,
-        "collection": dex.collection.values().collect::<Vec<_>>(),
+        "collection": dex.collection.values().map(Species::collection_entry).collect::<Vec<_>>(),
         "creatures": dex.creatures.values().collect::<Vec<_>>(),
         "creatureCollected": dex.collection.len(),
         "alterCollected": dex.collection.values().filter(|species| species.alter_of.is_some()).count(),

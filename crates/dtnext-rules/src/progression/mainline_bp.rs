@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared};
 use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
-use dtnext_rules_core::stage::{StandardBattleStage, STAGE_TABLE};
+use dtnext_rules_core::activity::tables::timely_token;
+use dtnext_rules_core::stage::StandardBattleStage;
 use dtnext_rules_core::mission::{
-    activity_missions_for_group, write_mission_node, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
-    MissionDef,
+    activity_missions_for_group, mainline_stage_cleared, write_mission_node, MISSION_STATE_ACTIVE,
+    MISSION_STATE_CLAIMED, MissionDef,
 };
 use serde::Deserialize;
 use crate::grant::grant_activity_rewards;
@@ -160,13 +161,6 @@ fn path(key: &str) -> [&str; 4] {
     ["activity", KIND, ID, key]
 }
 
-fn passed_standard(state: &mut PlayerState, stage: &str) -> bool {
-    stage_cleared(state, stage)
-        || stage
-            .strip_prefix("main_")
-            .is_some_and(|suffix| stage_cleared(state, &format!("tough_{suffix}")))
-}
-
 fn point_buff(state: &mut PlayerState, content: &Content) -> i64 {
     content
         .bp_buff_data_list
@@ -174,7 +168,7 @@ fn point_buff(state: &mut PlayerState, content: &Content) -> i64 {
         .filter(|row| {
             row.stage_id
                 .as_deref()
-                .is_none_or(|stage| passed_standard(state, stage))
+                .is_none_or(|stage| mainline_stage_cleared(state, stage))
         })
         .map(|row| row.bp_buff_percent)
         .max()
@@ -195,7 +189,7 @@ fn refresh_missions(state: &mut PlayerState, missions: &[MissionDef]) -> RuleRes
             .get(1)
             .ok_or_else(|| RuleError::internal(format!("战备支援任务缺少关卡：{}", mission.id)))?;
         let completed = match mission.template.as_str() {
-            "CompleteMainStage" => passed_standard(state, stage),
+            "CompleteMainStage" => mainline_stage_cleared(state, stage),
             "CompleteAnyStage" => stage_cleared(state, stage),
             other => {
                 return Err(RuleError::internal(format!(
@@ -242,7 +236,7 @@ fn refresh_milestones(state: &mut PlayerState, content: &Content, period: &Perio
         let stage_passed = group
             .stage_id
             .as_deref()
-            .is_none_or(|stage| passed_standard(state, stage));
+            .is_none_or(|stage| mainline_stage_cleared(state, stage));
         for milestone in &group.bp_data_list {
             if reward_state(state, &milestone.id) == Some(CONFIRMED) {
                 continue;
@@ -327,16 +321,6 @@ impl BattleBonus {
     }
 }
 
-fn drops_fragments(package: &Package, stage: &str) -> bool {
-    let Some(list) = package
-        .record(STAGE_TABLE, "TimelyTable", TIMELY_DROP)
-        .and_then(|record| record.list("DropInfo"))
-    else {
-        return false;
-    };
-    (0..list.len()).any(|index| list.table(index).and_then(|row| row.str("Key")) == Some(stage))
-}
-
 pub(crate) fn settle_battle(
     state: &mut PlayerState,
     package: &Package,
@@ -354,7 +338,7 @@ pub(crate) fn settle_battle(
     let content = Content::load(package)?;
     let period_at_start = some_or!(content.period(started_at), return Ok(BattleBonus::default()));
     let phase_two = period_at_start.can_get_buff;
-    let eligible = stage.ap_cost > 0 && drops_fragments(package, &stage.stage_id);
+    let eligible = stage.ap_cost > 0 && timely_token(package, TIMELY_DROP, &stage.stage_id, TOKEN);
     restore_activity(state)?;
     let mut bonus = BattleBonus {
         active: true,

@@ -27,6 +27,8 @@ pub(super) enum Kind {
     Plain,
     Single,
     Double,
+    Joint,
+    Front,
 }
 
 #[derive(Clone, Copy)]

@@ -24,20 +24,9 @@ fn unlocked(state: &mut PlayerState, stage_id: &str) -> bool {
     state.contains(&["dungeon", "stages", stage_id])
 }
 
-pub fn require_unlocked(
-    state: &mut PlayerState,
-    package: &Package,
-    stage_id: &str,
-    now: i64,
-) -> RuleResult {
-    let normal_stage = stage_id.strip_suffix("#f#").unwrap_or(stage_id);
-    if is_fog_stage(normal_stage)
-        && super::active_id(package, now).is_some()
-        && !unlocked(state, normal_stage)
-    {
-        return Err(RuleError::bad_request("关卡迷雾尚未解锁"));
-    }
-    Ok(())
+pub(super) fn stage_unlocked(state: &mut PlayerState, stage: &str) -> bool {
+    let normal = stage.strip_suffix("#f#").unwrap_or(stage);
+    !is_fog_stage(normal) || unlocked(state, normal)
 }
 
 fn fog_record<'a>(package: &'a Package, lock: &str) -> RuleResult<Record<'a>> {

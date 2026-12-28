@@ -4,7 +4,6 @@ use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::reward::replicate_rewards;
 use crate::PlayerEdit;
 use crate::activities::shared::window;
-use crate::activities::shared::sidestory;
 use crate::grant::grant_rewards_with_chars;
 
 pub const ORIGINAL: &str = "act5d0";
@@ -14,10 +13,8 @@ const KIND: &str = "TYPE_ACT5D0";
 const MILESTONE: &str = "point_reward";
 
 crate::activities::shared::sidestory::story_stages! {
-    "act5d0_", [RERUN, ORIGINAL], sidestory::Archive::Activity(RETRO);
+    "act5d0_", RETRO;
     active: |pkg, now| edition_at(pkg, now, false),
-    entered: accessible,
-    allowed: |state, _, archived| !archived || retro_open(state),
     entries: ["act5d0_01", "act5d0_ex01"],
 }
 
@@ -183,7 +180,7 @@ pub(crate) mod mission_rules {
         };
         match (meta.template.as_str(), param(0)) {
             ("CompleteAnyStage", "0") | ("CompleteStageAct", "1") => {
-                param(1) == stage_id && stage_clear::meets_rank(meta, rank, None)
+                param(1) == stage_id && stage_clear::meets_rank(meta, rank)
             }
             ("CompleteStageCondition", condition) if param(2) == stage_id && rank_at_least(1) => {
                 let Ok(required) = param(4).parse::<i64>() else {

@@ -142,17 +142,21 @@ fn battle_count(extra: &Value, event: &str) -> i64 {
         .fold(0, i64::saturating_add)
 }
 
-fn record_battle_extra(
+pub(crate) fn record_battle(
     state: &mut PlayerState,
     package: &Package,
     stage_id: &str,
-    extra: &Value,
+    report: &Value,
+    runs: i64,
 ) -> RuleResult {
     let data = some_or!(config(package), return Ok(()));
     let zone = some_or!(unlock_stage(data).and_then(|gate| stage_zone(package, gate)), return Ok(()));
     if stage_zone(package, stage_id) != Some(zone) {
         return Ok(());
     }
+    let extra = report
+        .pointer("/battleData/stats/extraBattleInfo")
+        .unwrap_or(&Value::Null);
     for (path, event, prefix, suffix) in [
         (LEAKS_CLEARED, "kill_murad", "消除", "个泄漏源"),
         (
@@ -162,7 +166,7 @@ fn record_battle_extra(
             "个受到泄漏源影响的敌人",
         ),
     ] {
-        let count = battle_count(extra, event);
+        let count = battle_count(extra, event).saturating_mul(runs);
         if count > 0 {
             // 导入档只含线索状态。第一次计数从已达成档位的下限开始。
             let previous = ext_get_i64(state, path).unwrap_or_else(|| {
@@ -181,18 +185,6 @@ fn record_battle_extra(
         }
     }
     refresh(state, package)
-}
-
-pub(crate) fn record_battle(
-    state: &mut PlayerState,
-    package: &Package,
-    stage_id: &str,
-    report: &Value,
-) -> RuleResult {
-    let extra = report
-        .pointer("/battleData/stats/extraBattleInfo")
-        .unwrap_or(&Value::Null);
-    record_battle_extra(state, package, stage_id, extra)
 }
 
 fn clue_state(state: &mut PlayerState, package: &Package, clue_id: &str) -> RuleResult<i64> {

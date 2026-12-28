@@ -112,13 +112,22 @@ impl ShardWorker {
                 .take(MAIL_PAGE)
                 .map(|mail| {
                     let managed = self.operator_mail_owned(uid, mail.mail_id)?;
+                    let claim = mail.has_attachment().then(|| {
+                        match self.resources.package.as_deref().map(|p| mail.claim_deadline(Some(p))) {
+                            Some(Ok(deadline)) => json!({
+                                "deadline": deadline, "expired": deadline.is_some_and(|end| end <= now),
+                            }),
+                            Some(Err(_)) => json!({"error":"附件发放规则无效"}),
+                            None => json!({"error":"未加载内容包，无法核对附件期限"}),
+                        }
+                    });
                     Ok(json!({
                         "editable": managed && mail.receive_at == -1 && !mail.expired(now),
                         "revocable": managed && mail.receive_at == -1,
                         "id": mail.mail_id, "from": mail.from, "subject": mail.subject,
                         "content": mail.content.chars().take(2000).collect::<String>(),
                         "createdAt": mail.create_at, "expiresAt": mail.expire_at, "senderId":mail.from, "collectionId":mail.collection_id,
-                        "received": mail.receive_at != -1, "expired": mail.expired(now),
+                        "received": mail.receive_at != -1, "expired": mail.expired(now), "claim": claim,
                         "items": mail.items.iter().take(20).map(|item| json!({
                             "id": item.id, "count": item.count, "kind": item.ty, "expiresAt":item.expires_at,
                         })).collect::<Vec<_>>(),

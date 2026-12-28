@@ -243,12 +243,7 @@ pub(super) fn grand(
         return Ok(response_field("rewards", &[]));
     }
     let reward = json_reward(package, &config["grandRewards"])?;
-    let rewards = if reward.item_type == "ITEM_PACK" {
-        reward.unpack(package)?
-    } else {
-        vec![reward]
-    };
-    let items = event.grant(state, &rewards, config.get("apSupplyOutOfDateDict"))?;
+    let items = event.grant(state, &[reward], config.get("apSupplyOutOfDateDict"))?;
     board.grand_status = SWITCH.claimed as u8;
     write_board(state, id, board)?;
     state.record_rule("翻开全部祈愿牌后领取大奖");

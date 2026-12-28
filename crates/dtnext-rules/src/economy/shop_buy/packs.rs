@@ -152,9 +152,9 @@ pub(in crate::economy) fn is_free_gp(pack: &Value) -> bool {
         && pack.field_i64("availCount").is_some_and(|count| count > 0)
 }
 
-#[derive(Clone, Copy)]
 pub(in crate::economy) enum PackPayment<'a> {
-    Direct { paid_or_developer: bool },
+    Direct { free_cash: bool },
+    Order(&'a mut crate::pay::PayConfirmOutcome),
     Ticket(&'a str),
 }
 
@@ -173,9 +173,7 @@ pub(in crate::economy) fn buy_gp_good(
             if let Some((offer, voucher)) = catalog.option(good_id) {
                 if !matches!(
                     payment,
-                    PackPayment::Direct {
-                        paid_or_developer: true
-                    }
+                    PackPayment::Direct { free_cash: true } | PackPayment::Order(_)
                 ) {
                     return Ok(BuyOutcome::rejected());
                 }
@@ -207,24 +205,25 @@ pub(in crate::economy) fn buy_gp_good(
         PackPayment::Ticket(id) => {
             Some((package.or_internal("内容包未加载，无法校验组合包票券")?, id))
         }
-        PackPayment::Direct { .. } => None,
+        PackPayment::Direct { .. } | PackPayment::Order(_) => None,
     };
-    let effective = tables.gp_at(now);
+    let at = crate::shop::shelf_time(state, now);
+    let effective = tables.gp_at(at);
     let Some((pack, sub)) = find_gp_pack(&effective, good_id) else {
         return Ok(BuyOutcome::rejected());
     };
+    let offer_time = if sub == "monthly" { at } else { now };
     let diamond_price = diamond_level_gp_price(pack, sub);
     let permitted = match payment {
-        PackPayment::Direct { paid_or_developer } => {
-            paid_or_developer || is_free_gp(pack) || diamond_price.is_some()
-        }
+        PackPayment::Order(_) => true,
+        PackPayment::Direct { free_cash } => free_cash || is_free_gp(pack) || diamond_price.is_some(),
         PackPayment::Ticket(_) => {
             sub != "backflow" && (pack["currencyUnit"] != "DIAMOND" || is_free_gp(pack))
         }
     };
     if sub == "monthlySub"
         || !permitted
-        || !tables.gp_pack_sellable(package, state, now, good_id, pack, sub)
+        || !tables.gp_pack_sellable(package, state, offer_time, good_id, pack, sub)
     {
         return Ok(BuyOutcome::rejected());
     }
@@ -275,14 +274,12 @@ pub(in crate::economy) fn buy_gp_good(
     if gp_purchase_limit_reached(state, sub, good_id, pack) {
         return Ok(BuyOutcome::rejected());
     }
-    let rewards = gp_pack_rewards(package, pack);
+    let mut rewards = gp_pack_rewards(package, pack);
     if rewards.is_empty() {
         return Ok(BuyOutcome::rejected());
     }
-    // Payment eligibility is settled above; item lifetime depends on the verified SKU, not the payment method.
     let avail = pack.field_i64("availCount").or_internal("礼包缺少限购数量")?;
-    let gift = Some(good_id);
-    let settle = |candidate: &mut PlayerState| {
+    atomic_purchase(state, |candidate| {
         let debit = match ticket {
             Some((_, id)) => Some((
                 Currency::Item {
@@ -301,13 +298,38 @@ pub(in crate::economy) fn buy_gp_good(
         if avail > 0 {
             PurchaseHistory::record_pack(candidate, sub, good_id)?;
         }
-        let items = shop_items::grant_gp_rewards(candidate, package, now, &rewards, gift)?;
+        let subscription = rewards
+            .iter()
+            .position(|row| row.item_type == "MCARD_VOUCHER")
+            .map(|index| rewards.remove(index));
+        let mut items = shop_items::grant_gp_rewards(
+            candidate, package, tables.voucher.as_deref(), now, &rewards, good_id,
+        )?;
+        if let Some(voucher) = subscription {
+            let pkg = package.or_internal("月卡兑换凭证需要内容包")?;
+            RuleError::internal_if(
+                voucher.count != 1
+                    || item_type_of(package, &voucher.id).as_deref() != Some("MCARD_VOUCHER"),
+                "组合包月卡兑换凭证配置无效",
+            )?;
+            let monthly_id = crate::shop::monthly_sub_good_id(package).or_internal("月卡商品缺失")?;
+            let Some(monthly) = crate::pay::deliver_subscription(
+                candidate, pkg, now, tables, &monthly_id, crate::pay::SubscriptionSource::Voucher,
+            )? else {
+                return Ok(BuyOutcome::rejected());
+            };
+            if let PackPayment::Order(receipt) = payment {
+                receipt.extended_monthly_sub = monthly.extended_monthly_sub;
+                receipt.check_in_items = monthly.check_in_items;
+            } else {
+                // 票券兑换和直购响应只有 items，已签到时一起展示补发的当天奖励。
+                monthly.defer_subscription_notice(candidate)?;
+                dtnext_rules_core::reward::merge_items(&mut items, monthly.check_in_items);
+            }
+            dtnext_rules_core::reward::merge_items(&mut items, monthly.items);
+        }
         Ok(BuyOutcome::accepted(items))
-    };
-    match payment {
-        PackPayment::Ticket(_) => settle(state),
-        PackPayment::Direct { .. } => atomic_purchase(state, settle),
-    }
+    })
 }
 
 pub(crate) mod shop_items {
@@ -396,10 +418,42 @@ pub(crate) mod shop_items {
         let permanent = package.release.is_some()
             && reward.item_type == "VOUCHER_PICK"
             && voucher.is_some_and(|table| table.permanent_char_pick(package, &reward.id));
-        if permanent && !time_limited {
+        if !time_limited
+            && (permanent
+                || reward.item_type == "ITEM_PACK"
+                || reward.item_type == "VOUCHER_SKIN_V2"
+                    && reward.id == crate::shop_buy::REVIEW_SKIN_VOUCHER)
+        {
             return Ok(-1);
         }
         if let Some(claim) = gift {
+            if reward.item_type == "VOUCHER_PICK" && !time_limited {
+                let window = crate::depot::voucher_info(Some(package), voucher, &reward.id)
+                    .filter(|info| info.voucher_type == "CHAR_VOUCHER" && info.pick_num == 1)
+                    .and_then(|info| info.valid_time);
+                if let Some((start, end)) = window {
+                    if start > 0 && start <= claim.now && claim.now < end {
+                        return Ok(end);
+                    }
+                }
+            }
+            if !time_limited
+                && matches!(
+                    reward.item_type.as_str(),
+                    "VOUCHER_SKIN"
+                        | "VOUCHER_ELITE_II_4"
+                        | "VOUCHER_ELITE_II_5"
+                        | "VOUCHER_ELITE_II_6"
+                        | "VOUCHER_LEVELMAX_4"
+                        | "VOUCHER_LEVELMAX_5"
+                        | "VOUCHER_LEVELMAX_6"
+                        | "VOUCHER_SKILL_SPECIALLEVELMAX_4"
+                        | "VOUCHER_SKILL_SPECIALLEVELMAX_5"
+                        | "VOUCHER_SKILL_SPECIALLEVELMAX_6"
+                )
+            {
+                return Ok(-1);
+            }
             if package.release.is_some()
                 && crate::depot::supply_choice_unit(&reward.id, &reward.item_type).is_some()
                 && crate::depot::voucher_info(Some(package), None, &reward.id).is_some()
@@ -440,7 +494,6 @@ pub(crate) mod shop_items {
         expiry: Option<i64>,
     }
 
-    /// 收藏包严格展开，不能复用通用管道里跳过缺失条目、夹断数量的宽松解码。
     fn plan_reward(
         package: Option<&Package>,
         voucher: Option<&crate::VoucherTable>,
@@ -453,9 +506,9 @@ pub(crate) mod shop_items {
             reward.id.is_empty() || !(1..=MAX_COUNT).contains(&reward.count),
             "商店奖励物品或数量配置无效",
         )?;
-        if reward.item_type == "UNI_COLLECTION" {
-            RuleError::internal_if(depth >= 8, "商店家具收藏包嵌套过深")?;
-            let package = package.or_internal("商店家具收藏包需要内容包")?;
+        if reward.opens_on_grant(package)? {
+            RuleError::internal_if(depth >= 8, "商店礼包嵌套过深")?;
+            let package = package.or_internal("商店礼包需要内容包")?;
             for nested in reward.unpack(package)? {
                 plan_reward(Some(package), None, &nested, None, depth + 1, plan)?;
             }
@@ -468,7 +521,8 @@ pub(crate) mod shop_items {
             if reward.item_type == "CHAR" {
                 let package = package.or_internal("商店干员奖励需要内容包")?;
                 RuleError::internal_if(
-                    reward.count > 8 || package.character(&reward.id).is_none(),
+                    reward.count > crate::grant::MAX_CHAR_GRANTS_PER_BUNDLE
+                        || package.character(&reward.id).is_none(),
                     "商店干员奖励配置缺失或数量超限",
                 )?;
             } else if !dtnext_rules_core::item::is_direct_reward_type(&reward.item_type) {
@@ -508,12 +562,12 @@ pub(crate) mod shop_items {
     pub(in crate::economy) fn grant_gp_rewards(
         state: &mut PlayerState,
         package: Option<&Package>,
+        voucher: Option<&crate::VoucherTable>,
         now: i64,
         rewards: &[RewardBundle],
-        gift_good: Option<&str>,
+        good_id: &str,
     ) -> RuleResult<Vec<RewardBundle>> {
-        let gift = gift_good.map(|good_id| PackClaim { good_id, now });
-        issue_rewards(state, package, None, now, rewards, gift)
+        issue_rewards(state, package, voucher, now, rewards, Some(PackClaim { good_id, now }))
     }
 
     fn issue_rewards(

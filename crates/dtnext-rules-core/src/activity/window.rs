@@ -123,10 +123,8 @@ pub fn latest_edition_at<'a>(
         .map(|(_, id)| id)
 }
 
-/// 只有读到非正边界才表示该侧不受限。
 pub fn in_activity_window(record: Record<'_>, now: i64) -> bool {
-    let Some((start, end)) = record.i64("StartTime").zip(record.i64("EndTime")) else { return false };
-    (start <= 0 || now >= start) && (end <= 0 || now <= end)
+    ActivityPeriod::Play.contains_with_positive_start(record, now)
 }
 
 pub fn event_open(pkg: &Package, activity: &str, now: i64) -> bool {

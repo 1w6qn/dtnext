@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_state::DungeonStageField;
 use super::stage_progress;
@@ -8,7 +7,6 @@ pub use dtnext_rules_core::squad::squad_char_stats;
 use crate::act32side;
 use crate::act3d0::battle as obsidian;
 use crate::ext::{ext_get, ext_set, EXT};
-use crate::grant::grant_rewards;
 
 mod admission;
 use admission::stage;
@@ -51,6 +49,7 @@ pub(super) fn complete_gain_bonus(package: &Package) -> RuleResult<f64> {
 }
 pub use policy::battle_policy_diagnostics;
 pub mod drop_patterns;
+pub(crate) mod permit;
 pub use replays::archive;
 pub mod journey;
 
@@ -139,11 +138,11 @@ pub struct StandardBattleFinishOutcome {
     pub first_clear: bool,
     pub state_after: i64,
     pub complete_times_delta: i64,
-    pub no_cost_cnt: Option<i64>,
     pub first_rewards: Vec<RewardBundle>,
     pub drop_coverage: Option<drop_patterns::DropCoverage>,
     pub drop_rewards: Vec<RewardBundle>,
     pub unusual_rewards: Vec<RewardBundle>,
+    pub override_rewards: Vec<RewardBundle>,
     pub additional_rewards: Vec<RewardBundle>,
     pub furniture_rewards: Vec<RewardBundle>,
     pub rewards: Vec<RewardBundle>,
@@ -159,7 +158,6 @@ pub struct StandardBattleFinishOutcome {
     pub enemies: Vec<String>,
     pub write_dex: bool,
     pub squad: Value,
-    pub medals: Vec<String>,
     pub equip_missions: Vec<crate::equipment_mission::EquipMissionAdvance>,
     pub unlock_stages: Vec<String>,
     pub carving_unlock: Option<String>,
@@ -189,7 +187,7 @@ impl StandardBattleFinishOutcome {
         &mut self,
         state: &mut PlayerState,
         stage: &str,
-        use_no_cost: bool,
+        consume_shield: bool,
     ) -> RuleResult {
         let mut entry = state.dungeon_stage_entry_with_defaults(stage)?;
         if entry.get(DungeonStageField::State) == 0 {
@@ -197,9 +195,9 @@ impl StandardBattleFinishOutcome {
         }
         self.state_after = entry.get(DungeonStageField::State);
         let no_cost = entry.get(DungeonStageField::NoCostCount);
-        if use_no_cost && no_cost > 0 {
+        if consume_shield && no_cost > 0 {
             entry.set(DungeonStageField::NoCostCount, no_cost - 1);
-            self.no_cost_cnt = Some(no_cost - 1);
+            self.evidence.hit("首次作战失败保护");
         }
         state.put_dungeon_stage_entry(entry)?;
         self.changed = true;
@@ -208,7 +206,7 @@ impl StandardBattleFinishOutcome {
 }
 
 pub struct StartWrites<'a> {
-    pub stage_id: &'a str,
+    pub stage: &'a StandardBattleStage,
     pub battle_id: &'a str,
     pub is_practice: bool,
     pub ap_charged: i64,
@@ -224,7 +222,7 @@ pub struct StartWrites<'a> {
 }
 
 // 预设编队可省略，null 保留槽位。重复干员会导致出战信赖重复累计。
-fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool) -> bool {
+fn standard_squad_valid(state: &mut PlayerState, package: &Package, squad: &Value, predefined: bool) -> bool {
     if squad.is_null() {
         return predefined;
     }
@@ -241,20 +239,8 @@ fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool
         None | Some(Value::Null) => return predefined,
         Some(slots) => slots,
     };
-    let Ok(slots) = dtnext_rules_core::squad::parse_slots(slots) else {
-        return false;
-    };
-    let mut instances = BTreeSet::new();
-    for slot in slots.into_iter().flatten() {
-        let inst = slot.char_inst_id;
-        if inst <= 0
-            || !instances.insert(inst)
-            || !state.contains(&["troop", "chars", &inst.to_string()])
-        {
-            return false;
-        }
-    }
-    predefined || !instances.is_empty()
+    dtnext_rules_core::squad::owned_slots(state, Some(package), slots)
+        .is_ok_and(|slots| predefined || slots.iter().any(Option::is_some))
 }
 
 pub(crate) fn grant_player_exp(
@@ -262,37 +248,36 @@ pub(crate) fn grant_player_exp(
     package: &Package,
     now: i64,
     amount: i64,
-) -> RuleResult {
-    if amount <= 0 { return Ok(()); }
+) -> RuleResult<i64> {
+    if amount <= 0 { return Ok(0); }
     let authored = dtnext_rules_core::gamedata::player_levels(package);
     let curve = authored.as_ref().as_ref().or_internal("内容包缺少有效的博士等级和理智曲线")?;
     let previous_level = state.get_i64(&["status", "level"]).unwrap_or(1).max(1);
-    if previous_level > curve.max() { return Ok(()); }
+    if previous_level >= curve.max() { return Ok(0); }
     let saved_exp = state.get_i64_or_zero(&["status", "exp"]).max(0);
     let mut level = previous_level;
+    let mut recovery = 0i64;
     let mut exp = saved_exp.saturating_add(amount);
     while level < curve.max() {
         let need = curve.exp_to_next(level).or_internal("内容包缺少有效的博士经验曲线")?;
         if exp < need { break; }
         exp -= need;
         level += 1;
+        let gain = curve.level_up_ap(level).or_internal("新博士等级没有对应的理智回复量")?;
+        recovery = recovery.checked_add(gain).or_internal("升级理智回复量溢出")?;
     }
     if level == curve.max() {
-        let saved_at_cap = if previous_level == level { saved_exp } else { 0 };
-        exp = curve.terminal_exp().map_or(saved_at_cap, |cap| exp.min(cap).max(saved_at_cap));
+        exp = exp.min(curve.terminal_exp().unwrap_or_default());
     }
 
     if level != previous_level {
-        let max_ap = curve.ap(level).or_internal("新博士等级没有对应的理智上限")?;
-        let available = dtnext_rules_core::item::current_ap(state, Some(package), now);
-        if available < max_ap {
-            dtnext_rules_core::item::grant_ap(state, Some(package), now, max_ap - available)?;
-        }
+        let max_ap = curve.max_ap(level).or_internal("新博士等级没有对应的理智上限")?;
+        dtnext_rules_core::item::grant_ap(state, Some(package), now, recovery)?;
         state.set_i64(&["status", "maxAp"], max_ap)?;
         state.set_i64(&["status", "level"], level)?;
     }
     state.set_i64(&["status", "exp"], exp)?;
-    Ok(())
+    Ok(amount)
 }
 
 /// 悖论结算不能消费普通关卡的开战凭证。

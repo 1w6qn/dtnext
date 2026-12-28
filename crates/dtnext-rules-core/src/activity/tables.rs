@@ -15,6 +15,15 @@ pub fn activity_ids(package: &Package, kind: &str) -> Vec<String> {
     ids
 }
 
+// 同区域的突袭和不同难度关卡并不共享限时掉落。活动期与解锁条件由各活动判断。
+pub fn timely_token(package: &Package, group: &str, stage: &str, token: &str) -> bool {
+    package.record(crate::stage::STAGE_TABLE, "TimelyTable", group)
+        .and_then(|group| group.dict_record("DropInfo", stage))
+        .is_some_and(|info| info.records("DisplayDetailRewards").any(|entry| {
+            entry.str("Id") == Some(token) && entry.enum_value("DropType") == Some(3)
+        }))
+}
+
 pub fn detail_list<'a>(package: &'a Package, field: &str) -> Option<List<'a>> {
     package.activity_data()?.list(field)
 }

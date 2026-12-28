@@ -37,6 +37,11 @@ impl Roster {
             ..RoomOccupancy::default()
         };
         for info in &self.slots {
+            if info.room_type == "CONTROL" {
+                occupancy.dispersed_control.extend(
+                    info.members.iter().copied().filter(|inst| !self.working.contains(inst)),
+                );
+            }
             let chars = info
                 .members
                 .iter()
@@ -82,9 +87,9 @@ impl Roster {
                     .filter(|(inst, _)| self.working.contains(inst))
                     .count() as i64,
             );
-        let control_training_scope = self.highest_per_slot && control_training_scope_enabled(state);
+        let control_training_scope = self.elapsed_clock_active && control_training_scope_enabled(state);
         let control_static_skill_scope = control_static_skill_scope_enabled(state);
-        let enabled = self.highest_per_slot || control_static_skill_scope;
+        let enabled = self.elapsed_clock_active || control_static_skill_scope;
         let local_trade_threshold = CONTROL_TRADE_THRESHOLD.enabled(state);
         let projection =
             if let Some(center) = self.slots.iter().find(|info| info.room_type == "CONTROL") {
@@ -98,7 +103,7 @@ impl Roster {
                     activity_room_exclusion,
                     control_static_skill_scope,
                     resources,
-                    self.highest_per_slot,
+                    self.elapsed_clock_active,
                     CONTROL_EXPANSION.enabled(state),
                     CONTROL_FACTION_MOOD.enabled(state),
                     local_trade_threshold,
@@ -111,7 +116,7 @@ impl Roster {
                         &self.char_ids,
                         package,
                         local_trade_threshold,
-                        control_static_skill_scope && !self.highest_per_slot,
+                        control_static_skill_scope && !self.elapsed_clock_active,
                     );
                 }
                 write_control_projection(state, &center.slot_id, &projection)?;
@@ -206,7 +211,7 @@ impl MoodRates<'_> {
                 && !id.starts_with("control_mp&meet_spd")
                 && (!id.starts_with("control_meeting&mp_cost")
                     || control.members.iter().any(|(other, id)| {
-                        *other != inst
+                        *other != inst && self.roster.working.contains(other)
                             && control.occupancy.matches_faction(
                                 self.package,
                                 id,

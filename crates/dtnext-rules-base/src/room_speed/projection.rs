@@ -110,7 +110,6 @@ impl<'a> Projection<'a> {
             .iter()
             .filter(|slot| slot.room_type == "POWER")
             .count() as i64
-            + control.map_or(0, |projection| projection.extra_power_facilities)
             + power_links.extra_facilities;
         let trading_rooms = slots
             .iter()
@@ -199,9 +198,7 @@ fn training_rooms(
         .collect();
     let level = match (training.next(), training.next()) {
         (None, _) => Some(0),
-        (Some(slot), None) => state
-            .get_i64(&["building", "roomSlots", &slot.slot_id, "level"])
-            .filter(|level| *level > 0),
+        (Some(slot), None) => Some(slot.level),
         _ => None,
     };
     (helpers, level)

@@ -11,7 +11,7 @@ use dtnext_match::{lobby::team_reply, random_token};
 use dtnext_rules::multiplay_v3::Action;
 use dtnext_rules::multiplay_verify2;
 use dtnext_shard::player_ops::multiplay::{MultiplayV3, MultiplayVerify2};
-use rand::{rngs::OsRng, seq::SliceRandom, RngCore};
+use rand::{rngs::OsRng, RngCore};
 use serde_json::{json, Value};
 use tokio::net::TcpStream;
 use crate::listeners::GameListener;
@@ -69,6 +69,16 @@ impl Gateway {
         self.rooms.lock().unwrap_or_else(|error| error.into_inner())
     }
 
+    fn admission_rooms(&self, uid: &str) -> MutexGuard<'_, BTreeMap<String, Room>> {
+        let mut rooms = self.rooms();
+        // Verify2 保留超时记录供 queryMatch 返回 3，玩家重新组队时释放自己的占位。
+        rooms.retain(|_, room| {
+            !room.scenes.is_empty()
+                || (!room.members.is_empty() && !(room.owner == uid && room.queue_expired()))
+        });
+        rooms
+    }
+
     pub(crate) fn create(
         &self,
         uid: &str,
@@ -77,7 +87,7 @@ impl Gateway {
         profile: Value,
         stages: BTreeMap<String, Vec<String>>,
     ) -> Value {
-        let mut rooms = self.rooms();
+        let mut rooms = self.admission_rooms(uid);
         if let Some(room) = rooms.values().find(|room| room.members.contains_key(uid)) {
             let owns_room = !room.matching && room.activity == activity && room.owner == uid;
             return if owns_room {
@@ -103,7 +113,7 @@ impl Gateway {
         profile: Value,
         stages: BTreeMap<String, Vec<String>>,
     ) -> Value {
-        let mut rooms = self.rooms();
+        let mut rooms = self.admission_rooms(uid);
         if rooms
             .iter()
             .any(|(id, room)| id != team && room.members.contains_key(uid))
@@ -120,7 +130,7 @@ impl Gateway {
             if room.members.len() != 1 || room.phase != room::PREPARE {
                 return team_reply(4, Value::Null);
             }
-            if !room.restrict_stages(&stages) {
+            if room.remaining_seconds() == 0 || !room.restrict_stages(&stages) {
                 return team_reply(3, Value::Null);
             }
             room.add(uid, profile);
@@ -137,14 +147,8 @@ impl Gateway {
         stages: BTreeMap<String, Vec<String>>,
         MatchOptions { mentor, reverse }: MatchOptions,
     ) -> Value {
-        let mut rooms = self.rooms();
+        let mut rooms = self.admission_rooms(uid);
         let verify2 = activity == multiplay_verify2::ID;
-        if verify2 {
-            rooms.retain(|_, room| {
-                !(room.activity == activity && room.matching && room.members.len() == 1
-                    && room.members.contains_key(uid) && room.created.elapsed() >= MATCH_TIMEOUT)
-            });
-        }
         if let Some(room) = rooms.values().find(|room| room.members.contains_key(uid)) {
             return json!({"result": if room.matching && room.activity == activity {0} else {1}});
         }
@@ -152,7 +156,7 @@ impl Gateway {
             room.matching
                 && room.activity == activity
                 && room.members.len() == 1
-                && room.created.elapsed() < MATCH_TIMEOUT
+                && !room.queue_expired()
                 && room.reverse == reverse
                 && if verify2 {
                     room.mentor == 0 || mentor == 0
@@ -162,22 +166,7 @@ impl Gateway {
                         || (room.mentor == 2 && mentor == 1)
                 }
         }) {
-            let shared = room
-                .stages
-                .iter()
-                .flat_map(|(mode, candidates)| {
-                    candidates
-                        .iter()
-                        .filter(|stage| stages.get(mode).is_some_and(|other| other.contains(stage)))
-                        .map(|stage| (mode.clone(), stage.clone()))
-                })
-                .collect::<Vec<_>>();
-            if let Some((mode, stage)) = shared.choose(&mut OsRng) {
-                room.mode.clone_from(mode);
-                room.stage.clone_from(stage);
-                if verify2 {
-                    room.set_random_difficulty();
-                }
+            if room.restrict_stages(&stages) {
                 room.add(uid, profile);
                 room.pair();
                 room.mentor_uid = match mentor {
@@ -210,7 +199,7 @@ impl Gateway {
             if room.members.len() == 2 {
                 return team_reply(if leave { 4 } else { 0 }, room.team_info(uid));
             }
-            if leave || room.created.elapsed() >= MATCH_TIMEOUT {
+            if leave || room.queue_expired() {
                 room.members.remove(uid);
                 return team_reply(if leave { 0 } else { 3 }, Value::Null);
             }
@@ -219,7 +208,7 @@ impl Gateway {
         if room.members.len() == 2 {
             return team_reply(0, room.team_info(uid));
         }
-        if leave || room.created.elapsed() >= MATCH_TIMEOUT {
+        if leave || room.queue_expired() {
             room.members.remove(uid);
             return team_reply(if leave { 1 } else { 2 }, Value::Null);
         }
@@ -251,8 +240,9 @@ impl Gateway {
             .and_then(|scene| scene.finish(uid))
     }
 
-    pub(crate) fn room_for_invite(&self, uid: &str, activity: &str) -> Option<String> {
-        self.rooms()
+    pub(crate) fn room_for_invite(&self, uid: &str, activity: &str, target: &str) -> Result<String, i64> {
+        let rooms = self.rooms();
+        let team = rooms
             .values()
             .find(|room| {
                 room.owner == uid
@@ -260,17 +250,22 @@ impl Gateway {
                     && !room.matching
                     && room.phase == room::PREPARE
                     && room.members.len() == 1
-                    && room.remaining().is_some()
+                    && room.remaining_seconds() > 0
             })
-            .map(|room| room.id.clone())
+            .ok_or(3_i64)?;
+        // 单人排队不显示为战斗中，但与已组队玩家一样不能再占用另一间房。
+        if rooms.values().any(|room| room.members.contains_key(target) && !room.queue_expired()) {
+            return Err(2);
+        }
+        Ok(team.id.clone())
     }
 
     pub(crate) fn room_presence(&self, uid: &str, activity: &str) -> Option<i64> {
         self.rooms()
             .values()
             .find(|room| room.activity == activity && room.members.contains_key(uid))
-            .and_then(Room::remaining)
-            .map(|remaining| remaining.as_secs().max(1) as i64)
+            .map(Room::remaining_seconds)
+            .filter(|&remaining| remaining > 0)
     }
 
     fn connect(

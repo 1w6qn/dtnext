@@ -13,8 +13,6 @@ pub(super) const SEAT_TRAINING: i64 = 1;
 pub(super) const SEAT_COMPLETE: i64 = 2;
 const SEAT_WAITING: i64 = 3;
 
-const DEFAULT_ROOM_LEVEL: i64 = 3;
-
 pub(crate) fn seat_path<'a>(slot: &'a str, seat: &'a str, field: &'a str) -> [&'a str; 6] {
     ["building", "rooms", TRAINING_ROOMS_FIELD, slot, seat, field]
 }
@@ -112,10 +110,10 @@ pub(super) fn resolve_target(
     Ok((inst, skill))
 }
 
-pub(super) fn room_level(state: &mut PlayerState, slot_id: &str) -> i64 {
-    state
-        .get_i64(&["building", "roomSlots", slot_id, "level"])
-        .unwrap_or(DEFAULT_ROOM_LEVEL)
+pub(super) fn skill_level_limit(package: &Package, room_level: i64) -> Option<i64> {
+    crate::construction::facility_phase(package, "TrainingData", room_level)?
+        .i64("SpecSkillLvlLimit")
+        .filter(|limit| *limit > 0)
 }
 
 pub(super) use crate::room::current_assignment as room_chars;

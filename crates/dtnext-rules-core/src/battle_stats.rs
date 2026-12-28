@@ -4,6 +4,18 @@ pub fn nonnegative_stat(value: &Value) -> Option<i64> {
     json_integer(value).filter(|&count| count >= 0)
 }
 
+// 上限目标需要区分无关事件和生命比例缺失或无效的事件。
+pub fn hp_ratio(key: &str) -> Option<(&str, Option<f64>)> {
+    let (id, rest) = key.strip_prefix("ATTRIBUTE,")?.split_once(',')?;
+    let mut fields = rest.split(',');
+    if fields.next()? != "HP_RATIO" {
+        return None;
+    }
+    let ratio = fields.next().and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| fields.next().is_none() && (0.0..=1.0).contains(v));
+    Some((id, ratio))
+}
+
 pub fn char_counter(key: &Value) -> Option<&str> {
     let kind = &key["counterType"];
     match kind.as_i64() {
@@ -64,6 +76,14 @@ pub fn event_count(extra: &Value, enemies: &Value, unit: &str, event: &str) -> O
         });
     }
     extra.as_object().map(|_| 0)
+}
+
+// 陷阱是战场单位。同一次摧毁可同时出现在单位死亡、敌人统计和关卡事件里。
+pub fn trap_defeats(extra: &Value, enemies: &Value, chars: &Value, id: &str) -> i64 {
+    char_total(chars, "DEAD", |unit| unit == id)
+        .max(enemy_total(enemies, "killed", |unit| unit == id))
+        .max(event_count(extra, enemies, id, "killed").unwrap_or_default())
+        .max(event_count(extra, enemies, id, "be_killed").unwrap_or_default())
 }
 
 // 同一事件可能同时有分项与总计。优先取分项，按逗号分隔的完整字段匹配。

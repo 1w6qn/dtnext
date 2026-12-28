@@ -115,10 +115,16 @@ impl ExchangeMonth {
                 let Ok(n) = prog[3..].parse::<i64>() else {
                     continue;
                 };
-                if n + shift < 1 {
+                // 中坚寻访券 2023 年 4 至 12 月使用 CCC1..9，次年起与 AAA 同号。
+                let issue = if prog.starts_with("CCC") && self.index < 2024 * 12 + 1 {
+                    self.index - (2023 * 12 + 3)
+                } else {
+                    n + shift
+                };
+                if issue < 1 {
                     continue;
                 }
-                format!("{}{}", &prog[..3], n + shift)
+                format!("{}{}", &prog[..3], issue)
             };
             let new_id = format!("{prefix}_{}", base_index + shift);
             if !rows.iter().any(|r| r["goodId"] == new_id) {
@@ -133,7 +139,8 @@ impl ExchangeMonth {
             }
             if !is_mod {
                 if let Some(tiers) = table["progressGoodList"]
-                    .get(prog)
+                    .get(&prog_id)
+                    .or_else(|| table["progressGoodList"].get(prog))
                     .filter(|tiers| valid_tiers(pkg, tiers))
                 {
                     progress.insert(prog_id, tiers.clone());

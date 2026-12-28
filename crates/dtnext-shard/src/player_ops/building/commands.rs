@@ -48,20 +48,12 @@ macro_rules! clue_operations {
 
 clue_operations! { |player, clue, package, now, outcome|
     Daily => rules::get_daily_clue(clue, now)
-        log(granted = outcome.granted, faction = %outcome.faction, clue = %outcome.clue_id,
-            social_point = outcome.social_point, "getDailyClue")
+        log(granted = outcome.granted, faction = %outcome.faction, clue = %outcome.clue_id, "getDailyClue")
         => Ok(player.delta_reply(response::building_get_daily_clue_body));
-    Send { clue_id: String, friend_id: String } => rules::send_clue(clue, package, clue_id, friend_id, now)
-        log(sent = outcome.sent, clue = %outcome.clue_id, social_point = outcome.social_point, "sendClue")
-        => Ok(player.delta_reply(response::social_send_clue_body));
-    /// 自动赠送只取库存中的第一张。
-    SendAuto => rules::send_clue_auto(clue, now)
-        log(sent = outcome.sent, clue = %outcome.clue_id, "sendClueAuto")
-        => Ok(player.delta_reply(response::social_send_clue_auto_body));
     Receive { clue_ids: Vec<String> } => rules::clue::receive_clue_to_stock_at(clue, clue_ids, now)
         log(received = outcome.received, social_point = outcome.social_point, "receiveClueToStock")
         => Ok(player.delta_reply(response::building_receive_clue_to_stock_body));
-    PutBoard { clue_id: String } => rules::put_clue_to_the_board(clue_id)
+    PutBoard { clue_id: String } => rules::put_clue_to_the_board(clue_id, now)
         log(placed = outcome.count, "putClueToTheBoard")
         => Ok(player.delta_reply(response::building_put_clue_to_the_board_body));
     PutBoardAuto => rules::put_clue_to_the_board_auto(clue, now)
@@ -77,12 +69,12 @@ clue_operations! { |player, clue, package, now, outcome|
         log(deleted = outcome.deleted, "deleteReceiveClue")
         => Ok(player.delta_reply(response::building_delete_receive_clue_body));
     Box prepare { rules::clue::refresh_received_clue_day(&mut player.player, now)?; }
-        => rules::get_clue_box(clue, now)
+        => rules::get_clue_box(now)
         log(clues = outcome.boxed.len(), purged = outcome.purged, "getClueBox")
         => player.json_delta_reply(&outcome.boxed, response::building_get_clue_box_body);
-    MeetingReward => rules::get_meetingroom_reward()
-        log(granted = outcome.granted, "getMeetingroomReward")
-        => player.social_point_reply(outcome.granted, response::building_get_meetingroom_reward_body);
+    MeetingReward => rules::get_meetingroom_reward(clue)
+        log(rewards = outcome.rewards.len(), "getMeetingroomReward")
+        => player.json_delta_reply(&outcome.rewards, response::building_get_meetingroom_reward_body);
     /// 读取时会推进 lastShowTs。
     BoardContent => rules::get_message_board_content(package, now)
         log(weekly_visit = outcome.weekly_visit, last_week_visit = outcome.last_week_visit,
@@ -98,17 +90,6 @@ clue_operations! { |player, clue, package, now, outcome|
     ConfirmBoardReward => rules::confirm_message_board_reward(package, now)
         log(reward = outcome.reward, "confirmMessageBoardReward")
         => player.social_point_reply(outcome.reward, response::building_confirm_message_board_reward_body);
-    StartInfoShare => rules::start_info_share(package, now)
-        log("startInfoShare")
-        => {
-            let _ = outcome;
-            Ok(player.delta_reply(response::social_start_info_share_body))
-        };
-    // 访客列表由 reactor 侧（好友图）拼；这里只回 delta 内层片段。
-    InfoShareReward { friend_count: i64 } => rules::get_info_share_reward(package, now, *friend_count)
-        log(friend_count = outcome.friend_count, credit_per_visit = outcome.credit_per_visit,
-            search_credit = outcome.search_credit, "getInfoShareReward")
-        => Ok(ShardReply::plain(player.take_delta_part()));
 }
 
 fn log_preset(slot: &str, outcome: room::PresetQueueOutcome, message: &'static str) {

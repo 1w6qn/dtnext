@@ -568,6 +568,7 @@ pub(crate) fn settle_battle(
     stage: &str,
     rank: i64,
     stats: &Value,
+    runs: i64,
 ) -> RuleResult {
     let active = some_or!(ext_get(state, &PENDING), return Ok(()));
     let active: ActiveMissions = serde_json::from_value(active)
@@ -600,7 +601,7 @@ pub(crate) fn settle_battle(
         };
         if objectives::matches(mission, stage, rank, stats) {
             entry.progress.target = objectives::target(mission);
-            entry.progress.value = (entry.progress.value + 1).min(entry.progress.target);
+            entry.progress.value = entry.progress.value.saturating_add(runs).min(entry.progress.target);
             if entry.progress.value >= entry.progress.target {
                 entry.state = FINISHED;
                 let farm = &mut progress.incremenal_game;
@@ -652,12 +653,13 @@ pub(crate) mod mission_rules {
         started_at: i64,
         stage: &str,
         rank: i64,
+        runs: i64,
     ) -> RuleResult {
         if !content::stage_belongs(stage) || !rank_passed(rank) {
             return Ok(());
         }
         let edition = some_or!(content::edition_at(pkg, started_at, false), return Ok(()));
-        stage_clear::ClearRule::LoneTrail.apply(state, pkg, edition, Some((stage, rank)))
+        stage_clear::ClearRule::LoneTrail.apply(state, pkg, edition, Some((stage, rank, runs)))
     }
 
     pub(crate) fn claim_open(

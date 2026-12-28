@@ -2,6 +2,7 @@ use dtnext_rules_core::some_or;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::mission::stage_complete_times;
 use dtnext_rules_core::tables::SPECIAL_OPERATOR_TABLE;
+use crate::special_operator::sync_mission_group;
 use super::*;
 
 const SPECIAL_OPERATOR_MISSION_FIELD: &str = "NodeUnlockMissionData";
@@ -46,6 +47,7 @@ pub(crate) fn owned_special_operators(state: &mut PlayerState, pkg: &Package) ->
 }
 
 struct WeeklyGroup {
+    id: String,
     start: i64,
     end: i64,
     tasks: Vec<MissionDef>,
@@ -71,6 +73,7 @@ fn special_operator_missions(pkg: &Package) -> RuleResult<Arc<SpecialOperatorMis
             let tasks = (0..ids.len()).map(|i| meta_of(pkg, ids.str(i)?))
                 .collect::<Option<Vec<_>>>().or_internal("特勤周常任务配置无效")?;
             weekly.push(WeeklyGroup {
+                id: rec.require_str("GroupId")?.to_owned(),
                 start: rec.require_i64("StartTs")?,
                 end: rec.require_i64("EndTs")?,
                 tasks,
@@ -114,18 +117,36 @@ pub(super) fn seed_special_operator_weekly(
         return Ok(1);
     }
     let missions = special_operator_missions(pkg)?;
-    let weekly = missions.weekly_at(now);
-    if reset {
-        return reseed_group_bucket(state, pkg, bucket, weekly.map(|task| task.id.as_str()));
-    }
     let mut touched = 0;
-    for meta in weekly {
-        let path = state_path(bucket, &meta.id);
-        if state.contains(&path) {
+    for group in &missions.weekly {
+        if (group.start..=group.end).contains(&now) {
             continue;
         }
-        state.set_value(&path, seed_node(meta))?;
-        touched += 1;
+        touched += usize::from(state.remove_value_with_delta(&["mission", "missionGroups", &group.id])?);
+        if !reset {
+            for task in &group.tasks {
+                touched += usize::from(state.remove_value_with_delta(&state_path(bucket, &task.id))?);
+            }
+        }
+    }
+    if reset {
+        let ids = missions.weekly_at(now).map(|task| task.id.as_str());
+        return Ok(touched + reseed_group_bucket(state, pkg, bucket, ids)?);
+    }
+    for group in &missions.weekly {
+        if !(group.start..=group.end).contains(&now)
+            || state.get_i64(&["mission", "missionGroups", &group.id]) == Some(1)
+        {
+            continue;
+        }
+        for meta in &group.tasks {
+            let path = state_path(bucket, &meta.id);
+            if !state.contains(&path) {
+                state.set_value(&path, seed_node(meta))?;
+                touched += 1;
+            }
+        }
+        touched += usize::from(sync_mission_group(state, pkg, bucket, &group.id)?);
     }
     Ok(touched)
 }
@@ -142,9 +163,15 @@ pub(super) fn seed_special_operator(
         return Ok(0);
     }
     let mut touched = 0;
-    for meta in &special_operator_missions(pkg)?.training {
-        if meta.id.is_empty() || !owned.contains(&meta.mission_group)
-            || state_of(state, &meta.ty, &meta.id) >= MISSION_STATE_ACTIVE
+    let missions = special_operator_missions(pkg)?;
+    let groups: std::collections::BTreeSet<_> = owned.iter().map(String::as_str)
+        .filter(|id| state.get_i64(&["mission", "missionGroups", id]) != Some(1))
+        .collect();
+    for meta in &missions.training {
+        if meta.id.is_empty() || !groups.contains(meta.mission_group.as_str()) {
+            continue;
+        }
+        if state_of(state, &meta.ty, &meta.id) >= MISSION_STATE_ACTIVE
             || !conditions_met(state, pkg, meta)
         {
             continue;
@@ -152,6 +179,9 @@ pub(super) fn seed_special_operator(
         if set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), 0)? {
             touched += 1;
         }
+    }
+    for id in groups {
+        touched += usize::from(sync_mission_group(state, pkg, SPECIAL_OPERATOR_MISSION_TYPE, id)?);
     }
     Ok(touched)
 }

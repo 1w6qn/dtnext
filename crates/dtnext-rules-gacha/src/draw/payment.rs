@@ -11,22 +11,38 @@ fn free_path(pool_id: &str) -> [&str; 4] {
     ["gacha", "limit", pool_id, "leastFree"]
 }
 
-/// 限定池每日免费次数按国服游戏日刷新，窗口与实际抽取共用最后开放秒。
-pub(super) fn refresh_limit_free(
-    state: &mut PlayerState,
-    tables: &GachaTables,
-    pool_id: &str,
-    now: i64,
-) -> RuleResult {
-    let free = some_or!(tables.free.get(pool_id), return Ok(()));
-    let day = reset::game_day_key(now);
-    if ext_get_i64(state, &["gacha", "limit", pool_id, "freeDay"]) == Some(day) {
-        return Ok(());
+impl GachaTables {
+    pub(super) fn refresh_free_draws(&self, state: &mut PlayerState, now: i64) -> RuleResult<bool> {
+        let mut changed = false;
+        for (pool_id, free) in &self.free {
+            if free.available(now) {
+                changed |= self.refresh_limit_free(state, pool_id, now)?;
+            } else if now > free.end_time && state.get_i64_or_zero(&free_path(pool_id)) > 0 {
+                changed |= state.set_i64(&free_path(pool_id), 0)?;
+            }
+        }
+        Ok(changed)
     }
-    let count = if free.available(now) { free.count } else { 0 };
-    ext_set_i64(state, &["gacha", "limit", pool_id, "freeDay"], day)?;
-    state.set_i64(&free_path(pool_id), count)?;
-    Ok(())
+
+    // 登录与实际寻访共用同一游戏日标记，已用完的次数不能在当天重发。
+    pub(super) fn refresh_limit_free(
+        &self,
+        state: &mut PlayerState,
+        pool_id: &str,
+        now: i64,
+    ) -> RuleResult<bool> {
+        let Some(free) = self.free.get(pool_id).filter(|entry| entry.available(now)) else {
+            return Ok(false);
+        };
+        let path = ["gacha", "limit", pool_id, "freeDay"];
+        let day = reset::game_day_key(now);
+        if ext_get_i64(state, &path) == Some(day) {
+            return Ok(false);
+        }
+        ext_set_i64(state, &path, day)?;
+        state.set_i64(&free_path(pool_id), free.count)?;
+        Ok(true)
+    }
 }
 
 impl DrawPool<'_> {

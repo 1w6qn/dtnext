@@ -3,6 +3,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::GAME_DATA_TABLE;
 use dtnext_rules_core::tables::{DISPLAY_META_TABLE, HANDBOOK_TABLE};
+use dtnext_data::{enums::VOICE_LANG, tables::CHARWORD_TABLE};
 
 const HOME_BACKGROUND_FIELD: &str = "HomeBackgroundData";
 
@@ -17,6 +18,17 @@ pub(crate) fn starter_appearance(package: &Package) -> Option<(&str, &str)> {
     let bg = data.str("DefaultCrpresetBgid")?;
     let theme = data.str("DefaultCrpresetThemeId")?;
     (background_known(package, bg) && theme_known(package, theme)).then_some((bg, theme))
+}
+
+pub(crate) fn unlock_appearance(
+    state: &mut PlayerState, [section, list, id]: [&str; 3], now: i64,
+) -> RuleResult {
+    let path = [section, list, id, "unlock"];
+    if state.get_i64_or_zero(&path) <= 0 {
+        state.remove_value_with_delta(&[section, list, id, "conditions"])?;
+        state.set_i64(&path, now)?;
+    }
+    Ok(())
 }
 
 // 内容包就绪前创建的角色可能留有占位值，只补缺失的选择和解锁记录。
@@ -34,9 +46,7 @@ pub(crate) fn initialize_starter_appearance(
         if state.get_str(&path).as_deref() == Some(placeholder) {
             state.set_value(&path, Value::from(id))?;
         }
-        if !state.contains(&[partition, list, id]) {
-            state.set_i64(&[partition, list, id, "unlock"], now)?;
-        }
+        unlock_appearance(state, [partition, list, id], now)?;
     }
     crate::business_card::initialize_default(state, package, now)?;
     initialize_backgrounds(state, package, now)
@@ -69,9 +79,8 @@ pub(crate) fn initialize_backgrounds(
             && row.bool("IsMultiForm") == Some(false)
             && row.list("UnlockDesList").is_some_and(|list| list.is_empty())
             && !limited.contains(id)
-            && !state.contains(&["background", "bgs", id])
         {
-            state.set_i64(&["background", "bgs", id, "unlock"], now)?;
+            unlock_appearance(state, ["background", "bgs", id], now)?;
         }
     }
     Ok(())
@@ -159,16 +168,34 @@ pub(crate) fn npc_audio_known(package: &Package, npc_id: &str) -> bool {
         })
 }
 
+pub(crate) fn initial_voice_language(
+    package: &Package,
+    char_id: &str,
+    preferred: Option<&str>,
+) -> RuleResult<String> {
+    let words = package.root(CHARWORD_TABLE).or_internal("缺少干员语音配置")?;
+    let global = preferred.filter(|language| !matches!(*language, "" | "NONE"))
+        .or_else(|| words.enum_name("DefaultLangType", VOICE_LANG));
+    global.filter(|language| npc_voice_available(package, char_id, language))
+        .or_else(|| {
+            let default = words.list("CharDefaultTypeDict")?.find_by_str("Key", char_id)?;
+            default.enum_name("Value", VOICE_LANG)
+                .filter(|language| npc_voice_available(package, char_id, language))
+        })
+        .map(str::to_owned)
+        .ok_or_else(|| RuleError::internal(format!("干员 {char_id} 缺少可用默认语音")))
+}
+
 pub(crate) fn npc_voice_available(package: &Package, npc_id: &str, voice_lan: &str) -> bool {
     let Some(languages) = package
-        .record("charword_table", "VoiceLangDict", npc_id)
+        .record(CHARWORD_TABLE, "VoiceLangDict", npc_id)
         .and_then(|data| data.list("VoiceLangInfoDataDict"))
     else {
         return false;
     };
     languages.records().any(|entry| {
         entry.table("Value").is_some()
-            && entry.enum_name("Key", dtnext_data::enums::VOICE_LANG) == Some(voice_lan)
+            && entry.enum_name("Key", VOICE_LANG) == Some(voice_lan)
     })
 }
 
@@ -185,7 +212,7 @@ pub fn npc_audio_change_lan(
             result: 1,
         });
     };
-    if package.enum_value(dtnext_data::enums::VOICE_LANG, voice_lan).is_none() {
+    if package.enum_value(VOICE_LANG, voice_lan).is_none() {
         return Err(RuleError::bad_request(format!("非法语种：{voice_lan}")));
     }
     if !npc_voice_available(package, char_id, voice_lan) {

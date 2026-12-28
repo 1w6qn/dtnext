@@ -2,6 +2,7 @@ pub use dtnext_data::tables::{REVIEWS_CONTAINER, STORIES_CONTAINER, STORY_REVIEW
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{april_fool, stage_state, window::ActivityPeriod};
+use dtnext_rules_core::activity::story_collection::LEGACY_IDS;
 use dtnext_rules_core::tables::{ACTIVITY_ENUM, HANDBOOK_TABLE};
 use dtnext_rules_core::reward::merge_items;
 use crate::grant::grant_rewards;
@@ -154,14 +155,13 @@ fn review_exchange_available(
     group: &Record<'_>,
     now: i64,
 ) -> bool {
-    if matches!(group_id, "act4d0" | "act6d5" | "act7d5") {
+    if LEGACY_IDS.contains(&group_id) {
         // 原活动的解锁入口是累计进度奖励。战地秘闻的归档日期与原活动余下的领取期重叠。
         return collection_archive_open(group_id, group, now)
             && !crate::story_collection::reward_open(package, group_id, now);
     }
     review_group_available(state, package, group_id, group, now)
 }
-
 
 // 密录没有 RequiredStages，资格由 addonStory/unlock 记录证明。
 fn character_story_unlocked(
@@ -360,16 +360,10 @@ pub(crate) fn settle_template_collection_archives(
 
 fn settle_archive_rewards(
     state: &mut PlayerState, package: &Package, now: i64, id: &str,
-) -> RuleResult<(usize, usize)> {
+) -> RuleResult<(usize, usize, Vec<Value>)> {
     let groups = usize::from(!reward_group(state, Some(package), now, id)?.is_empty());
-    let trials = some_or!(trial_group(package, id).and_then(|row| row.list("RewardList")), return Ok((groups, 0)));
-    let configured: Vec<_> = trials.records().filter_map(|row| row.str("TrialRewardId"))
-        .map(str::to_owned).collect();
-    let claimed = |current: &mut PlayerState| current.get(&["storyreview", "groups", id, "trailRewards"])
-        .map_or(0, |value| value.array_items().len());
-    let before = claimed(state);
-    trail_reward(state, Some(package), now, id, &configured)?;
-    Ok((groups, claimed(state).saturating_sub(before)))
+    let (trials, outcome) = collect_trail_rewards(state, Some(package), now, id, Selection::All)?;
+    Ok((groups, trials, outcome.push_messages))
 }
 
 pub(crate) fn settle_open_archive_rewards(
@@ -378,7 +372,8 @@ pub(crate) fn settle_open_archive_rewards(
     let mut groups = 0;
     let mut trials = 0;
     for id in state.object_keys(&["storyreview", "groups"]).unwrap_or_default() {
-        let (group_count, trial_count) = settle_archive_rewards(state, package, now, &id)?;
+        let (group_count, trial_count, messages) = settle_archive_rewards(state, package, now, &id)?;
+        crate::system_push::enqueue_messages(state, messages)?;
         groups += group_count;
         trials += trial_count;
     }
@@ -405,7 +400,7 @@ fn settle_story_medals(
     group: &str,
 ) -> RuleResult {
     let medals = crate::medal_progress::settle_story_group_medals(state, package, now, group)?;
-    crate::system_push::enqueue_medals(state, medals.finished_ids)
+    medals.enqueue(state)
 }
 
 pub(crate) fn unlock_collection_story(
@@ -651,24 +646,31 @@ pub fn trail_reward(
     group_id: &str,
     reward_ids: &[String],
 ) -> RuleResult<RestoreRewardOutcome> {
-    let package = some_or!(package, return Ok(RestoreRewardOutcome::default()));
-    let trial = some_or!(trial_group(package, group_id), return Ok(RestoreRewardOutcome::default()));
+    collect_trail_rewards(state, package, now, group_id, Selection::List(reward_ids))
+        .map(|(_, outcome)| outcome)
+}
+
+fn collect_trail_rewards(
+    state: &mut PlayerState, package: Option<&Package>, now: i64, group_id: &str, selection: Selection<'_>,
+) -> RuleResult<(usize, RestoreRewardOutcome)> {
+    let package = some_or!(package, return Ok(Default::default()));
+    let trial = some_or!(trial_group(package, group_id), return Ok(Default::default()));
     if trial.require_i64("RewardStartTime")? > now {
-        return Ok(RestoreRewardOutcome::default());
+        return Ok(Default::default());
     }
-    let reward_defs = some_or!(trial.list("RewardList"), return Ok(RestoreRewardOutcome::default()));
+    let reward_defs = some_or!(trial.list("RewardList"), return Ok(Default::default()));
     let Some(definition) = package.story_review(group_id) else {
-        return Ok(RestoreRewardOutcome::default());
+        return Ok(Default::default());
     };
     if !collection_archive_open(group_id, &definition, now) {
-        return Ok(RestoreRewardOutcome::default());
+        return Ok(Default::default());
     }
-    let story_defs = some_or!(definition.list("InfoUnlockDatas"), return Ok(RestoreRewardOutcome::default()));
+    let story_defs = some_or!(definition.list("InfoUnlockDatas"), return Ok(Default::default()));
     let configured: BTreeSet<&str> = (0..story_defs.len())
         .filter_map(|index| story_defs.table(index).and_then(|story| story.str("StoryId")))
         .collect();
     let Some(Value::Object(mut group)) = state.get(&[REVIEW, "groups", group_id]) else {
-        return Ok(RestoreRewardOutcome::default());
+        return Ok(Default::default());
     };
     let mut pending = Vec::new();
     {
@@ -684,7 +686,7 @@ pub fn trail_reward(
             .filter_map(|story| story.field_str("id"))
             .filter(|id| configured.contains(id))
             .collect();
-        let mut selected = Selection::List(reward_ids).select_once();
+        let mut selected = selection.select_once();
         for reward in reward_defs.records() {
             let trial_id = reward.require_str("TrialRewardId")?;
             if claimed.contains(trial_id) || !selected(trial_id) {
@@ -699,7 +701,7 @@ pub fn trail_reward(
             pending.push((trial_id, RewardBundle::from_record(package, item)?));
         }
         if pending.is_empty() {
-            return Ok(RestoreRewardOutcome::default());
+            return Ok(Default::default());
         }
     }
     let claimed = group
@@ -709,23 +711,23 @@ pub fn trail_reward(
         .expect("trial reward records were validated");
     let mut prepared = state.fork();
     let mut outcome = RestoreRewardOutcome::default();
-    let mut settled = false;
+    let mut settled = 0;
     for (id, reward) in pending {
         if let Some(applied) = grant_restore_reward(&mut prepared, package, now, &reward)? {
-            settled = true;
+            settled += 1;
             claimed.push(json!(id));
             merge_items(&mut outcome.items, applied.items);
             outcome.push_messages.extend(applied.push_messages);
         }
     }
-    if settled {
+    if settled > 0 {
         prepared.set_value_with_delta_root(
             &[REVIEW], &["groups", group_id, "trailRewards"], Value::Array(std::mem::take(claimed)),
         )?;
         prepared.record_rule("按已解锁剧情数量领取记录修复奖励");
         *state = prepared;
     }
-    Ok(outcome)
+    Ok((settled, outcome))
 }
 
 fn story_condition_met(

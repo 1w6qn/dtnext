@@ -4,9 +4,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 
-use super::{edition_at, FAVOR_CHARACTERS, ORIGINAL, RERUN};
-use crate::activities::shared::sidestory;
-use dtnext_rules_core::stage::StandardBattleStage;
+use super::{edition_at, FAVOR_CHARACTERS};
 use crate::template_trap::{TrapUnlock, unlock_traps, valid_template_squad};
 
 pub const RETRO: &str = "permanent_sidestory_35_Ratracing_Our_Steps";
@@ -27,45 +25,11 @@ pub(super) fn archive(package: &Package, now: i64) -> Option<Record<'_>> {
         })
 }
 
-pub(crate) fn carry_archive_unlock(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let path = ["retro", "block", RETRO, "open"];
-    if archive(package, now).is_none() || !entry_unlocked(state) || retro::block_open(state, RETRO) {
-        return Ok(());
-    }
-    let participated = state.object_rows(&["dungeon", "stages"])
-        .into_iter().flatten()
-        .any(|(id, stage)| {
-            stage_belongs(id) && stage.get_i64_or_zero("state") >= 1
-                && package.retro_stage(id).is_some()
-        });
-    if participated {
-        state.set_value(&["retro", "block", RETRO, "locked"], json!(false))?;
-        state.set_value(&path, json!(true))?;
-    }
-    Ok(())
-}
-
 crate::activities::shared::sidestory::story_stages! {
-    STAGE_PREFIX, [ORIGINAL, RERUN], sidestory::Archive::TimedStage(RETRO);
+    STAGE_PREFIX, RETRO;
     active: |pkg, now| edition_at(pkg, now, false),
-    entered: entry_unlocked,
-    allowed: |state, _, archived| !archived || retro::block_open(state, RETRO),
     entries: ["act46side_st01", "act46side_ex01", "act46side_s01"],
     favor: FAVOR_CHARACTERS,
-}
-
-pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    STAGES.is_retro(package, stage, now)
-}
-
-pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBattleStage) {
-    if stage_belongs(&stage.stage_id) {
-        if let Some((edition, suffix)) =
-            edition_at(package, now, false).zip(sidestory::edition_suffix(&stage.zone_id, ORIGINAL, RERUN))
-        {
-            stage.zone_id = format!("{edition}{suffix}");
-        }
-    }
 }
 
 pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {

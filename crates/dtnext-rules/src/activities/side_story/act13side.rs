@@ -49,23 +49,9 @@ pub(crate) fn playing(package: &Package, now: i64) -> bool {
     playing_id(package, now).is_some()
 }
 
-pub(crate) fn zone_open(package: &Package, now: i64, stage_id: &str) -> Option<bool> {
-    if !stage_id.starts_with("act13side_") {
-        return None;
-    }
-    let id = activity_id(package, now, true)?;
-    if playing_id(package, now) != Some(id) {
-        return Some(false);
-    }
-    let zone = package
-        .stage(stage_id)?
-        .str("ZoneId")?;
-    let (_, suffix) = zone.split_once('_')?;
-    let zone = format!("{id}_{suffix}");
-    let start = package
-        .zone_valid_info(&zone)?
-        .i64("StartTs")?;
-    Some(now >= start)
+crate::activities::shared::sidestory::story_stages! {
+    "act13side_", "permanent_sidestory_10_Near_Light";
+    active: playing_id,
 }
 
 pub(crate) fn stage_available(
@@ -74,9 +60,8 @@ pub(crate) fn stage_available(
     now: i64,
     stage_id: &str,
 ) -> Option<bool> {
-    let open = zone_open(package, now, stage_id)?;
-    if !open {
-        return Some(false);
+    if !stage_belongs(stage_id) || STAGES.is_retro(package, stage_id, now) {
+        return None;
     }
     let stage = stage_id.strip_suffix("#f#").unwrap_or(stage_id);
     match stage {

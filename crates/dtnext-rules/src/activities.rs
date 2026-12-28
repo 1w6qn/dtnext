@@ -10,6 +10,7 @@ pub(crate) mod shared {
     pub(crate) mod battle;
     pub(crate) mod medals;
     pub(crate) mod stages;
+    pub(crate) mod favor;
     pub(crate) mod currency;
     pub(crate) mod sidestory;
     pub(crate) use sidestory::battle::SingleEditionCurrency;

@@ -720,13 +720,6 @@ pub(crate) fn grant_template_rewards(
             )?;
             let granted = super::grant::grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?;
             items.extend(granted.reward_items);
-        } else if reward.item_type == "NAME_CARD_SKIN" {
-            let valid = package.and_then(|pkg| {
-                dtnext_rules_core::gallery::item_definition(pkg, &reward.item_type, &reward.id)
-            }).is_some();
-            RuleError::internal_if(reward.count != 1 || !valid, "模板商店名片皮肤定义无效")?;
-            super::grant::unlock_name_card_skin(state, &reward.id)?;
-            items.push(json!({"id":reward.id,"type":reward.item_type,"count":1}));
         } else {
             let granted = super::shop_items::grant_rewards(
                 state,

@@ -1,11 +1,7 @@
 use dtnext_rules_core::stage::rank_passed;
 use dtnext_rules_core::some_or;
+use dtnext_rules_core::medal::MedalGoal;
 use super::*;
-
-pub(crate) enum SingleAward {
-    Flag,
-    Progress,
-}
 
 impl MedalEvent {
     pub(crate) fn single_award(
@@ -13,7 +9,7 @@ impl MedalEvent {
         pkg: &Package,
         def: &MedalDef,
         stats: &BattleMedalStats<'_>,
-    ) -> Option<SingleAward> {
+    ) -> Option<MedalGoal> {
         if def.id == "medal_activity_12side_105" && !stats.extra_info.is_object() {
             return None;
         }
@@ -31,11 +27,7 @@ impl MedalEvent {
         if !battle_template_done(def, stats) {
             return None;
         }
-        Some(if battle_template_writes_val(&def.template) || def.id == "medal_activity_19side_08" {
-            SingleAward::Progress
-        } else {
-            SingleAward::Flag
-        })
+        def.goal(pkg)
     }
 }
 
@@ -68,27 +60,6 @@ pub(crate) const BATTLE_MEDAL_TEMPLATES: &[&str] = &[
     "ActVecBreakV2PassStageWithEnemyKilled",
     "ActVecBreakV2PassStageWithSkillUsed",
 ];
-
-// 官服的单场达成章同时存在空 val 和 [[1,1]]，仅对已确认使用后者的模板补写目标。
-fn battle_template_writes_val(template: &str) -> bool {
-    matches!(
-        template,
-        "PassStageWithBossRush"
-            | "PassStageWithTrapSurvived"
-            | "PassStageWithTrapSurvivedLess"
-            | "PassStageWithCutTree"
-            | "PassStageWithActiveLess"
-            | "PassStageWithAtLeast"
-            | "PassStageWithTechTree"
-            | "PassStageWithTower"
-            | "PassStageWithEnemyActiveLess"
-            | "PassStageWithKillSurvive"
-            | "ActivityPassStageWithSimpleTokenCountMore"
-            | "ActVecBreakV2LevelSimpleEventAtLeast"
-            | "ActVecBreakV2PassStageWithEnemyKilled"
-            | "ActVecBreakV2PassStageWithSkillUsed"
-    )
-}
 
 // 前两种模板首参数为活动 ID，另两种为关卡 ID。所属活动和窗口由 record_battle_stats 校验。
 fn activity_flag_done(template: &str, param: &[String], stats: &BattleMedalStats<'_>) -> bool {
@@ -197,20 +168,13 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
             stats.enemy_stats.as_array().is_some_and(|rows| !rows.is_empty())
                 && battle_stats::extra_total(stats.extra_info, "shield_broken") == Some(0)
         }
-        "PassStageKilled" if def.id == "medal_activity_19side_02" => {
-            let ids = some_or!(subject().and_then(|s| s.split_once(';')), return false);
-            let count = crate::act19side::hidden::armor_defeated(
-                stats.enemy_stats, stats.extra_info, stats.char_stats, ids,
-            );
-            meets(Some(count), 3)
-        }
         "PassStageKilledLess" if def.id == "medal_activity_19side_08" => {
             let id = some_or!(subject(), return false);
             crate::act19side::hidden::enemy_encountered(stats.enemy_stats, id)
                 && meets(battle_stats::event_count(stats.extra_info, stats.enemy_stats, id, "killed"), 3)
         }
         "PassStageKilled" | "PassStageKilledLess" => {
-            meets(subject().and_then(|ids| enemy_defeats(stats.enemy_stats, ids)), 3)
+            meets(subject().and_then(|ids| unit_defeats(stats, ids)), 3)
         }
         "PassStageWithSimpleCountMore" | "PassStageWithSimpleCountLess" => {
             let (ids, name) = some_or!(subject().zip(event()), return false);

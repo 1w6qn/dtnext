@@ -1,9 +1,10 @@
 // 加载时只修复已登记的结构和引用。原值保存在 dnExt.saveRepair.originals，未知字段与合法空值保留。
 
 mod references;
+pub(crate) use references::repaired_skill_index;
 
 use std::sync::OnceLock;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use dtnext_rules_core::character::{clear_skill_training, ProfileRef, ProfileSlot, AMIYA};
 use dtnext_rules_core::prelude::*;
 use dtnext_state::{STANDARD_SQUAD_COUNT, STANDARD_SQUAD_SLOTS, standard_squads};
@@ -13,7 +14,8 @@ const DEFAULTS: &str = r#"{
   "status": {
     "nickName":"Doctor", "nickNumber":"0001", "level":1, "exp":0,
     "socialPoint":0, "gachaTicket":0, "tenGachaTicket":0, "instantFinishTicket":0,
-    "hggShard":0, "lggShard":0, "recruitLicense":0, "buyApRemainTimes":0,
+    "hggShard":0, "lggShard":0, "classicShard":0, "classicGachaTicket":0,
+    "classicTenGachaTicket":0, "recruitLicense":0, "buyApRemainTimes":0,
     "ap":0, "androidDiamond":0, "iosDiamond":0, "diamondShard":0,
     "gold":0, "practiceTicket":0, "lastRefreshTs":0, "lastApAddTime":0,
     "registerTs":0, "lastOnlineTs":0, "resume":"", "flags":{}
@@ -29,7 +31,6 @@ const DEFAULTS: &str = r#"{
   "dexNav":{"character":{},"formula":{},"enemy":{"enemies":{},"stage":{}}}
 }"#;
 
-/// 一个冻结的修复结果；重放直接应用 patch，不依赖更新后的内容表或修复算法。
 pub struct RepairPlan {
     pub partitions: Map<String, Value>,
     pub paths: Vec<String>,
@@ -38,12 +39,6 @@ pub struct RepairPlan {
 impl RepairPlan {
     pub fn is_empty(&self) -> bool {
         self.partitions.is_empty()
-    }
-
-    pub fn payload(&self) -> Result<Vec<u8>> {
-        Ok(serde_json::to_vec(
-            &json!({"version":1,"partitions":self.partitions}),
-        )?)
     }
 
     pub fn apply(&self, state: &mut PlayerState) -> Result<()> {
@@ -350,8 +345,12 @@ fn repair_home(root: &mut Map<String, Value>, package: &Package) -> Result<()> {
             let Some(section) = root.get_mut(part).and_then(Value::as_object_mut) else { continue };
             if section.get("selected").and_then(Value::as_str) != Some(placeholder) { continue; }
             normalize(section.entry(assets).or_insert_with(|| json!({})), &json!({}));
-            section.get_mut(assets).and_then(Value::as_object_mut).unwrap().entry(default.to_owned())
-                .or_insert_with(|| json!({"unlock": unlock}));
+            let entry = &mut section.get_mut(assets).unwrap()[default];
+            normalize(entry, &json!({}));
+            if entry["unlock"].i64_or_zero() <= 0 {
+                entry.as_object_mut().unwrap().remove("conditions");
+                entry["unlock"] = json!(unlock);
+            }
             section.insert("selected".into(), json!(default));
         }
     }
@@ -379,6 +378,33 @@ fn read_snapshot(state: &mut PlayerState) -> Result<Value> {
     // Full saves contain floating-point state. Decode once with the canonical serde
     // reader rather than constructing a SIMD tape that must then fall back for floats.
     serde_json::from_slice(&state.storage_bytes()).context("decode player for repair")
+}
+
+pub fn reconcile_import(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    uid: &str,
+    official_capture: Option<i64>,
+) -> Result<()> {
+    let has_tickets = state.get_i64(&["status", dtnext_state::WalletCurrency::PracticeTicket.status_field()]).is_some();
+    prepare(state, package, uid)?.apply(state)?;
+    crate::rlv2::sync_private_records(state)?;
+    let last = dtnext_rules_core::mission::last_refresh_ts(state);
+    if last > 0 {
+        let day = crate::reset::game_day_key(last);
+        crate::reset::record_import_day(state, day)?;
+        if has_tickets {
+            dtnext_rules_core::item::practice::record_imported_day(state, day)?;
+        }
+    }
+    if let Some((pkg, at)) = package.zip(official_capture) {
+        dtnext_rules_core::item::record_imported_ap_period(state, pkg)?;
+        dtnext_rules_core::backflow::resume_period(state, pkg, at)?;
+    }
+    if let Some((pkg, at)) = package.zip(official_capture.or((last > 0).then_some(last))) {
+        crate::open_server::v3::reconcile_imported_progress(state, pkg, at)?;
+    }
+    Ok(())
 }
 
 pub fn prepare(
@@ -472,7 +498,7 @@ fn plan(
             .and_then(|text| text.trim().parse::<i64>().ok()).filter(|&ap| ap > 0);
         let authored = || {
             let (package, level) = package.zip(status.get("level").and_then(Value::as_i64))?;
-            dtnext_rules_core::gamedata::player_levels(package).as_ref().as_ref()?.ap(level)
+            dtnext_rules_core::gamedata::player_levels(package).as_ref().as_ref()?.max_ap(level)
         };
         if let Some(ap) = stored_numeric.or_else(authored) {
             status.insert("maxAp".into(), json!(ap));
@@ -583,19 +609,4 @@ fn plan(
     let mut partitions = std::mem::take(root);
     partitions.retain(|key, value| key != "dnExt" || before.get(key) != Some(value));
     Ok(RepairPlan { partitions, paths })
-}
-
-/// 在加载候选态中重放；调用方必须传播错误，拒绝发布未恢复的玩家。
-pub fn replay(state: &mut PlayerState, payload: &[u8]) -> Result<()> {
-    let value: Value = dtnext_json::from_slice(payload)?;
-    if value.field_i64("version") != Some(1) {
-        bail!("unsupported save repair version");
-    }
-    let partitions = value.field_object("partitions")
-        .context("missing save repair partitions")?;
-    for (key, value) in partitions {
-        // 单个顶层键路径始终非空，不经过损坏子树的惰性解析；保留其它重放脏位。
-        state.restore_partition(key, value.clone())?;
-    }
-    Ok(())
 }

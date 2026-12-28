@@ -147,7 +147,11 @@ impl<Id: AsRef<str>> ProfileSlot<Id> {
         self.write(state, inst, "defaultSkillIndex", index.into())
     }
 
-    pub fn select_equip(&self, state: &mut PlayerState, inst: i64, id: &str) -> RuleResult<bool> {
+    pub fn set_skills(&self, state: &mut PlayerState, inst: i64, skills: Vec<Value>) -> RuleResult<bool> {
+        self.write(state, inst, "skills", Value::Array(skills))
+    }
+
+    pub fn select_equip(&self, state: &mut PlayerState, inst: i64, id: Option<&str>) -> RuleResult<bool> {
         self.write(state, inst, "currentEquip", id.into())
     }
 
@@ -189,6 +193,6 @@ impl SkillEdit {
     }
 
     pub fn save(self, state: &mut PlayerState, inst: i64) -> RuleResult<bool> {
-        self.slot.write(state, inst, "skills", Value::Array(self.skills))
+        self.slot.set_skills(state, inst, self.skills)
     }
 }

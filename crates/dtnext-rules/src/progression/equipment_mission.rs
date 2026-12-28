@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::battle_stats::char_counter;
-use dtnext_rules_core::character::{char_row, character_rarity, record_profession};
+use dtnext_rules_core::character::{char_row, character_rarity, record_profession, ProfileRow};
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
+use dtnext_state::ObjectRow;
 use super::mission_progress::operator_profiles;
 
 const MISSION_CONTAINER: &str = "MissionList";
@@ -30,8 +31,21 @@ struct MissionDef {
     id: String,
     equip_id: String,
     owner: String,
-    show_phase: i64,
+    show_grade: (i64, i64),
     goal: MissionGoal,
+}
+
+impl MissionDef {
+    fn active(&self, row: ObjectRow<'_>, profile: &ProfileRow<'_>) -> bool {
+        let grade = (row.get_i64_or_zero("evolvePhase"), row.get_i64_or_zero("level"));
+        grade >= self.show_grade
+            && self.owner == profile.base_id.as_ref()
+            && profile.data.member("equip")
+                .and_then(|equips| equips.member(&self.equip_id))
+                .is_none_or(|equip| {
+                    equip.get_i64("locked") != Some(0) && equip.get_bool("locked") != Some(false)
+                })
+    }
 }
 
 #[derive(Default)]
@@ -63,7 +77,7 @@ fn mission_index(package: &Package) -> RuleResult<Arc<MissionIndex>> {
                 id,
                 equip_id: equip_id.to_owned(),
                 owner: owner.to_owned(),
-                show_phase: equip.require_enum_value("ShowEvolvePhase")?,
+                show_grade: (equip.require_enum_value("ShowEvolvePhase")?, equip.require_i64("ShowLevel")?),
                 goal,
             });
         }
@@ -613,14 +627,11 @@ pub fn seed_owned_missions(state: &mut PlayerState, package: &Package) -> RuleRe
     let index = mission_index(package)?;
     let mut visible = vec![false; index.defs.len()];
     for (_, row) in rows {
-        let phase = row.get_i64_or_zero("evolvePhase");
         for profile in operator_profiles(row) {
             let Some(indices) = index.by_char.get(profile.id()) else { continue };
             for &i in indices {
                 let def = &index.defs[i];
-                if !visible[i] && phase >= def.show_phase && def.owner == profile.base_id.as_ref() {
-                    visible[i] = !profile_unlocked(&profile.data, &def.equip_id);
-                }
+                visible[i] |= def.active(row, &profile);
             }
         }
     }
@@ -645,17 +656,6 @@ pub fn seed_owned_missions(state: &mut PlayerState, package: &Package) -> RuleRe
     let count = advances.len();
     apply_advances(state, &advances)?;
     Ok(count)
-}
-
-fn profile_unlocked(profile: &dtnext_state::ObjectRow<'_>, equip_id: &str) -> bool {
-    profile.member("equip").and_then(|equips| equips.member(equip_id)?.get_i64("locked")) == Some(0)
-}
-
-// 官服存档不保留已解锁模组的任务，不能在同步或战斗时重新补入。
-fn equip_unlocked(state: &mut PlayerState, inst: i64, equip_id: &str) -> bool {
-    char_row(state, inst).is_some_and(|row| {
-        operator_profiles(row).any(|profile| profile_unlocked(&profile.data, equip_id))
-    })
 }
 
 pub fn record_battle_progress(
@@ -683,7 +683,9 @@ pub fn record_battle_progress(
             let def = &index.defs[*idx];
             let (current, saved_target, _) = saved_mission(state, &def.id);
             let target = saved_target.max(def.goal.target());
-            if current >= target || equip_unlocked(state, *inst, &def.equip_id) {
+            if current >= target || !char_row(state, *inst).is_some_and(|row| {
+                ProfileRow::for_selection(row, char_id).is_some_and(|profile| def.active(row, &profile))
+            }) {
                 continue;
             }
             let Some(next) = def.goal.next_progress(package, &ctx, &stats, char_id, current, target) else {

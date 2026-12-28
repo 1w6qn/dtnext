@@ -202,9 +202,9 @@ pub(crate) struct Batch {
 }
 
 impl<K: Into<String> + AsRef<str>, R> Reached<K, R> {
-    pub fn prepare<I: IntoIterator<Item = RewardBundle>, T: PartialEq<str>>(
+    pub fn prepare<I: IntoIterator<Item = RewardBundle>>(
         self,
-        got: &[T],
+        got: &[String],
         mut resolve: impl FnMut(&str, R) -> RuleResult<I>,
     ) -> RuleResult<Batch> {
         Batch::collect(self.0.into_iter().map(Ok), got, |key, row| {
@@ -214,7 +214,7 @@ impl<K: Into<String> + AsRef<str>, R> Reached<K, R> {
 }
 
 impl<K: Into<String> + AsRef<str>> Reached<K, RewardBundle> {
-    pub fn direct(self, got: &[impl PartialEq<str>]) -> RuleResult<Batch> {
+    pub fn direct(self, got: &[String]) -> RuleResult<Batch> {
         self.prepare(got, |_, reward| Ok([reward]))
     }
 }
@@ -241,21 +241,14 @@ pub(crate) fn claimed(state: &mut PlayerState, path: &[&str]) -> serde_json::Res
         .map(Option::unwrap_or_default)
 }
 
-pub(crate) fn claimed_values(state: &mut PlayerState, path: &[&str]) -> Vec<Value> {
-    match state.get(path) {
-        Some(Value::Array(got)) => got,
-        _ => Vec::new(),
-    }
-}
-
 #[track_caller]
-pub(crate) fn append_claimed<T: From<String> + serde::Serialize>(
+pub(crate) fn append_claimed(
     state: &mut PlayerState,
     path: &[&str],
-    mut got: Vec<T>,
+    mut got: Vec<String>,
     ids: impl IntoIterator<Item = String>,
 ) -> RuleResult {
-    got.extend(ids.into_iter().map(T::from));
+    got.extend(ids);
     state.set_value(path, json!(got))?;
     Ok(())
 }
@@ -310,13 +303,13 @@ impl Batch {
     }
 
     #[track_caller]
-    pub fn grant_recorded<T: From<String> + serde::Serialize>(
+    pub fn grant_recorded(
         mut self,
         state: &mut PlayerState,
         package: &Package,
         now: i64,
         path: &[&str],
-        got: Vec<T>,
+        got: Vec<String>,
         medals: Medals<'_>,
     ) -> RuleResult<Claim> {
         if let ["activity", _, edition, ..] = path {
@@ -328,13 +321,13 @@ impl Batch {
 }
 
 impl Claim {
-    pub(crate) fn record<T: From<String> + serde::Serialize>(
+    pub(crate) fn record(
         mut self,
         state: &mut PlayerState,
         package: &Package,
         now: i64,
         path: &[&str],
-        got: Vec<T>,
+        got: Vec<String>,
         medals: Medals<'_>,
     ) -> RuleResult<Self> {
         if self.milestones.is_empty() {

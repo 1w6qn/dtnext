@@ -85,6 +85,7 @@ pub(in crate::rlv2) fn after_action(
     let revealed = super::super::portal::reveal_walkable_from_cursor(state, current, &player["cursor"]);
     let map_changed = cache || !revealed.is_empty();
     if !revealed.is_empty() {
+        scrap::on_nodes_revealed(current, revealed.len() as i64)?;
         let zone = player["cursor"]["zone"].i64_or_zero();
         super::super::rogue_6_bands::on_zone_revealed(state, pkg, current, player, zone, &current["map"])?;
         pushes.push(push::node_change(revealed));
@@ -485,6 +486,11 @@ pub(in crate::rlv2) fn enter_floor(
     }
     let module = current.get_mut("module").or_internal("黑流树海模块缺失")?;
     module["weather"] = json!(weather);
+    for (key, kind) in [("currentMain", "main"), ("currentSub", "sub")] {
+        if let Some(id) = module["weather"][key].as_str().filter(|id| !id.is_empty()) {
+            super::super::settle::note_discovery(state, kind, id)?;
+        }
+    }
     let start = layout.start;
     let projected: Map<String, Value> = nodes
         .iter()
@@ -669,6 +675,7 @@ pub(in crate::rlv2) fn scrap_sale_value(pkg: &Package, current: &Value, value: i
 }
 
 pub(in crate::rlv2) fn weather_move<'a>(
+    state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
     player: &mut Value,
@@ -680,7 +687,8 @@ pub(in crate::rlv2) fn weather_move<'a>(
         .any(|buff| buff.key == "ban_buff"
             && buff.text("buff_key").as_deref() == Some("immediate_cost_on_weather_step"));
     let impact = weather.advance_route(pkg, route, ignores);
-    impact.apply_to_property(&mut player["property"]);
+    let hp_lost = impact.apply_to_property(&mut player["property"]);
+    collection::nonbattle_hp_loss(state, THEME, hp_lost);
     scrap::appreciate_natural(pkg, current, impact.natural_scrap_value_gain)?;
     current["module"]["weather"] = json!(weather);
     Ok(())

@@ -17,6 +17,10 @@ pub const AMIYA: &str = "char_002_amiya";
 pub const AMIYA_GUARD: &str = "char_1001_amiya2";
 const AMIYA_MEDIC: &str = "char_1037_amiya3";
 
+pub fn skill_unlocked(skill: &Value) -> bool {
+    skill.field_i64("unlock") == Some(1) || skill.field_bool("unlock") == Some(true)
+}
+
 pub fn base_char_id(id: &str) -> &str {
     match id {
         AMIYA_GUARD | AMIYA_MEDIC => AMIYA,
@@ -232,19 +236,12 @@ pub fn initial_template_profile(
     } else {
         patch_default_skin(package, base, template)?
     };
-    let mut equips = Map::new();
-    let mut modules = crate::equipment::char_equips(package, base);
-    modules.sort_by(|left, right| left.id.cmp(&right.id));
-    for info in modules {
-        if info.template_id != template {
-            continue;
-        }
-        let visible = phase >= info.show_phase;
-        let locked = !visible || !info.free_unlock();
-        equips.insert(info.id, json!({
-            "hide": i64::from(!visible), "locked": i64::from(locked), "level": 1,
-        }));
-    }
+    let source = (template == base).then_some(char);
+    let (equips, selected_equip) = crate::equipment::reconcile_profile(
+        &crate::equipment::char_equips(package, base), template, phase,
+        source.and_then(|operator| operator.field_object("equip")),
+        source.and_then(|operator| operator.field_str("currentEquip")),
+    );
     // 基础职业从旧本体迁入时只保留本体已有的对应数据，不丢专精和装备进度。
     if template == base {
         if let Some(existing) = char.field_array("skills") {
@@ -262,32 +259,18 @@ pub fn initial_template_profile(
                 skin_id = existing.to_string();
             }
         }
-        if let Some(existing) = char.field_object("equip") {
-            for (id, value) in existing {
-                if equips.contains_key(id) {
-                    equips.insert(id.clone(), value.clone());
-                }
-            }
-        }
     }
     let mut default_skill = initial_skills.iter()
-        .position(|skill| skill.field_i64("unlock") == Some(1))
+        .position(skill_unlocked)
         .map(|index| index as i64).unwrap_or(-1);
     if template == base {
         if let Some(saved) = char.field_i64("defaultSkillIndex").filter(|index| *index >= 0) {
             if initial_skills.get(saved as usize)
-                .is_some_and(|skill| skill.field_i64("unlock") == Some(1)) {
+                .is_some_and(skill_unlocked) {
                 default_skill = saved;
             }
         }
     }
-    let selected_equip = if template == base {
-        char.field_str("currentEquip")
-            .filter(|id| equips.get(*id).is_some_and(|value| value.field_i64("locked") == Some(0)))
-            .map(str::to_string)
-    } else { None }.or_else(|| equips.iter()
-        .find(|(_, value)| value.field_i64("locked") == Some(0))
-        .map(|(id, _)| id.clone()));
     Some(Map::from_iter([
         ("skinId".into(), Value::String(skin_id)),
         ("defaultSkillIndex".into(), Value::from(default_skill)),
@@ -297,7 +280,15 @@ pub fn initial_template_profile(
     ]))
 }
 
-/// 2.7.71 中仅阿米娅有升变条件，近卫和医疗分别要求 main_08-16 和 main_14-20 达到 PASS(2)。
+pub fn template_available(state: &mut PlayerState, package: &Package, base: &str, target: &str) -> bool {
+    if target == base {
+        return true;
+    }
+    let templates = package.patch_info(base).and_then(|patch| patch.list("TmplIds"));
+    dtnext_data::record::strings(templates).any(|id| id == target)
+        && template_unlocked(state, package, target)
+}
+
 pub fn template_unlocked(
     state: &mut PlayerState,
     package: &Package,

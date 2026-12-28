@@ -16,7 +16,6 @@ use super::{
 use catalog::{active_season_shop, check_group, check_window, Catalog};
 pub use ledger::sync_permanent_balance;
 use ledger::{season_balance_path, stored_balance, Ledger};
-use rewards::grant_rewards;
 pub(crate) use terminal::settle_authored_terminal_themes;
 
 const ROOT: &str = "autochessPerm";
@@ -68,7 +67,7 @@ pub fn execute(
             let price = purchase.price;
             let coin_used = ledger.cost_after_purchase(coin, price)?;
             state.try_update(|next| {
-                let items = grant_rewards(next, package, data, now, &[purchase.reward])?;
+                let items = crate::template_shop::grant_template_rewards(next, Some(package), now, &[purchase.reward])?;
                 ledger.record_spend(coin - price, coin_used);
                 ledger.save(next, &catalog)?;
                 if let Some(wallet) = charged_wallet {
@@ -84,7 +83,10 @@ pub fn execute(
                 Ok(json!({"itemList": items, "pushMessage": []}))
             })
         }
-        "recvAccumulativePrize" => ledger.claim_prizes(state, package, data, now, &catalog),
+        "recvAccumulativePrize" => {
+            RuleError::reject_if(permanent, "卫戍常驻商店没有累计消费奖励")?;
+            ledger.claim_prizes(state, package, now, &catalog)
+        }
         _ => Err(RuleError::bad_request("未知卫戍商店操作")),
     }
 }

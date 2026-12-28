@@ -71,12 +71,10 @@ pub(super) async fn send_invite(
     if !state.social.read(|social| social.has_friend(uid, target)) {
         return Ok(3);
     }
-    let Some(team_id) = state.multiplay_v3.room_for_invite(uid, activity) else {
-        return Ok(3);
+    let team_id = match state.multiplay_v3.room_for_invite(uid, activity, target) {
+        Ok(team) => team,
+        Err(code) => return Ok(code),
     };
-    if state.multiplay_v3.room_presence(target, activity).is_some() {
-        return Ok(2);
-    }
     let args = json!({"activityId": activity, "fromUid": uid, "teamId": team_id});
     #[derive(serde::Deserialize)]
     struct InviteReply {
@@ -99,9 +97,8 @@ pub(super) async fn process_invite(
     let uid = ctx.uid.as_str();
     let team_id = if operate == 1
         && state.social.read(|social| social.has_friend(uid, from_uid))
-        && state.multiplay_v3.room_presence(uid, activity).is_none()
     {
-        state.multiplay_v3.room_for_invite(from_uid, activity)
+        state.multiplay_v3.room_for_invite(from_uid, activity, uid).ok()
     } else {
         None
     };

@@ -11,8 +11,6 @@ pub(super) use shelf::build_shop_content;
 
 #[derive(Clone,Copy)]
 enum ShelfDiscount { Entrance, None, Travel, Named }
-#[derive(Clone,Copy)]
-enum ShelfArchive { LegacyRarity, Conditions, None }
 type QuoteOffer=fn(&Package,&Record<'_>,&Value,&Value,&str,&str,bool)->RuleResult<Option<i64>>;
 type TradeBonus=fn(&mut PlayerState,&crate::Context<'_>,&Record<'_>,&mut Value,&mut Value,i64)->RuleResult;
 type RepriceShelf=fn(&Package,&Record<'_>,&Value,&mut [Value],&str,bool);
@@ -21,18 +19,27 @@ type RepriceShelf=fn(&Package,&Record<'_>,&Value,&mut [Value],&str,bool);
 type PurchaseReceipt=fn(&mut PlayerState,&crate::Context<'_>,&Record<'_>,&mut Value,&mut Value,&mut Value,&str,i64)->RuleResult;
 type EndVisit=fn(&mut PlayerState,&mut Value,&str)->RuleResult;
 type PostAction=fn(&mut PlayerState,&crate::Context<'_>,i64,&mut Value,&mut Value,&mut Vec<Value>)->RuleResult<bool>;
-type RelicSource=fn(&mut PlayerState,&Package,&Record<'_>,&Value)->Vec<String>;
-type StockTier=fn(&Package,&Value,&ShelfRules,&mut SeededRng,&mut Vec<(String,i64)>,&std::collections::BTreeSet<&str>,bool,Option<&RunPoolConfig>)->RuleResult;
+type StockTier=fn(&Package,&ShelfRules,&mut SeededRng,&mut Vec<(String,i64)>,&std::collections::BTreeSet<&str>,bool,Option<&RunPoolConfig>)->RuleResult;
+
+// PRTS《想象实体图鉴》标注这些藏品仅在加深后刷新才有机会售卖。
+fn graded_shop_relic(id: &str, rare_refresh: bool) -> bool {
+    match id.strip_prefix("rogue_4_relic_") {
+        Some("legacy_14" | "legacy_23" | "legacy_44" | "legacy_94" | "legacy_142"
+            | "legacy_144" | "legacy_145" | "legacy_146" | "fight_2" | "fight_22") => rare_refresh,
+        _ => true,
+    }
+}
 
 fn draw_tiered_relic(
-    pkg:&Package,current:&Value,rules:&ShelfRules,rng:&mut SeededRng,specs:&mut Vec<(String,i64)>,
+    pkg:&Package,rules:&ShelfRules,rng:&mut SeededRng,specs:&mut Vec<(String,i64)>,
     locked:&std::collections::BTreeSet<&str>,rare_refresh:bool,pool_config:Option<&RunPoolConfig>,
 )->RuleResult {
     let mut rarity=super::rogue_4_weights::shop_relic_tier(pkg,rng)?;
     if rare_refresh {rarity=rarity.max(super::rogue_4_weights::shop_relic_tier(pkg,rng)?);}
     for tier in std::iter::once(rarity).chain(rules.rogue_4_repeat_tiers.iter().copied()) {
-        let candidates=super::rogue_4_mechanics::relic_candidates(pkg,current,tier..=tier).unwrap_or_default();
-        let available=candidates.into_iter().filter(|id|!locked.contains(*id)&&specs.iter().all(|(selected,_)|selected!=id))
+        let candidates=super::rogue_4_mechanics::relic_candidates(pkg,locked,tier..=tier)?;
+        let available=candidates.into_iter().filter(|id|graded_shop_relic(id, rare_refresh)
+            && specs.iter().all(|(selected,_)|selected!=id))
             .map(str::to_owned).collect::<Vec<_>>();
         if let Some(i)=pool_index(rng,&available,pool_config,PoolKind::ItemRelic) {
             specs.push((available[i].clone(),tier*rules.rarity_price_step));
@@ -189,7 +196,6 @@ const SKY_MARKET:RegionalMarket=RegionalMarket {
 #[derive(Clone,Copy)]
 pub(in crate::rlv2) struct MerchantRules {
     discount:ShelfDiscount,
-    archive:ShelfArchive,
     dice_refresh:bool,
     initial_job_subset:bool,
     individual_regions:bool,
@@ -208,7 +214,6 @@ pub(in crate::rlv2) struct MerchantRules {
     loyalty_purchase:Option<PurchaseReceipt>,
     close_visit:Option<EndVisit>,
     finish_venue:Option<PostAction>,
-    archive_stock:Option<RelicSource>,
     graded_fill:Option<StockTier>,
     fragment_stock:Option<for<'a> fn(&'a Package,&mut SeededRng)->Option<(&'a str,i64)>>,
     supplement:Option<ExtendStock>,
@@ -216,23 +221,22 @@ pub(in crate::rlv2) struct MerchantRules {
     finish_stock:Option<fn(StockView<'_,'_>,&mut Value)->RuleResult>,
 }
 const ORDINARY_SHOP:MerchantRules=MerchantRules {
-    discount:ShelfDiscount::Entrance,archive:ShelfArchive::Conditions,
+    discount:ShelfDiscount::Entrance,
     dice_refresh:false,initial_job_subset:false,individual_regions:false,graded_collection:false,
     copper_extensions:false,grid_merchant:false,rarity_price:false,double_ticket_price:false,temporary_ticket:None,
     refresh_limit:|_,_,_,_,_|Ok(0),
     quote_offer:posted_quote,trade_bonus:None,reprice:None,portal_item:None,regional_market:None,
-    loyalty_purchase:None,close_visit:None,finish_venue:None,archive_stock:None,graded_fill:None,
+    loyalty_purchase:None,close_visit:None,finish_venue:None,graded_fill:None,
     fragment_stock:None,supplement:None,present_stock:None,finish_stock:None,
 };
 pub(in crate::rlv2) const SHOP_1:MerchantRules=MerchantRules {
-    archive:ShelfArchive::LegacyRarity,initial_job_subset:true,
+    initial_job_subset:true,rarity_price:true,
     loyalty_purchase:Some(|s,p,d,c,u,h,e,n|super::rogue_1_battle::shop_purchase(s,p,d,c,u,h,e,n)),
     close_visit:Some(super::rogue_1_battle::leave_shop),..ORDINARY_SHOP
 };
 pub(in crate::rlv2) const SHOP_2:MerchantRules=MerchantRules {
-    discount:ShelfDiscount::None,archive:ShelfArchive::None,dice_refresh:true,initial_job_subset:true,
+    discount:ShelfDiscount::None,dice_refresh:true,initial_job_subset:true,
     rarity_price:true,double_ticket_price:true,refresh_limit:|_,_,_,_,_|Ok(1),reprice:Some(reprice_light_offer),
-    archive_stock:Some(|s,p,d,c|super::rogue_2_archive::pool(s,p,d,c,"relic").into_iter().collect()),
     present_stock:Some(present_investment_prices),..ORDINARY_SHOP
 };
 pub(in crate::rlv2) const SHOP_3:MerchantRules=MerchantRules {
@@ -263,9 +267,8 @@ pub(in crate::rlv2) const SHOP_5:MerchantRules=MerchantRules {
     present_stock:Some(present_copper_prices),finish_stock:Some(finish_copper_stock),..ORDINARY_SHOP
 };
 pub(in crate::rlv2) const SHOP_6:MerchantRules=MerchantRules {
-    grid_merchant:true,discount:ShelfDiscount::None,archive:ShelfArchive::None,
+    grid_merchant:true,discount:ShelfDiscount::None,
     rarity_price:true,double_ticket_price:true,
-    archive_stock:Some(|state,_,detail,current|relics::random_pool(state,detail,current)),
     refresh_limit:|state,pkg,_,theme,_|{
         Ok(if native_growth::run(state,pkg,theme,Growth::MerchantRefresh)>0 {
             super::mercenary::hiring_terms(pkg)?.refresh_limit
@@ -287,18 +290,6 @@ impl MerchantRules {
         }
     }
 
-    fn is_locked(self,archive:&Value,id:&str,item:Record<'_>)->bool {
-        match self.archive {
-            ShelfArchive::None=>false,
-            ShelfArchive::LegacyRarity=>!super::rogue_1_battle::relic_unlocked(
-                    archive[id]["state"].as_i64(),item.str("UnlockCondDesc"))
-                || !matches!(item.enum_value("Rarity"), Some(2..=4)),
-            ShelfArchive::Conditions=>item.i64("Type")==Some(9)
-                && super::rogue_4_mechanics::relic_upgrade(id).is_none()
-                && item.str("UnlockCondDesc").is_some_and(|desc|!desc.trim().is_empty())
-                && archive[id]["state"].i64_or_zero()<1,
-        }
-    }
 }
 
 fn posted_quote(
@@ -533,7 +524,6 @@ fn supplement_copper_stock(stock:ExtraStock<'_,'_>,specs:&mut Vec<(String,i64)>,
         if fixed_candle {
             let candidates: Vec<_> = discs.into_iter()
                 .filter(|id| !locked.contains(id.as_str())
-                    && !has_relic(current, id)
                     && detail.dict_record("Items", id).is_some())
                 .collect();
             if let Some(i) = pool_index(rng, &candidates, pool_config, PoolKind::ItemRelic) {
@@ -555,7 +545,7 @@ fn supplement_copper_stock(stock:ExtraStock<'_,'_>,specs:&mut Vec<(String,i64)>,
             specs.push((rules.rogue_5_candle.clone(), rules.relic_price));
         }
         let roll = super::random::keyed(state, current, "shop-copper", &format!("{zone}|{event_index}|{refresh_generation}"));
-        if let Some(coin) = super::rogue_5_copper::stock_coin(detail, roll, false) {
+        if let Some(coin) = super::rogue_5_copper::stock_coin(pkg, current, roll, false) {
             specs.push(coin);
         }
     }

@@ -2,13 +2,30 @@ use dtnext_rules_core::prelude::*;
 
 use super::{Grant, GrantOrigin, RunRewards};
 use crate::rlv2::{
-    add_active_tool, collection, consumable_add, count_exploration_item,
+    add_active_tool, collection, count_exploration_item,
     economy::locked_chest_quote,
     gain_exploration_relic, gain_recruit_ticket, monthly,
     recruit::{self, TicketEffect},
-    rogue_1_battle, rogue_2_combat, rogue_2_modes, rogue_2_progress, rogue_6_relic_archive,
-    roguelike_item_type, run_counter_add,
+    rogue_2_combat, rogue_2_modes,
+    roguelike_item_type,
 };
+
+fn record_collection(
+    state: &mut PlayerState,
+    branch: &str,
+    list: &str,
+    id: &str,
+) -> RuleResult<usize> {
+    crate::rlv2::settle::note_discovery(state, branch, id)?;
+    let path = ["rlv2", "run", list];
+    let mut ids = crate::ext::ext_get(state, &path)
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default();
+    ids.push(json!(id));
+    let len = ids.len();
+    crate::ext::ext_set(state, &path, Value::Array(ids))?;
+    Ok(len)
+}
 
 impl Grant<'_, '_> {
     pub(super) fn open_chest(&mut self, actual: Option<&str>) -> RuleResult {
@@ -92,72 +109,13 @@ impl Grant<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn active_tool(&mut self, id: &str, count: i64) -> RuleResult {
-        let RunRewards {
-            pkg, theme, now, ..
-        } = self.run;
-        match theme {
-            "rogue_1" => {
-                add_active_tool(self.current, id, now);
-                rogue_1_battle::record_collection(self.state, "activeTool", "activeToolsList", id)?;
-                run_counter_add(self.state, &["activeTools"], 1);
-            }
-            "rogue_3" | "rogue_4" | "rogue_5" => {
-                add_active_tool(self.current, id, now);
-                if theme == "rogue_3" {
-                    monthly::note_inventory_gain(
-                        self.state,
-                        pkg,
-                        &self.current["game"],
-                        "ACTIVE_TOOL",
-                        1,
-                    )?;
-                }
-                if theme == "rogue_5" {
-                    run_counter_add(self.state, &["activeTools"], 1);
-                } else {
-                    collection::gain_item(self.state, pkg, now, "ACTIVE_TOOL")?;
-                }
-                self.archive_tool(id);
-            }
-            "rogue_2" => {
-                add_active_tool(self.current, id, now);
-                monthly::note_inventory_gain(
-                    self.state,
-                    pkg,
-                    &self.current["game"],
-                    "ACTIVE_TOOL",
-                    1,
-                )?;
-                rogue_2_progress::note_collectible(self.state, id)?;
-            }
-            "rogue_6" => {
-                add_active_tool(self.current, id, now);
-                rogue_6_relic_archive::mark_attained(self.state, pkg, self.current, id, now)?;
-                run_counter_add(self.state, &["activeTools"], 1);
-            }
-            _ => consumable_add(self.current, id, count),
-        }
+    pub(super) fn active_tool(&mut self, id: &str) -> RuleResult {
+        let RunRewards { pkg, now, .. } = self.run;
+        add_active_tool(self.current, id, now);
+        record_collection(self.state, "activeTool", "activeToolsList", id)?;
+        collection::gain_item(self.state, pkg, now, "ACTIVE_TOOL")?;
         count_exploration_item(self.state, 1);
         Ok(())
-    }
-
-    fn archive_tool(&mut self, id: &str) {
-        let RunRewards { theme, detail, .. } = self.run;
-        // 这两个主题将战术道具收录在收藏品图鉴，旧道具被替换后仍须结算。
-        if matches!(theme, "rogue_4" | "rogue_5")
-            && self.current["game"]["mode"] == "NORMAL"
-            && detail
-                .table("ArchiveComp")
-                .and_then(|arc| arc.table("Relic"))
-                .is_some_and(|arc| arc.dict_record("Relic", id).is_some())
-        {
-            if theme == "rogue_4" {
-                run_counter_add(self.state, &["sarkaz", "relics", id], 1);
-            } else {
-                run_counter_add(self.state, &["archive", "relic", id], 1);
-            }
-        }
     }
 
     pub(super) fn capsule(&mut self, id: &str, count: i64, actual: Option<&str>) -> RuleResult {
@@ -173,7 +131,7 @@ impl Grant<'_, '_> {
         let mut capsule = json!({ "id": id, "ts": now, "active": false });
         if theme == "rogue_1" && count > 0 {
             let id = actual.unwrap_or(id);
-            let number = rogue_1_battle::record_collection(self.state, "capsule", "capsules", id)?;
+            let number = record_collection(self.state, "capsule", "capsules", id)?;
             count_exploration_item(self.state, 1);
             capsule["id"] = json!(id);
             capsule["ei"] = json!(number);

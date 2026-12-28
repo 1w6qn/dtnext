@@ -1,7 +1,17 @@
 use std::collections::BTreeSet;
-use crate::character::{char_row, template_unlocked};
+use crate::character::{char_row, skill_unlocked, template_available, ProfileRow, ProfileSlot};
+use crate::equipment;
 use crate::prelude::*;
 use dtnext_state::STANDARD_SQUAD_SLOTS;
+
+pub fn selected_skill(skills: &[Value], index: i64) -> Option<i64> {
+    // 无技能的干员在编队里记为 -1，未指定技能的请求可能传默认索引 0。
+    if (index == -1 && !skills.iter().any(skill_unlocked)) || (index == 0 && skills.is_empty()) {
+        return Some(-1);
+    }
+    let skill = skills.get(usize::try_from(index).ok()?)?;
+    skill_unlocked(skill).then_some(index)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotOptions {
@@ -52,11 +62,66 @@ impl SquadSlot {
         self.current_tmpl.as_deref().and_then(|id| self.template_options(id)).unwrap_or(&self.options)
     }
 
+    pub fn bind_base_template(&mut self, operator: &Value) {
+        if self.current_tmpl.is_some() {
+            return;
+        }
+        let Some(base) = operator.field_str("charId")
+            .filter(|id| operator["tmpl"][*id].is_object()) else { return };
+        self.bind_base(base);
+    }
+
+    fn bind_base(&mut self, base: &str) {
+        let templates = self.templates.get_or_insert_with(Vec::new);
+        templates.retain(|(id, _)| id != base);
+        templates.push((base.to_owned(), self.options.clone()));
+        self.current_tmpl = Some(base.to_owned());
+    }
+
+    pub fn resolve_owned(&mut self, state: &mut PlayerState, package: Option<&Package>) -> RuleResult<String> {
+        let operator = char_row(state, self.char_inst_id)
+            .filter(|_| self.char_inst_id > 0)
+            .or_bad_request("编队包含未拥有的干员")?;
+        let profile = self.profile(operator).or_bad_request("编队干员职业尚未解锁")?;
+        let options = self.selected_options();
+        let skill = selected_skill(&profile.skills().unwrap_or_default(), options.skill_index())
+            .or_bad_request("编队所选技能尚未解锁")?;
+        if let Some(id) = &options.current_equip {
+            let entry = profile.data.member("equip").and_then(|equips| equips.get_value(id));
+            RuleError::reject_if(!entry.as_ref().is_some_and(equipment::selectable), "编队所选模组尚未解锁")?;
+        }
+        let bind = self.current_tmpl.is_none() && matches!(profile.slot, ProfileSlot::Template(_));
+        let base = profile.base_id.into_owned();
+        if let Some(id) = self.current_tmpl.as_deref() {
+            let package = package.or_internal("编队职业校验缺少内容包")?;
+            RuleError::reject_if(!template_available(state, package, &base, id), "编队干员职业尚未解锁")?;
+            let selected = self.templates.iter_mut().flatten().find(|(key, _)| key == id)
+                .or_bad_request("编队缺少所选职业的配置")?;
+            selected.1.requested_skill = Some(skill);
+        } else {
+            self.options.requested_skill = Some(skill);
+            if bind {
+                self.bind_base(&base);
+            }
+        }
+        Ok(base)
+    }
+
+    pub fn profile<'a>(&'a self, operator: dtnext_state::ObjectRow<'a>) -> Option<ProfileRow<'a>> {
+        // 编队未指定形态时使用基础职业，不跟随干员详情页的 currentTmpl。
+        match self.current_tmpl.as_deref() {
+            Some(id) => ProfileRow::template(operator, id),
+            None => ProfileRow::base(operator),
+        }
+    }
+
     pub fn template_unlocked(&self, state: &mut PlayerState, package: &Package) -> bool {
-        self.current_tmpl.as_deref().is_none_or(|id| {
-            state.contains(&["troop", "chars", &self.char_inst_id.to_string(), "tmpl", id])
-                && template_unlocked(state, package, id)
-        })
+        let Some(id) = self.current_tmpl.as_deref() else { return true };
+        let Some(base) = char_row(state, self.char_inst_id)
+            .and_then(|row| self.profile(row))
+            .map(|profile| profile.base_id.into_owned())
+        else { return false };
+        template_available(state, package, &base, id)
     }
 }
 
@@ -90,6 +155,20 @@ enum TemplateInput {
 
 pub fn parse_slots(slots: &Value) -> RuleResult<Vec<Option<SquadSlot>>> {
     read_slots(slots, TemplateInput::PerTemplate)
+}
+
+pub fn owned_slots(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    slots: &Value,
+) -> RuleResult<Vec<Option<SquadSlot>>> {
+    let mut slots = parse_slots(slots)?;
+    let mut seen = BTreeSet::new();
+    for slot in slots.iter_mut().flatten() {
+        RuleError::reject_if(!seen.insert(slot.char_inst_id), "编队包含重复干员")?;
+        slot.resolve_owned(state, package)?;
+    }
+    Ok(slots)
 }
 
 /// 多维合作直接把所选职业的技能放在顶层，不沿用提交的模板字典。

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::template_unlocked;
+use dtnext_rules_core::character::template_available;
 
 pub(super) fn lobby_profile(
     state: &mut PlayerState,
@@ -80,13 +80,19 @@ pub(super) fn select(
     let char_id = character["charId"].as_str().or_internal("促融共竞编队干员缺少编号")?;
     let template = slot["currentTmpl"].str_or_empty();
     let form = if template.is_empty() {
-        &character
+        character["tmpl"].get(char_id).filter(|form| form.is_object()).unwrap_or(&character)
     } else {
         &character["tmpl"][template]
     };
     let locked = || RuleError::bad_request("编队所选的干员形态、技能或模组未解锁");
-    if (!template.is_empty() && (!form.is_object() || !template_unlocked(state, package, template)))
-        || !valid_slot_choice(slot, form)
+    let choice = if template.is_empty() { slot } else { slot["tmpl"].get(template).unwrap_or(slot) };
+    let value = json!({
+        "charInstId": instance, "currentTmpl": template,
+        "skillIndex": choice.field_i64("skillIndex").or_else(|| form.field_i64("defaultSkillIndex")).unwrap_or(-1),
+        "currentEquip": choice.get("currentEquip").unwrap_or(&form["currentEquip"]).str_or_empty(),
+    });
+    if (!template.is_empty() && (!form.is_object() || !template_available(state, package, char_id, template)))
+        || !valid_slot_choice(&value, form)
     {
         return Err(locked());
     }
@@ -96,8 +102,8 @@ pub(super) fn select(
             let owned = &character["tmpl"][id];
             if !choice.is_object()
                 || !owned.is_object()
-                || !template_unlocked(state, package, id)
-                || !valid_slot_choice(choice, owned)
+                || id != template && (!template_available(state, package, char_id, id)
+                    || !valid_slot_choice(choice, owned))
             {
                 return Err(locked());
             }
@@ -106,30 +112,18 @@ pub(super) fn select(
     Ok(SelectedSlot {
         instance,
         char_id: char_id.to_owned(),
-        value: json!({
-            "charInstId":instance, "currentTmpl":template,
-            "skillIndex":slot["skillIndex"].as_i64().or_else(|| form["defaultSkillIndex"].as_i64()).unwrap_or(-1),
-            "currentEquip":slot["currentEquip"].as_str().or_else(|| form["currentEquip"].as_str()).unwrap_or_default(),
-        }),
+        value,
     })
 }
 
 fn valid_slot_choice(choice: &Value, owned: &Value) -> bool {
-    let valid_skill = choice.field_i64("skillIndex")
-        .is_none_or(|index| {
-            index == -1
-                || usize::try_from(index)
-                    .ok()
-                    .and_then(|index| owned["skills"].get(index))
-                    .is_some_and(|skill| {
-                        matches!(skill["unlock"], Value::Bool(true)) || skill["unlock"] == 1
-                    })
-        });
+    let valid_skill = choice.field_i64("skillIndex").is_none_or(|index| {
+        let skills = owned["skills"].as_array().map_or(&[][..], Vec::as_slice);
+        dtnext_rules_core::squad::selected_skill(skills, index).is_some()
+    });
     let valid_equip = choice.field_str("currentEquip")
         .is_none_or(|id| {
-            id.is_empty()
-                || owned["equip"][id]["locked"] == 0
-                || owned["equip"][id]["locked"] == false
+            id.is_empty() || dtnext_rules_core::equipment::selectable(&owned["equip"][id])
         });
     valid_skill && valid_equip
 }

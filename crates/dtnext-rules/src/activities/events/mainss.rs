@@ -1,7 +1,10 @@
 //! EP15 至 EP17 的限时与常驻关卡共用同一份通关存档。
 
 use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::{battle_stats, reward::ITEM_TYPE_ENUM};
 use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::activity::tables::{timely_token, verified_basic};
+use dtnext_rules_core::activity::window::ActivityPeriod;
 use dtnext_rules_core::stage::{StandardBattleStage, STAGE_TABLE};
 use dtnext_rules_core::tables::RETRO_TABLE;
 
@@ -17,7 +20,6 @@ struct Chapter {
     retro: &'static str,
     permanent_unlock: &'static str,
     simulation_group: &'static str,
-    special_stories: &'static [&'static str],
     favored: &'static [&'static str],
 }
 
@@ -30,7 +32,6 @@ const CHAPTERS: [Chapter; 3] = [
         retro: "permanent_main_1_Dissociative_Recombination",
         permanent_unlock: ENTRY,
         simulation_group: "main_15",
-        special_stories: &[],
         favored: &["char_4179_monstr", "char_4178_alanna", "char_445_wscoot"],
     },
     Chapter {
@@ -41,7 +42,6 @@ const CHAPTERS: [Chapter; 3] = [
         retro: "permanent_main_2_Abnormal_Spectrum",
         permanent_unlock: "st_15-03",
         simulation_group: "main_16",
-        special_stories: &["spst_16-01", "spst_16-02", "spst_16-03", "spst_16-04"],
         favored: &["char_4204_mantra", "char_4207_branch", "char_4208_wintim"],
     },
     Chapter {
@@ -52,7 +52,6 @@ const CHAPTERS: [Chapter; 3] = [
         retro: "permanent_main_3_One_Day_More",
         permanent_unlock: "st_16-02",
         simulation_group: "main_17",
-        special_stories: &["spst_17-01"],
         favored: &[
             "char_1052_kalts2",
             "char_4228_closur",
@@ -64,25 +63,19 @@ const CHAPTERS: [Chapter; 3] = [
 ];
 
 fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let record = package.activity_info(id)?;
-    (package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, record.i64("Type")?) == Some(TYPE))
-        .then_some(record)
+    verified_basic(package, id, TYPE)
 }
 
 pub fn is_activity(package: &Package, id: &str) -> bool {
     CHAPTERS.iter().any(|chapter| chapter.id == id) && basic(package, id).is_some()
 }
 
-fn in_window(record: &Record<'_>, end: &str, now: i64) -> bool {
-    matches!((record.i64("StartTime"), record.i64(end)), (Some(start), Some(end)) if start <= now && now <= end)
-}
-
 pub(crate) fn playing(package: &Package, id: &str, now: i64) -> bool {
-    basic(package, id).is_some_and(|record| in_window(&record, "EndTime", now))
+    basic(package, id).is_some_and(|row| ActivityPeriod::Play.contains_with_positive_start(row, now))
 }
 
 pub(crate) fn rewarding(package: &Package, id: &str, now: i64) -> bool {
-    basic(package, id).is_some_and(|record| in_window(&record, "RewardEndTime", now))
+    basic(package, id).is_some_and(|row| ActivityPeriod::Claim.contains_with_positive_start(row, now))
 }
 
 pub(crate) fn permanent_missions_open(
@@ -96,7 +89,7 @@ pub(crate) fn permanent_missions_open(
     if !record.i64("StartTime").is_some_and(|start| now >= start) {
         return false;
     }
-    if in_window(&record, "EndTime", now) {
+    if ActivityPeriod::Play.contains(record, now) {
         entered(state)
     } else {
         stage_cleared(state, chapter.permanent_unlock)
@@ -133,14 +126,6 @@ pub(crate) fn activity_for_stage(package: &Package, stage: &str) -> Option<&'sta
 
 pub fn is_stage(package: &Package, stage: &str) -> bool {
     activity_for_stage(package, stage).is_some()
-}
-
-pub(crate) fn is_permanent_stage(package: &Package, stage: &str, now: i64) -> bool {
-    activity_for_stage(package, stage).is_some_and(|id| {
-        basic(package, id)
-            .and_then(|row| row.i64("EndTime"))
-            .is_some_and(|end| now > end)
-    })
 }
 
 struct StageTimes {
@@ -186,7 +171,7 @@ struct EntryStages(std::collections::HashMap<&'static str, StageTimes>);
 impl EntryStages {
     fn load(package: &Package) -> Self {
         Self(CHAPTERS.iter()
-            .flat_map(|chapter| std::iter::once(chapter.first_stage).chain(chapter.special_stories.iter().copied()))
+            .map(|chapter| chapter.first_stage)
             .filter_map(|stage| Some((stage, StageTimes::load(package, stage)?)))
             .collect())
     }
@@ -206,7 +191,7 @@ pub(crate) fn player_stage_open(
     let permanent = basic(package, chapter.id)
         .and_then(|row| row.i64("EndTime"))
         .is_some_and(|end| now > end);
-    chapter_stage_open(state, package, chapter, stage, now, permanent)
+    chapter_stage_open(state, package, chapter, stage, permanent)
 }
 
 fn chapter_stage_open(
@@ -214,7 +199,6 @@ fn chapter_stage_open(
     package: &Package,
     chapter: &Chapter,
     stage: &str,
-    now: i64,
     permanent: bool,
 ) -> bool {
     let prerequisite = if permanent {
@@ -224,70 +208,6 @@ fn chapter_stage_open(
     };
     stage_cleared(state, prerequisite)
         && dtnext_rules_core::stage::has_milestone_access(state, package, chapter.simulation_group, stage)
-        && (!chapter.special_stories.contains(&stage)
-            || special_story_requirements(state, package, stage, now))
-}
-
-pub(crate) fn accessible_special_stories(state: &mut PlayerState, package: &Package, now: i64) -> Vec<String> {
-    let entries = package.cached_projection(|| EntryStages::load(package));
-    CHAPTERS.iter().flat_map(|chapter| chapter.special_stories.iter().copied())
-        .filter(|stage| entries.0.get(stage).is_some_and(|times| {
-            times.open(now) && chapter_stage_open(
-                state, package, times.chapter, stage, now, times.permanent_at(now),
-            )
-        }))
-        .map(str::to_owned)
-        .collect()
-}
-
-pub(crate) fn is_special_story(package: &Package, stage: &str) -> bool {
-    stage.starts_with("spst_")
-        && chapter_for_stage(package, stage)
-            .is_some_and(|chapter| chapter.special_stories.contains(&stage))
-}
-
-fn special_story_requirements(
-    state: &mut PlayerState,
-    package: &Package,
-    stage: &str,
-    now: i64,
-) -> bool {
-    let row = some_or!(crate::activities::shared::stages::stage_record_at(package, stage, now), return false);
-    let key = row
-        .list("S_extraInfo")
-        .and_then(|list| list.table(0))
-        .and_then(|info| info.str("KeyItemId"));
-    if !key.is_some_and(|key| state.inventory_count(key) > 0) {
-        return false;
-    }
-    row.list("S_extraCondition").is_some_and(|list| {
-        !list.is_empty()
-            && (0..list.len()).all(|index| {
-                let condition = some_or!(list.table(index), return false);
-                condition.str("Template") == Some("ReadStorySome")
-                    && condition
-                        .list("UnlockParam")
-                        .and_then(|params| params.str(0))
-                        .is_some_and(|required_stage| stage_cleared(state, required_stage))
-            })
-    })
-}
-
-pub(crate) fn record_special_story(
-    state: &mut PlayerState,
-    package: &Package,
-    stage: &str,
-    now: i64,
-) -> RuleResult<bool> {
-    let first = ["dungeon", "cowLevel", stage, "fts"];
-    if !is_special_story(package, stage) || state.get_i64(&first).is_some_and(|ts| ts > 0) {
-        return Ok(false);
-    }
-    state.set_value(&["dungeon", "cowLevel", stage, "id"], json!(stage))?;
-    if !state.contains(&["dungeon", "cowLevel", stage, "rts"]) {
-        state.set_i64(&["dungeon", "cowLevel", stage, "rts"], -1)?;
-    }
-    Ok(state.set_i64(&first, now)?)
 }
 
 fn sync_wallet(state: &mut PlayerState, id: &str, shop: &str, token: &str, gain: i64) -> RuleResult {
@@ -385,41 +305,21 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
         let times = entries.0.get(stage);
         let stage_open_now = times.is_some_and(|times| times.open(now));
         if stage_open_now && times.is_some_and(|times| times.permanent_at(now)) {
-            let open = stage_cleared(state, chapter.permanent_unlock);
-            state.set_value(
-                &["retro", "block", chapter.retro, "locked"],
-                Value::Bool(!open),
-            )?;
-            state.set_value(
-                &["retro", "block", chapter.retro, "open"],
-                Value::Bool(open),
-            )?;
+            let locked = !stage_cleared(state, chapter.permanent_unlock);
+            state.set_i64(&["retro", "block", chapter.retro, "locked"], i64::from(locked))?;
+            state.set_i64(&["retro", "block", chapter.retro, "open"], 1)?;
         }
-        // 特殊剧情与入口关卡共用入口资格，写入关卡和剧情记录不会改变前置通关或模拟积分。
-        let mut access = None;
-        let mut entry_open = |state: &mut PlayerState| *access.get_or_insert_with(|| {
-            times.is_none_or(|times| {
-                chapter_stage_open(state, package, times.chapter, stage, now, times.permanent_at(now))
-            })
-        });
-        let path = ["dungeon", "stages", stage];
-        if !state.contains(&path)
+        if !state.contains(&["dungeon", "stages", stage])
             && stage_open_now
-            && entry_open(state)
+            && times.is_some_and(|times| {
+                chapter_stage_open(state, package, times.chapter, stage, times.permanent_at(now))
+            })
         {
             state.seed_dungeon_stage(stage)?;
         }
-        for &special in chapter.special_stories {
-            let path = ["dungeon", "cowLevel", special];
-            if !state.contains(&path)
-                && entries.0.get(special).is_some_and(|times| times.open(now))
-                && entry_open(state)
-            {
-                state.set_value(&path, json!({"id": special, "fts": -1, "rts": -1}))?;
-            }
-        }
         crate::activities::missions::refresh_mainss_permanent_missions(state, package, chapter.id, now)?;
     }
+    crate::combat::special_story::refresh(state, package, now, None, None)?;
     crate::mainline_clue::refresh(state, package)
 }
 
@@ -451,21 +351,32 @@ fn timely<'a>(package: &'a Package, chapter: &Chapter, started_at: i64) -> Optio
     (row.i64("StartTs")? <= started_at && started_at <= row.i64("EndTs")?).then_some(row)
 }
 
-fn timely_stage(package: &Package, group: &str, stage: &str, token: &str) -> bool {
-    let Some(rows) = package
-        .record(STAGE_TABLE, "TimelyTable", group)
-        .and_then(|row| row.list("DropInfo"))
-    else {
-        return false;
+pub(crate) fn plot_reward(
+    state: &mut PlayerState,
+    package: &Package,
+    stage: &str,
+    started_at: i64,
+    stats: &Value,
+) -> Option<RewardBundle> {
+    let record = crate::activities::shared::stages::stage_record_at(package, stage, started_at)?;
+    let drop = record.table("StageDropInfo")?.records("DisplayDetailRewards").find(|item| {
+        item.enum_name("DropType", dtnext_data::enums::STAGE_DROP_TYPE) == Some("CONDITION_DROP")
+            && item.enum_name("Type", ITEM_TYPE_ENUM) == Some("PLOT_ITEM")
+    })?;
+    let id = drop.nonempty_str("Id")?;
+    if state.inventory_count(id) > 0 {
+        return None;
+    }
+    let enemies = &stats["enemyStats"];
+    let earned = match id {
+        "main16_spitem_1" => battle_stats::enemy_total(enemies, "REACH_EXIT", |unit| unit == "enemy_3010_mcreep") > 0,
+        "main16_spitem_2" => battle_stats::trap_defeats(
+            &stats["extraBattleInfo"], enemies, &stats["charStats"], "trap_272_nomstn",
+        ) >= 7,
+        // 17-18 需击碎全部防火墙漏洞，首领击杀数不能证明此条件。
+        _ => false,
     };
-    rows.records()
-        .find(|row| row.str("Key") == Some(stage))
-        .and_then(|row| row.table("Value"))
-        .and_then(|row| row.list("DisplayDetailRewards"))
-        .is_some_and(|list| {
-            list.records()
-                .any(|item| item.str("Id") == Some(token))
-        })
+    earned.then(|| RewardBundle::new(id, 1, "PLOT_ITEM"))
 }
 
 pub(crate) fn first_rewards(
@@ -501,7 +412,7 @@ pub(crate) fn repeat_rewards(
         let timing = some_or!(timely(package, chapter, started_at), continue);
         let group = some_or!(timing.str("TimelyGroupId"), continue);
         let gate = timing.str("StageUnlock").unwrap_or(ENTRY);
-        if stage_cleared(state, gate) && timely_stage(package, group, &stage.stage_id, chapter.token) {
+        if stage_cleared(state, gate) && timely_token(package, group, &stage.stage_id, chapter.token) {
             rewards.push(RewardBundle::new(chapter.token, ap, "ACTIVITY_ITEM"));
         }
     }
@@ -513,12 +424,7 @@ pub(crate) fn favored(
     stage: &StandardBattleStage,
     started_at: i64,
 ) -> &'static [&'static str] {
-    if stage.ap_cost <= 0 {
-        return &[];
-    }
-    let row = some_or!(package.stage(&stage.stage_id), return &[]);
-    let kind = row.enum_name("StageType", dtnext_data::enums::STAGE_TYPE);
-    if !matches!(kind, Some("MAIN" | "DAILY")) {
+    if stage.ap_cost <= 0 || !crate::activities::shared::favor::main_or_resource(package, &stage.stage_id) {
         return &[];
     }
     CHAPTERS

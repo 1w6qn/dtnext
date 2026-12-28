@@ -160,8 +160,6 @@
         Accumulate(i64),
         /// 按内容定义回算目标，保留存档中的超额进度。
         Maximum(i64),
-        /// 技能等级只在未达标时更新，沿用存档目标。
-        Level(i64),
     }
 
     impl ProgressUpdate {
@@ -196,7 +194,7 @@
             let mut next = current;
             match self {
                 Self::Increment(delta) if delta > 0 => {
-                    let required = current.required(meta);
+                    let required = current.target;
                     let limit = index.periodic_limits.get(&meta.id).copied().unwrap_or(0);
                     if required <= 0 || current.value >= required.max(limit) {
                         return Ok(false);
@@ -210,9 +208,6 @@
                 Self::Maximum(observed) if observed >= 0 => {
                     next.target = target_of(meta);
                     next.value = current.value.max(observed);
-                }
-                Self::Level(level) if current.value < current.target && level > current.value => {
-                    next.value = level;
                 }
                 _ => return Ok(false),
             }

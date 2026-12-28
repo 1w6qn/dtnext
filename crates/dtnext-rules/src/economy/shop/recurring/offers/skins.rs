@@ -19,6 +19,9 @@ pub(super) fn offers(facts: &Value, pkg: &Package) -> RuleResult<BTreeMap<(Strin
         let first = display.require_i64("GetTime")?;
         let sort = display.require_i64("SortId")?;
         let char_id = raw.require_str("CharId")?;
+        let redeemable = display.str("DisplayTagId") != Some("联动获得")
+            && raw.nonempty_str("DynIllustId").is_none()
+            && raw.nonempty_str("SpDynIllustId").is_none();
         for &[start, end, price] in windows {
             if start <= 0 || end != -1 && end < start || price < 0 || first > start {
                 continue;
@@ -31,6 +34,7 @@ pub(super) fn offers(facts: &Value, pkg: &Package) -> RuleResult<BTreeMap<(Strin
                 "price": price,
                 "originPrice": price,
                 "discount": 0,
+                "isRedeem": redeemable && price > 0,
                 "slotId": sort,
                 "startDateTime": start,
                 "endDateTime": end,

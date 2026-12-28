@@ -14,25 +14,22 @@ use policy::{FloorScore, GrowthCurrency, RecordPhase, ScoreInput, SettlementPoli
 struct BaseScoring;
 impl BaseScoring {
     const FLOOR: [i64; 8] = [0, 30, 80, 150, 270, 400, 550, 650];
-    const ROGUE_6_FLOOR: [i64; 8] = [0, 40, 80, 150, 270, 400, 550, 650];
+    const ROGUE_6_FLOOR: [i64; 7] = [0, 40, 80, 150, 270, 400, 550];
     const STEP: i64 = 1;
     const NORMAL_BATTLE: i64 = 10;
     const ELITE_BATTLE: i64 = 20;
     const BOSS_BATTLE: i64 = 30;
     const ITEM: i64 = 5;
     const RECRUIT: i64 = 2;
-    const ROGUE_6_DISPLAY_FLOOR_CAP: i64 = 6;
-    const FEISHI_RETURN_ZONES: [&'static str; 2] = ["zone_sky_1", "zone_sky_3"];
-    const FEISHI_RETURN_BONUS: i64 = 1;
     const ROGUE_5_SPECIAL_DISPLAY_EFFICIENCY: f64 = 1.2000000000000002;
 
     fn breakdown(floors: FloorScore, zones: i64, statistics: &RunStatistics) -> [[i64; 2]; 7] {
         let grid = matches!(floors, FloorScore::Grid);
         let counts = statistics.score_counts(grid);
-        let floors = if grid { &Self::ROGUE_6_FLOOR } else { &Self::FLOOR };
+        let floors: &[i64] = if grid { &Self::ROGUE_6_FLOOR } else { &Self::FLOOR };
         let tier = zones.clamp(0, floors.len() as i64 - 1);
         let mut detail = [[0, 0]; 7];
-        detail[0] = [if grid { tier.min(Self::ROGUE_6_DISPLAY_FLOOR_CAP) } else { tier }, floors[tier as usize]];
+        detail[0] = [tier, floors[tier as usize]];
         for ((row, n), weight) in detail[1..].iter_mut().zip(counts).zip([
             Self::STEP, Self::NORMAL_BATTLE, Self::ELITE_BATTLE, Self::BOSS_BATTLE, Self::ITEM, Self::RECRUIT,
         ]) {
@@ -81,8 +78,90 @@ pub struct GameSettleOutcome {
     pub game: Value,
     pub outer: Value,
     pub mission_samples: i64,
-    pub relic_samples: i64,
+    pub collections: CollectionRewards,
     pub sp_operator_info: Vec<Value>,
+}
+
+pub(super) fn note_discovery(state: &mut PlayerState, kind: &str, id: &str) -> RuleResult {
+    crate::ext::ext_set(state, &["rlv2", "run", "archive", kind, id], json!(true))?;
+    Ok(())
+}
+
+#[derive(Default)]
+struct CollectionGrant {
+    ids: Vec<String>,
+    points: i64,
+}
+
+impl CollectionGrant {
+    fn credit(&mut self, available: i64) -> i64 {
+        self.points = (self.ids.len() as i64 * 25).min(available);
+        available - self.points
+    }
+}
+
+#[derive(Default)]
+pub struct CollectionRewards {
+    relic: CollectionGrant,
+    totem: CollectionGrant,
+    fragment: CollectionGrant,
+}
+
+impl CollectionRewards {
+    fn record(
+        state: &mut PlayerState, pkg: &Package, current: &Value, outer: &mut Value,
+        policy: SettlementPolicy<'_>, now: i64,
+    ) -> RuleResult<Self> {
+        let theme = policy.topic.id();
+        let mut rewards = Self::default();
+        let detail = common::theme_detail(pkg, theme)?;
+        if !common::can_unlock_item(&detail, &current["game"]) {
+            return Ok(rewards);
+        }
+        let seen = crate::ext::ext_get(state, &["rlv2", "run", "archive"]).unwrap_or_default();
+        let collect = &mut outer["collect"];
+        let discovered = super::archive::collections::record(pkg, theme, current, &seen, collect, now)?;
+        if theme == "rogue_6" {
+            return Ok(rewards);
+        }
+        let archive = detail.table("ArchiveComp").and_then(|row| row.table("Relic"))
+            .or_internal("集成战略收藏品图鉴缺失")?;
+        let ids = seen["relic"].object_entries().map(|(id, _)| id.as_str())
+            .chain(current["inventory"]["relic"].object_values().filter_map(|item| item["id"].as_str()));
+        for item in ids {
+            let root = super::content::base_relic_id(pkg, theme, item);
+            let Some(row) = archive.dict_record("Relic", root) else { continue };
+            if super::content::roguelike_item_type(&detail, root) != Some("RELIC")
+                || !common::enrollment_open(&detail, row.str("EnrollId"), now)
+            {
+                continue;
+            }
+            if collect["relic"][root]["state"] != 2 {
+                rewards.relic.ids.push(root.to_owned());
+            }
+            for id in super::content::attained_relic_ids(pkg, theme, item) {
+                let entry = &mut collect["relic"][id];
+                if entry["state"] != 2 {
+                    *entry = json!({"state":2,"progress":null});
+                }
+            }
+        }
+        for (kind, id) in discovered {
+            match kind {
+                "totem" => rewards.totem.ids.push(id),
+                "fragment" => rewards.fragment.ids.push(id),
+                "activeTool" if archive.dict_record("Relic", &id).is_some() => rewards.relic.ids.push(id),
+                _ => {}
+            }
+        }
+        Ok(rewards)
+    }
+
+    fn credit(&mut self, available: i64) -> i64 {
+        let left = self.relic.credit(available);
+        let left = self.totem.credit(left);
+        available - self.fragment.credit(left)
+    }
 }
 
 pub fn game_settle(
@@ -123,12 +202,15 @@ fn game_settle_inner(
         .or_internal("缺少待兑现的集成战略计分结果")?;
     let policy = SettlementPolicy::new(&theme, &mode)?;
 
+    super::records::import_counts(state, &theme)?;
     let outer_before = state
         .get(&["rlv2", "outer", &theme])
         .unwrap_or_else(|| Value::Object(Map::new()));
     let mut outer = ensure_outer_sections(outer_before);
     let rules = policy.rules();
     let seeded = super::seed_mode::enabled(&current["game"]);
+    let mut collections = CollectionRewards::record(state, pkg, &current, &mut outer, policy, now)?;
+    common::record_played_stages(state, &mut outer);
     rules.hooks.record(RecordPhase {
         state, pkg, current: &current, outer: &mut outer, brief: &brief, record: &record,
         normal: policy.normal(), success: success == 1, grade: mode_grade, now,
@@ -150,24 +232,16 @@ fn game_settle_inner(
     let samples = SampleGrant::new(policy, plan.samples, bp_from, cap);
     let score_i64 = plan.score;
     let mut score = plan.report(policy, &samples, point_owned_before);
-    let buff_score_after = apply_growth(
-        state, pkg, policy, &mut outer, &mut score, score_i64,
-        &samples, buff_score_before, point_owned_before, growth_score_cap, success, now,
-    )?;
     let mut final_points = samples.to;
     let mut mission_samples = 0;
-    if policy.tracks_monthly_objectives(pkg, &current["game"]) {
+    if super::monthly::mode_tracks_objectives(pkg, &current["game"]) {
         let start = current["game"]["start"].as_i64().unwrap_or(now);
         mission_samples = super::monthly::settle_missions(
             state, pkg, now, start, &theme, &mut outer, &record, success == 1, cap.saturating_sub(final_points).max(0),
         )?;
         final_points = final_points.saturating_add(mission_samples);
     }
-    let relic_samples = rules.hooks.collection_samples(RecordPhase {
-        state, pkg, current: &current, outer: &mut outer, brief: &brief, record: &record,
-        normal: policy.normal(), success: success == 1, grade: mode_grade, now,
-    }, cap.saturating_sub(final_points).max(0))?;
-    final_points = final_points.saturating_add(relic_samples);
+    final_points += collections.credit(cap.saturating_sub(final_points).max(0));
     let run_mode = if policy.uses_live_predefined_mode() { current["game"]["mode"].str_or_empty() } else { mode.as_str() };
     let predefined = policy::predefined::Predefined {
         state, pkg, current: &current, outer: &mut outer, theme: &theme, now,
@@ -181,10 +255,15 @@ fn game_settle_inner(
         final_points = result.as_ref().and_then(|team| team.pointer("/bp/to"))
             .and_then(Value::as_i64).unwrap_or(bp_from);
     }
+    let buff_score_after = apply_growth(
+        state, pkg, policy, &mut outer, &mut score, score_i64,
+        bp_from, final_points, buff_score_before, point_owned_before, growth_score_cap, success, now,
+    )?;
     rules.hooks.archive(RecordPhase {
         state, pkg, current: &current, outer: &mut outer, brief: &brief, record: &record,
         normal: policy.normal(), success: success == 1, grade: mode_grade, now,
     })?;
+    common::sync_grade(&mut outer, &mode, mode_grade, 2);
     if let Some(bp) = outer.get_mut("bp").and_then(Value::as_object_mut) {
         bp.insert("point".into(), json!(final_points));
     }
@@ -196,7 +275,7 @@ fn game_settle_inner(
     }
     state.set_value(&["rlv2", "outer", &theme], &outer)?;
     let settlement = crate::Settlement {
-        theme: &theme, mode: &mode, success: success == 1, score: score_i64, record: &record,
+        theme: &theme, mode: &mode, score: score_i64, record: &record,
     };
     if !seeded {
         (pkg.services.medals)(state, pkg, now, &settlement)?;
@@ -234,7 +313,7 @@ fn game_settle_inner(
         game: Value::Object(game),
         outer,
         mission_samples,
-        relic_samples,
+        collections,
         sp_operator_info,
     })
 }
@@ -260,22 +339,22 @@ pub fn growth_balance_cap(pkg: &Package, theme: &str, outer: &Value, now: i64) -
 #[allow(clippy::too_many_arguments)]
 fn apply_growth(
     state: &mut PlayerState, pkg: &Package, policy: SettlementPolicy<'_>,
-    outer: &mut Value, score: &mut Value, score_i64: i64, samples: &SampleGrant,
+    outer: &mut Value, score: &mut Value, score_i64: i64, bp_from: i64, bp_to: i64,
     buff_score_before: i64, point_owned_before: i64, growth_score_cap: Option<i64>, success: i64, now: i64,
 ) -> RuleResult<i64> {
     let theme = policy.topic.id();
     let mut buff_score_after = policy.accumulate(buff_score_before, score_i64, growth_score_cap);
     score["accumulation"] = json!([buff_score_before, buff_score_after]);
 
-    if policy.growth_currency() == GrowthCurrency::Candles && samples.credited() > 0 {
+    if policy.growth_currency() == GrowthCurrency::Candles && bp_to > bp_from {
         let ratio = pkg.rogue_root()
             .and_then(|root| root.table("Constant")?.f32("OuterBuffTokenRatio"))
             .map(|ratio| ratio as i64)
             .filter(|ratio| *ratio > 0)
             .or_internal("蜡烛兑换比例无效")?;
         let path = ["rlv2", "progress", theme, "candleRemainder"];
-        let remainder = crate::ext::ext_get_i64(state, &path).unwrap_or(samples.from % ratio);
-        let candles = remainder.saturating_add(samples.credited());
+        let remainder = crate::ext::ext_get_i64(state, &path).unwrap_or(bp_from % ratio);
+        let candles = remainder.saturating_add(bp_to - bp_from);
         let available = crate::rlv2::development::remaining_growth_cost(
             pkg, theme, outer.pointer("/buff/unlocked"), now,
         )
@@ -375,7 +454,7 @@ impl ScorePlan {
         let rules = policy.rules();
         // 换层后到首个节点前，trace 尚未包含已进入的新层。
         let passed = statistics.passed_zones.saturating_add(i64::from(input.success == 1));
-        let zones = rules.hooks.score_zones(state, pkg, &input, passed);
+        let zones = rules.hooks.score_zones(state, &input, passed);
         let detail = BaseScoring::breakdown(rules.floors, zones, statistics);
         let factor = score_factor(pkg, theme, policy.mode, grade)?;
         let raw = detail.iter().fold(0i64, |sum, row| sum.saturating_add(row[1]));
@@ -450,14 +529,15 @@ pub(super) fn record_opening(state: &mut PlayerState, inventory: &Value, group: 
 
 pub(super) fn record_recruit(
     state: &mut PlayerState,
-    current: &Value,
+    theme: &str,
+    player: &Value,
     ticket: &Value,
     result: &Value,
     cost: i64,
 ) -> RuleResult {
     let upgrade = result["isUpgrade"] == true;
-    let initial = statistics::record_recruit(state, ticket, upgrade);
-    if current["game"]["theme"].as_str().and_then(Topic::parse)
+    let initial = statistics::record_recruit(state, ticket, result, cost);
+    if Topic::parse(theme)
         .is_some_and(|topic| !topic.profile().settlement.summary.trace_recruit_record)
     {
         return Ok(());
@@ -471,7 +551,7 @@ pub(super) fn record_recruit(
     let path: &[&str] = if initial {
         &["rlv2", "run", "initial", key]
     } else {
-        let Some(step) = current["player"]["trace"].as_array().and_then(|trace| trace.len().checked_sub(1)) else {
+        let Some(step) = player["trace"].as_array().and_then(|trace| trace.len().checked_sub(1)) else {
             return Ok(());
         };
         index = step.to_string();
@@ -521,7 +601,7 @@ fn build_detail_str(
             .unwrap_or_default();
         let history = crate::ext::ext_get(state, &["rlv2", "run", "steps"]).unwrap_or_default();
         let mut zones = Vec::new();
-        for zone in trace_zone_order(trace) {
+        for zone in trace_zone_order(&current["player"]) {
             let base = record_zone(map, zone);
             let zone_id = base.field_str("zoneId")
                 .unwrap_or_default()
@@ -729,7 +809,7 @@ pub fn build_summary(
     let (band, relic_list) = relic_and_band(&inventory);
     let explore_tools = slot_id_list(inventory.get("exploreTool"));
 
-    let zone_order = trace_zone_order(&trace);
+    let zone_order = trace_zone_order(&player);
     let cnt_zone = zone_order.len() as i64;
     let zones: Vec<Value> = zone_order
         .iter()
@@ -882,16 +962,19 @@ pub fn build_summary(
 
     let record = Value::Object(record);
     let brief = Value::Object(brief);
-    let input = ScoreInput { mode, visited_zones: cnt_zone, brief: &brief, success, current: &current };
+    let input = ScoreInput { mode, visited_zones: cnt_zone, success, current: &current };
     let score = ScorePlan::capture(state, pkg, policy, mode_grade, input, &statistics)?;
     Ok(SettleSummary { theme, brief, record, score })
 }
 
 /// missionBp 只含委托新增收益，常规探索和实践者报酬分别列在 score 与 monthTeam。
 pub fn build_settle_outer(
-    outer_before: &Value, outer_after: &Value, mission_samples: i64, relic_samples: i64,
+    outer_before: &Value, outer_after: &Value, mission_samples: i64, collections: CollectionRewards,
 ) -> Value {
     let point_after = outer_get_i64(outer_after, "bp", "point");
+    let totem_to = point_after - collections.fragment.points;
+    let relic_to = totem_to - collections.totem.points;
+    let mission_to = relic_to - collections.relic.points;
     let gp = outer_get_i64(outer_after, "buff", "pointOwned")
         - outer_get_i64(outer_before, "buff", "pointOwned");
     let mut result = json!({
@@ -899,29 +982,18 @@ pub fn build_settle_outer(
             "before": outer_mission_list(outer_before),
             "after": outer_mission_list(outer_after),
         },
-        "missionBp": bp_entry(point_after - relic_samples - mission_samples, point_after - relic_samples),
-        "relicBp": bp_entry(point_after - relic_samples, point_after),
-        "totemBp": bp_entry(point_after, point_after),
-        "relicUnlock": [],
-        "totemUnlock": [],
+        "missionBp": bp_entry(mission_to - mission_samples, mission_to),
+        "relicBp": bp_entry(mission_to, relic_to),
+        "totemBp": bp_entry(relic_to, totem_to),
+        "fragmentBp": bp_entry(totem_to, point_after),
+        "relicUnlock": collections.relic.ids,
+        "totemUnlock": collections.totem.ids,
+        "fragmentUnlock": collections.fragment.ids,
         "gp": gp,
     });
-    let mut unlocked = Vec::new();
-    for field in ["relic", "activeTool"] {
-        for (id, row) in outer_after["collect"][field].object_entries() {
-            if (id.starts_with("rogue_2_")
-                || field == "relic" && (id.starts_with("rogue_4_") || id.starts_with("rogue_5_")))
-                && row["state"].as_i64() == Some(2)
-                && outer_before["collect"][field][id]["state"].as_i64() != Some(2)
-            {
-                unlocked.push(id);
-            }
-        }
-    }
-    result["relicUnlock"] = json!(unlocked);
-    if let Some(rows) = outer_after["collect"]["scrap"].as_object()
-    {
-        let previous = outer_before["collect"]["scrap"].as_object();
+    for (field, key) in [("scrap", "scrapUnlock"), ("copper", "copperUnlock")] {
+        let Some(rows) = outer_after["collect"][field].as_object() else { continue };
+        let previous = outer_before["collect"][field].as_object();
         let unlocked = rows
             .iter()
             .filter_map(|(id, item)| {
@@ -930,7 +1002,7 @@ pub fn build_settle_outer(
                     .then_some(id)
             })
             .collect::<Vec<_>>();
-        result["scrapUnlock"] = json!(unlocked);
+        result[key] = json!(unlocked);
     }
     result
 }
@@ -1011,10 +1083,11 @@ fn is_band_relic(id: &str) -> bool {
     id.split('_').any(|seg| seg == "band")
 }
 
-fn trace_zone_order(trace: &[Value]) -> Vec<i64> {
+fn trace_zone_order(player: &Value) -> Vec<i64> {
     let mut order = Vec::new();
-    for entry in trace {
-        if let Some(zone) = entry.field_i64("zone") {
+    // 到达新区域后可以直接放弃。此时游标已移动，行动轨迹还没有该区域的节点。
+    for entry in player["trace"].array_items().chain(std::iter::once(&player["cursor"])) {
+        if let Some(zone) = entry.field_i64("zone").filter(|&index| index > 0) {
             if !order.contains(&zone) {
                 order.push(zone);
             }

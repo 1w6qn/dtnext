@@ -2,9 +2,7 @@ use serde_json::{Value, json};
 
 use crate::ShardError;
 
-pub(crate) fn medal_finish(medals: &[String]) -> Option<Value> {
-    (!medals.is_empty()).then(|| json!({"path": "medalFinish", "payload": {"idList": medals}}))
-}
+pub(crate) use dtnext_rules::system_push::medal_finish;
 
 pub(crate) fn template_trap_unlock(domain: &str, trap_id: &str, is_first: bool) -> Value {
     json!({

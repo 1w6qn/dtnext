@@ -69,6 +69,7 @@ impl<'a, const N: usize> BattleSlot<'a, N> {
 }
 
 pub(crate) struct GrantedBattle<'a> {
+    pub runs: i64,
     pub stage: &'a str,
     pub rank: i64,
     pub now: i64,
@@ -143,8 +144,6 @@ pub(crate) struct MedalEvent {
     pub single_time: i64,
     /// 无专属窗口时由勋章域按关卡归属和共享勋章组判断。
     pub open: Option<bool>,
-    pub partial_stages: bool,
-    pub partial_counters: bool,
 }
 
 impl MedalEvent {
@@ -152,15 +151,11 @@ impl MedalEvent {
         package: &Package,
         stage: &str,
         stage_activity: Option<&str>,
-        rank: i64,
         started_at: i64,
         now: i64,
     ) -> Option<Self> {
         use BattleStage::*;
         let act_dp = act_dp::stage_belongs(package, stage);
-        if !rank_passed(rank) && !(act_dp && rank == 1) {
-            return None;
-        }
         let kind = BattleStage::classify(stage);
         let shared = act9d0::uses_shared_stages(package, stage);
         let vec_break = vec_break::stage_belongs(package, stage);
@@ -199,8 +194,6 @@ impl MedalEvent {
             // 单场活动统计沿用结算时间，共用别传关卡才按开战时的期次门控。
             single_time: if shared { started_at } else { now },
             open,
-            partial_stages: vec_break || matches!(kind, Act19Side | ArkOdc | Act55Side),
-            partial_counters: vec_break || act_dp || kind == ArkOdc,
         })
     }
 }

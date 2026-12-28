@@ -169,8 +169,7 @@ async fn launcher_input_closed(enabled: bool) {
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
-        let mut line = String::new();
-        let _ = std::io::stdin().read_line(&mut line);
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
         let _ = tx.send(());
     });
     let _ = rx.await;

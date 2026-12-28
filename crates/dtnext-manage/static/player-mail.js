@@ -25,16 +25,25 @@ export function createMailPanel(player) {
   function resetForm() {
     editing = null;
     $("mailForm").reset();
+    $("mailStampField").hidden = true;
+    $("mailStamp").replaceChildren();
     syncControls();
   }
 
   function startEdit(entry) {
     if (inbox.busy || inbox.pending(player.selection.uid) || !player.canWrite(player.selection)) return;
     editing = entry.id;
+    $("mailSender").value = entry.senderId;
+    $("mailStampField").hidden = !entry.collectionId;
+    $("mailStamp").replaceChildren();
+    if (entry.collectionId) {
+      $("mailStamp").append(new Option(entry.collectionId, entry.collectionId), new Option("取消盖戳后可修改原文和附件", ""));
+    }
     $("mailSubject").value = entry.subject;
     $("mailContent").value = entry.content;
     $("mailDays").value = Math.max(1, Math.min(90, Math.round((entry.expiresAt - entry.createdAt) / 86400)));
-    $("mailItems").value = entry.items.map(item => item.id + " " + item.count).join("\n");
+    $("mailItems").value = entry.items.map(item =>
+      item.id + " " + item.count + (item.expiresAt == null ? "" : " " + item.expiresAt)).join("\n");
     $("mailCompose").open = true;
     syncControls();
     $("mailSubject").focus();
@@ -75,13 +84,20 @@ export function createMailPanel(player) {
     load();
   }
 
+  function attachmentLabel(item) {
+    const title = item.name && item.name !== item.id ? item.name + " [" + item.id + "]" : item.id;
+    return title + " × " + item.count + (item.expiresAt > 0 ? "（截止 " + formatDateTime(item.expiresAt) + "）" : "");
+  }
+
   function renderEntry(entry) {
     const details = node("details");
     const summary = "#" + entry.id + " · " + entry.subject + " · " +
-      (entry.expired ? "已过期" : entry.received ? "已领取" : "未领取");
+      (entry.expired ? "已过期" : entry.received ? "已领取" : entry.claim?.expired ? "附件已过期" : "未领取");
     const meta = (entry.from || "系统") + " · " + formatDateTime(entry.createdAt) +
-      (entry.expiresAt > 0 ? " · 截止 " + formatDateTime(entry.expiresAt) : "") +
-      (entry.items.length ? " · 附件：" + entry.items.map(item => item.id + " × " + item.count).join("、") : "");
+      (entry.expiresAt > 0 ? " · 邮件截止 " + formatDateTime(entry.expiresAt) : "") +
+      (entry.claim?.deadline && entry.claim.deadline !== entry.expiresAt ? " · 领取截止 " + formatDateTime(entry.claim.deadline) : "") +
+      (entry.claim?.error ? " · " + entry.claim.error : "") +
+      (entry.items.length ? " · 附件：" + entry.items.map(attachmentLabel).join("、") : "");
     details.append(node("summary", summary), node("p", entry.content || "（无正文）"), node("p", meta, "muted"));
     if (entry.editable || entry.revocable) {
       const actions = node("div", "", "actions");
@@ -122,18 +138,30 @@ export function createMailPanel(player) {
     const items = [];
     for (const line of $("mailItems").value.split("\n").map(line => line.trim()).filter(Boolean)) {
       const fields = line.split(/\s+/);
-      if (fields.length !== 2 || !/^\d+$/.test(fields[1])) {
-        toast("附件请按每行「物品ID 数量」填写", true);
+      if (fields.length < 2 || fields.length > 3 || !/^\d+$/.test(fields[1])) {
+        toast("附件每行填写物品 ID、数量和可选的独立过期时间", true);
         return null;
       }
-      items.push({id: fields[0], count: Number(fields[1])});
+      const item = {id: fields[0], count: Number(fields[1])};
+      if (fields.length === 3) {
+        const time = fields[2];
+        item.expiresAt = /^-?\d+$/.test(time) ? Number(time) :
+          /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/i.test(time) ? Math.floor(Date.parse(time) / 1000) : NaN;
+        if (!Number.isSafeInteger(item.expiresAt)) {
+          toast("附件过期时间请填写 Unix 秒或带时区的 RFC 3339 时间", true);
+          return null;
+        }
+      }
+      items.push(item);
     }
     return items;
   }
 
   function draftSummary(normalized) {
-    const attachments = normalized.items.map(item => (item.name || item.id) + " [" + item.id + "] × " + item.count).join("、");
-    return "目标 UID：" + normalized.uid + "\n标题：" + normalized.subject + "\n有效期：" + normalized.expireDays + " 天" +
+    const attachments = normalized.items.map(attachmentLabel).join("、");
+    return "目标 UID：" + normalized.uid + "\n发件人：" + normalized.senderId +
+      (normalized.collectionId ? "\n原生盖戳：" + normalized.collectionId : "") +
+      "\n标题：" + normalized.subject + "\n有效期：" + normalized.expireDays + " 天" +
       "\n附件：" + (attachments || "无") + "\n正文：" + (normalized.content || "无");
   }
 
@@ -144,6 +172,8 @@ export function createMailPanel(player) {
     if (!items) return;
     const editId = editing;
     const draft = {
+      senderId: $("mailSender").value,
+      collectionId: $("mailStamp").value,
       subject: $("mailSubject").value,
       content: $("mailContent").value,
       expireDays: Number($("mailDays").value),

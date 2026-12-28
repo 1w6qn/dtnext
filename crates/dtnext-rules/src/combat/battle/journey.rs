@@ -228,7 +228,7 @@ pub fn catalog(package: &Package) -> Value {
 
 pub fn project(status: &Value, dungeon: Option<&Value>, ext: Option<&Value>, now: Option<i64>) -> Value {
     let cleared = dungeon.and_then(|d| d["stages"].as_object()).map(|stages| {
-        stages.values().filter(|row| row["completeTimes"].i64_or_zero() > 0).count()
+        stages.values().filter(|row| rank_passed(row["state"].i64_or_zero())).count()
     });
     json!({
         "serverTime": now, "registered": status["registerTs"].as_i64(),
@@ -304,7 +304,8 @@ pub fn record_finish(
     let Some(id) = &result.stage_id else { return Ok(()) };
     let mode = if result.is_practice { "演习" } else if result.first_clear { "首通" }
         else if pending.is_some_and(|r| r["isReplay"] == 1) { "代理" } else { "作战" };
-    let rewards = result.drop_rewards.iter().chain(&result.unusual_rewards).chain(&result.additional_rewards)
+    let rewards = result.drop_rewards.iter().chain(&result.unusual_rewards)
+        .chain(&result.override_rewards).chain(&result.additional_rewards)
         .chain(&result.furniture_rewards).map(|r| (r.id.clone(),r.count)).collect();
     let first = result.first_rewards.iter().map(|r| (r.id.clone(),r.count)).collect();
     let mut amounts = vec![];
@@ -365,7 +366,7 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
         return view;
     }
     let resolved = super::resolve_player_stage_at(state, package, id, now);
-    if resolved.is_none() || crate::act13side::stage_available(state, package,now,id) == Some(false)
+    if resolved.is_none()
         || !crate::open_server::v3::resource_zone_available(state,package,&stage.zone_id,now) {
         view["issue"] = json!("当前档未满足玩法入口、区域开放或活动进度条件，请先到对应章节或活动确认。");
         return view;
@@ -379,12 +380,22 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
         view["issue"] = json!("关卡进度数据无效，暂不能估算理智消耗。");
         return view;
     };
-    let fee = super::battle_fee(&progress, package, now, &stage, false, super::ApMode::Standard, false);
-    if let Some(quote) = super::compatibility::quote(state, package, &stage, now) {
+    let mut fee = super::battle_fee(&progress, package, now, &stage, false, super::ApMode::Standard, false);
+    let Ok(linked) = super::compatibility::quote(state, package, &stage, now) else {
+        view["issue"] = json!("主线兼容关卡数据无效，暂不能估算理智消耗。");
+        return view;
+    };
+    if let Some(lower) = linked.stages.first() {
+        let base = fee.ap_charged;
+        if fee.include(state, package, now, linked.paid()).is_err() {
+            view["issue"] = json!("兼容关卡进度数据无效，暂不能估算理智消耗。");
+            return view;
+        }
         view["compatibility"] = json!({
-            "lowerStage": quote.lower.stage_id,
-            "nativeAdditionalAp": quote.lower.ap_cost,
-            "supported": quote.supports_sync(),
+            "lowerStage": lower.stage_id,
+            "lowerStages": linked.stages.iter().map(|stage| &stage.stage_id).collect::<Vec<_>>(),
+            "nativeAdditionalAp": fee.ap_charged - base,
+            "supported": true,
         });
     }
     if super::policy::require_event_drops(package, &stage, now, rank != super::COMPLETE_STATE).is_err()
@@ -482,7 +493,7 @@ impl BorrowedOperator {
         let mastery = if index < 0 { None } else {
             let i = usize::try_from(index).ok()?;
             let skill = build["skills"].get(i)?;
-            if skill["unlock"].as_i64() != Some(1) { return None; }
+            if !dtnext_rules_core::character::skill_unlocked(skill) { return None; }
             if let Some(picked) = requested["skills"].get(i) {
                 for key in ["skillId","specializeLevel","unlock"] {
                     if picked.get(key).is_some_and(|v| !v.is_null() && *v != skill[key]) { return None; }
@@ -496,7 +507,7 @@ impl BorrowedOperator {
         }
         let module_level = if let Some(id) = module {
             let equip = &build["equip"][id];
-            if equip["locked"].as_i64() != Some(0) { return None; }
+            if !dtnext_rules_core::equipment::selectable(equip) { return None; }
             let level = equip["level"].as_i64();
             if requested["equip"][id].get("level").is_some_and(|v| v.as_i64() != level) { return None; }
             level

@@ -35,7 +35,7 @@ fn node_requirement_met(state: &mut PlayerState, node_id: &str, missions: usize)
         "main_node_2" => rank(state, "hard_14-02") >= COMPLETE_STATE,
         "main_node_3" => missions >= 5,
         "main_node_4" => missions >= 15,
-        "main_node_5" => stage_cleared(state, "spst_14-01"),
+        "main_node_5" => stage_cleared(state, crate::activity_checkin::year5::EG6),
         _ => false,
     }
 }

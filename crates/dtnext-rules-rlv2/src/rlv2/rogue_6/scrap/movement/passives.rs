@@ -7,7 +7,7 @@ use crate::rlv2::{
     event_kind, relic_buffs,
     rogue_6::{
         relics, reward_pools,
-        scrap::{add_value, broke, first_instance, inventory, inventory_mut, remove, THEME},
+        scrap::{broke, first_instance, inventory, on_nodes_revealed, remove, THEME},
     },
     RelicBuff,
 };
@@ -105,14 +105,7 @@ impl Movement<'_> {
                 }
             }
         }
-        if let Some(items) = inventory_mut(self.current)? {
-            for item in items
-                .values_mut()
-                .filter(|item| item.field_str("id") == Some("rogue_6_scrap_G_03"))
-            {
-                add_value(item, revealed);
-            }
-        }
+        on_nodes_revealed(self.current, revealed)?;
         self.pushes.push(broke("rogue_6_scrap_P_07"));
         Ok(())
     }

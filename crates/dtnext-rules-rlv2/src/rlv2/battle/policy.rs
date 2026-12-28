@@ -160,14 +160,10 @@ pub(in crate::rlv2) mod finish {
         pub zone_end: bool,
         pub hunt: bool,
         pub hunt_boss: bool,
-        pub battle_slot: Option<&'static str>,
         pub now: i64,
     }
 
     impl FinishInput<'_> {
-        pub fn record_battle_type(&self, state: &mut PlayerState) {
-            if let Some(slot) = self.battle_slot { run_counter_add(state, &["battles", slot], 1); }
-        }
         pub fn is_nonterminal(&self, result: &Resolution) -> bool {
             !result.verdict.final_battle && !self.zone_end && self.kind & 4 == 0
         }
@@ -182,6 +178,34 @@ pub(in crate::rlv2) mod finish {
     }
 
     impl BattlePhase<'_, '_, '_> {
+        pub fn record_result(&mut self, victory: bool) -> RuleResult {
+            use crate::rlv2::event_kind::{BATTLE_NORMAL, BATTLE_ELITE, BATTLE_BOSS, INCIDENT};
+            let b = self.battle;
+            if !b.outcome.played_out() { return Ok(()); }
+            if victory {
+                run_counter_add(self.state, &["wonStages", b.stage], 1);
+            }
+            // 2231 的遭遇战结算仍剩 2 点生命，计入普通战次数，未计入胜场。
+            if !victory && (b.kind != INCIDENT || self.player["property"]["hp"]["current"].i64_or_zero() <= 0) {
+                return Ok(());
+            }
+            if b.hunt && !b.hunt_boss || matches!(b.stage, "ro6_b_5" | "ro6_b_5_b") {
+                return Ok(());
+            }
+            let slot = if b.kind & BATTLE_BOSS != 0 { "boss" }
+                else if b.kind & BATTLE_ELITE != 0 { "elite" }
+                else if b.kind & BATTLE_NORMAL != 0 { "normal" }
+                else if b.kind == INCIDENT {
+                    let stage = self.pkg.rogue_detail(b.theme).and_then(|d| d.dict_record("Stages", b.stage))
+                        .or_internal("遭遇战关卡配置缺失")?;
+                    if stage.i64("IsBoss") == Some(1) { "boss" }
+                    else if stage.i64("IsElite") == Some(1) { "elite" }
+                    else { "normal" }
+                } else { return Ok(()) };
+            run_counter_add(self.state, &["battles", slot], 1);
+            Ok(())
+        }
+
         pub fn apply_failure_protection(&mut self, result: &mut Resolution, exclude_leaders: bool) -> RuleResult {
             use crate::rlv2::battle::setup::FailureProtection;
             let b = self.battle;
@@ -203,23 +227,6 @@ pub(in crate::rlv2) mod finish {
                 let mut pending = crate::rlv2::runtime::pending::PendingQueue::take(self.player);
                 pending.retain(|event| event["type"] != "BATTLE_SHOP");
                 pending.install(self.player);
-            }
-        }
-
-        pub fn deployment_stats(&mut self, on_deploy: impl Fn(&mut PlayerState, &str, i64)) {
-            let outcome = self.battle.outcome;
-            for (branch, counts) in [
-                ("charDeployments", &outcome.deployments),
-                ("skillTriggers", &outcome.skill_triggers),
-                ("enemyKills", &outcome.enemy_kills),
-            ] {
-                for (id, count) in counts {
-                    run_counter_add(self.state, &[branch, id], *count);
-                    if branch == "charDeployments" {
-                        if id.starts_with("char_") { run_counter_add(self.state, &["deployments"], *count); }
-                        on_deploy(self.state, id, *count);
-                    }
-                }
             }
         }
 
@@ -276,7 +283,6 @@ pub(in crate::rlv2) mod finish {
     pub(in crate::rlv2) trait FinishRules: Sync {
         fn describe(&self, _state: &mut PlayerState, _pkg: &Package, _b: &FinishInput<'_>) -> RuleResult<Verdict> { Ok(Verdict::default()) }
         fn early_damage(&self, _phase: &mut BattlePhase<'_, '_, '_>, _r: &mut Resolution) -> RuleResult { Ok(()) }
-        fn counts_attempt(&self) -> bool { true }
         /// Returns true only if this ruleset completely handled a retreat and the shared queue must not be replaced.
         fn after_attempt(&self, _phase: &mut BattlePhase<'_, '_, '_>, _r: &mut Resolution) -> RuleResult<bool> { Ok(false) }
         fn after_verdict(&self, _phase: &mut BattlePhase<'_, '_, '_>, _r: &mut Resolution, _perfect: bool) -> RuleResult { Ok(()) }
@@ -303,10 +309,6 @@ pub(in crate::rlv2) mod finish {
                 ..Verdict::default()
             })
         }
-    }
-
-    pub(in crate::rlv2) fn track_level_ups(state: &mut PlayerState, property: &Value, before: i64) {
-        run_counter_add(state, &["levelUps"], (property["level"].as_i64().unwrap_or(before) - before).max(0));
     }
 
     impl super::super::rewards::RewardRules for Legacy {}

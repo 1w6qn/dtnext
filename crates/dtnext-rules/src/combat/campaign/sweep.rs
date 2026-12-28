@@ -67,10 +67,7 @@ fn sweep_plan(
     let remaining = period.budget.remaining();
     let stage = period.stage(stage_id).map_err(|_| "剿灭委托未开放，或轮换期已结束")?;
     check_campaign_unlock(state, package, stage.kind, stage_id).map_err(|_| "请先完成剿灭前置主线和关卡条件")?;
-    let sweep_start = campaign_root(package)
-        .and_then(|root| root.table("CampaignConstTable"))
-        .and_then(|table| table.i64("SweepStartTime"))
-        .ok_or("剿灭代理开放时间缺失")?;
+    let sweep_start = sweep_start_time(package).ok_or("剿灭代理开放时间缺失")?;
     if stage.kind == CampaignStageKind::Training {
         return Err("演习委托不可扫荡");
     }
@@ -133,53 +130,44 @@ pub fn battle_sweep(
     item_id: &str,
     inst_id: Option<i64>,
 ) -> RuleResult<SweepOutcome> {
-    let mut period = CampaignPeriod::load(state, package, now)?;
+    let period = CampaignPeriod::load(state, package, now)?;
     let before = period.budget.current;
     let selection = CardSelection::Requested { item_id, inst_id };
     let Ok(SweepPlan { card, ap_cost, ap_return, kills, gain, gained }) = sweep_plan(&period, state, stage_id, selection)
     else {
         return Ok(reject_sweep(before));
     };
-    card.apply(state)?;
-    if ap_cost > 0 {
-        dtnext_rules_core::item::grant_ap(state, Some(package), now, ap_return - ap_cost)?;
-        crate::mission_progress::on_cost_ap(state, package, ap_cost - ap_return)?;
+    let spent = ap_cost - ap_return;
+    if spent > 0 {
+        if !dtnext_rules_core::item::debit_ap(state, Some(package), now, spent)? {
+            return Ok(reject_sweep(before));
+        }
+        crate::mission_progress::on_cost_ap(state, package, spent)?;
     }
+    card.apply(state)?;
+    crate::mission_progress::on_campaign_sweep(state, package, kills)?;
     crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
         stage_id,
         started_at: now,
-        ap_spent: ap_cost - ap_return,
+        ap_spent: spent,
         rank: 3,
-        kills,
+        total_kills: kills,
+        runs: 1,
         campaign: true,
         squad: &Value::Null,
     })?;
-    period.budget.earn(gained);
-    let after = period.budget.current;
-    period.commit(state)?;
-    crate::backflow::advance(state, package, now, crate::backflow::Progress::Annihilation, gained)?;
-    crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_cost - ap_return)?;
-    let diamond_rewards = grant_rewards(
-        state,
-        Some(package),
-        now,
-        &[RewardBundle::new("4003", gained, "DIAMOND_SHD")],
-    )?;
-    let rewards = grant_rewards(
-        state,
-        Some(package),
-        now,
-        &[RewardBundle::new("4001", gain.gold_gain, "GOLD")],
-    )?;
-    crate::battle::grant_player_exp(state, package, now, gain.exp_gain)?;
+    let payout = period.credit(state, gained)?;
+    crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, spent)?;
+    let rewards = gain.grant(state, package, now)?;
+    let exp_gain = crate::battle::grant_player_exp(state, package, now, gain.exp_gain)?;
     Ok(SweepOutcome {
         result: 0,
-        current_fee_before: before,
-        current_fee_after: after,
-        diamond_rewards,
+        current_fee_before: payout.before,
+        current_fee_after: payout.before + payout.gained,
+        diamond_rewards: payout.rewards,
         rewards,
         ap_return,
-        exp_gain: gain.exp_gain,
+        exp_gain,
         gold_gain: gain.gold_gain,
     })
 }

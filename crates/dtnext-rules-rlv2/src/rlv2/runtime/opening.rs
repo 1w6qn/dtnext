@@ -133,7 +133,6 @@ mod recipes {
                 "rogue_2_relic_fight_54", "rogue_2_relic_fight_132",
             ],
             reached_support: rogue_2_progress::support_available,
-            random_group_locked: true,
             ..STANDARD
         }),
         player: Some(|_, e, _, _, player| {
@@ -405,7 +404,6 @@ struct StageResult {
 struct StandardOpening {
     monthly_relics: &'static [&'static str],
     reached_support: fn(&mut PlayerState, &Value) -> bool,
-    random_group_locked: bool,
     exact_preset_bands: bool,
     show_mapped_template: bool,
 }
@@ -413,7 +411,6 @@ struct StandardOpening {
 const STANDARD: StandardOpening = StandardOpening {
     monthly_relics: &[],
     reached_support: |_, record| has_reached_zone3(record),
-    random_group_locked: false,
     exact_preset_bands: false,
     show_mapped_template: false,
 };
@@ -570,9 +567,8 @@ fn standard_queue(
             0,
         );
     }
-    let random = !recipe.random_group_locked
-        || preset
-        || state.get_i64(&[
+    let random = e.mode.preset()
+        || state.get_i64_or_zero(&[
             "rlv2",
             "outer",
             theme,
@@ -580,7 +576,7 @@ fn standard_queue(
             "recruitSet",
             "recruit_group_random",
             "state",
-        ]) == Some(1);
+        ]) > 0;
     events.recruit(
         recruit_groups(&e.init, random),
         preset.then_some(predefined),
@@ -692,6 +688,7 @@ pub(in crate::rlv2) fn create(
         .then(|| state.get(&["rlv2", "current", "player", "property"]))
         .flatten();
     ensure_outer_theme(state, pkg, theme, &e.detail, &e.init)?;
+    crate::rlv2::archive::collections::sync_theme(state, pkg, theme, now)?;
     if let Some(check) = recipe.after_outer_check {
         check(state, pkg, &e.detail, args, e.mode(), now)?;
     }

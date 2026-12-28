@@ -7,6 +7,20 @@ pub(super) fn opens_new_topics(package: &Package) -> bool {
     dtnext_rules_core::gamedata::feature_flag(package, "IsSandboxPermFuncEnabled") != Some(false)
 }
 
+pub(super) fn topic_started(basic: &Value, topic: &str, now: i64) -> Result<bool> {
+    let row = basic.get(topic).with_context(|| format!("缺少生息演算主题配置 {topic}"))?;
+    Ok(now >= row.config_positive("topicStartTime")?)
+}
+
+pub(super) fn require_entry(player: &mut PlayerState, basic: &Value, topic: &str, now: i64) -> Result<()> {
+    anyhow::ensure!(topic_started(basic, topic, now)?, "生息演算主题尚未开放");
+    anyhow::ensure!(
+        dtnext_rules_core::activity::stage_3_8_cleared(player),
+        "生息演算需要先通关主线 3-8"
+    );
+    Ok(())
+}
+
 pub(super) trait ConfigValue {
     fn config_i64(&self, key: &str) -> Result<i64>;
     fn config_count(&self, key: &str) -> Result<i64> {

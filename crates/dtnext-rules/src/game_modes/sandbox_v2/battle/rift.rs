@@ -422,7 +422,7 @@ pub(super) fn battle_progress(
     node: &str,
     output: &Value,
     kills: i64,
-    captured: i64,
+    hunt: &super::settlement::Hunt,
     rewards: &BTreeMap<String, i64>,
     bosses: &[String],
     raids: &raid::Outcome,
@@ -461,37 +461,14 @@ pub(super) fn battle_progress(
                 && key.rsplit_once('_').is_some_and(|(_, suffix)| done(suffix))
                 && (goal != "boss_hunt_10" || done("xbbtl")),
         )
-    } else if goal.starts_with("wild_hunt_") || goal == "prey_hunt_1" || goal == "dum_hunt" {
-        let objective_hunted = strings(&output["huntedUniEnemies"])
-            .filter(|id| {
-                ctx.private["riftRare"][*id].is_object()
-                    && ctx.save["rift"]["enemy"]["rareAnimal"][*id].is_null()
-            })
-            .collect::<BTreeSet<_>>()
-            .len() as i64;
-        let captures: i64 = rewards
-            .iter()
-            .filter(|(id, _)| {
-                let suffix = id
-                    .rsplit('_')
-                    .next()
-                    .and_then(|suffix| suffix.parse::<i64>().ok());
-                let animal = id.contains("_animal_");
-                animal
-                    && match goal {
-                        "wild_hunt_1" => matches!(suffix, Some(26 | 36)),
-                        "wild_hunt_2" => matches!(suffix, Some(27 | 37)),
-                        "dum_hunt" => matches!(suffix, Some(25 | 35)),
-                        _ => matches!(suffix, Some(21 | 22 | 24 | 31 | 32 | 34)),
-                    }
-            })
-            .map(|(_, count)| count)
-            .sum();
-        if goal == "dum_hunt" {
-            captures
-        } else {
-            objective_hunted.max(captures)
-        }
+    } else if goal == "wild_hunt_1" {
+        hunt.defeated_deer
+    } else if goal == "wild_hunt_2" {
+        hunt.defeated_turtles
+    } else if goal == "prey_hunt_1" {
+        hunt.defeated_beasts + hunt.caught_beasts
+    } else if goal == "dum_hunt" {
+        hunt.caught_packbeasts
     } else if goal.starts_with("miner_convoy_") {
         list(&output["messengerReachExitUids"]).len() as i64
     } else if goal.starts_with("thief_cap_") {
@@ -522,7 +499,7 @@ pub(super) fn battle_progress(
         0
     };
     let sub_progress = match sub {
-        "sandbox_1_subquest_02" | "sandbox_1_subquest_06" => captured,
+        "sandbox_1_subquest_02" | "sandbox_1_subquest_06" => hunt.captured,
         "sandbox_1_subquest_03" | "sandbox_1_subquest_07" => kills,
         "sandbox_1_subquest_04" => {
             let mut count = 0;
@@ -708,21 +685,22 @@ fn rewards(
     } else if hunt {
         if win {
             main.push(item("preserve", [1, 1, 1, 2, 2, 3, 3, 4][level as usize]));
-            main.push(item(
-                if level <= 1 {
-                    "wood"
-                } else if level <= 4 {
-                    "stone"
-                } else {
-                    "iron"
-                },
-                10 + level * 2,
-            ));
+            let (material, count) = [
+                ("wood", 10),
+                ("wood", 16),
+                ("stone", 10),
+                ("stone", 12),
+                ("stone", 14),
+                ("iron", 8),
+                ("iron", 9),
+                ("iron", 10),
+            ][level as usize];
+            main.push(item(material, count));
         } else {
             main.push(item("gold", if level == 0 { 25 } else { 30 + level * 10 }));
         }
         if secondary {
-            sub.push(item("gold", 40 + level * 10));
+            sub.push(item("gold", (40 + level * 10).min(100)));
         }
     } else {
         if win {
@@ -732,18 +710,28 @@ fn rewards(
                 item("condiment", [1, 2, 3, 3, 3, 3, 4, 4][level as usize]),
             ]);
         } else {
-            main.push(item("gold", 40 + level * 10));
+            main.push(item("gold", (40 + level * 10).min(100)));
+        }
+        // 报酬预览只展示随机物资组，未给出组内权重。食材为独立的固定报酬。
+        let food = match (win, level) {
+            (true, 2) => Some(("crab", 3)),
+            (true, 3 | 4) => Some(("venison", 3)),
+            (true, 5) => Some(("beef", 3)),
+            (true, 6 | 7) => Some(("supermeat", 1)),
+            (false, 3 | 4) => Some(("crab", 2)),
+            (false, 5) => Some(("venison", 2)),
+            (false, 6 | 7) => Some(("beef", 2)),
+            _ => None,
+        };
+        if let Some((id, count)) = food {
+            main.push(item(id, count));
         }
         if secondary {
             sub.push(item("dimensioncoin", (4 + level).min(10)));
         }
     }
     if !fixed {
-        let base = if !hunt && level == 6 {
-            1920
-        } else {
-            960 + 240 * level
-        };
+        let base = [960, 1200, 1440, 1680, 1920, 2160, 1920, 2400][level as usize];
         score = i64::from(win) * base + i64::from(secondary) * (base / 4);
     }
     (main, sub, score)

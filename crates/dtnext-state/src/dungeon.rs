@@ -34,10 +34,6 @@ impl DungeonStageField {
             Self::NoCostCount => "noCostCnt",
         }
     }
-
-    fn default_value(self, stage: &str) -> i64 {
-        i64::from(self == Self::NoCostCount && stage.contains("guide"))
-    }
 }
 
 /// Whole-row update. The private ordered wire map preserves unowned fields
@@ -62,14 +58,16 @@ impl<'stage> DungeonStageEntry<'stage> {
 
     fn fill_defaults(&mut self) {
         for field in DungeonStageField::FIELDS {
-            self.fields.entry(field.wire()).or_insert_with(|| Value::from(field.default_value(self.stage)));
+            if field != DungeonStageField::NoCostCount {
+                self.fields.entry(field.wire()).or_insert_with(|| Value::from(0));
+            }
         }
     }
 
     pub fn get(&self, field: DungeonStageField) -> i64 {
         match self.fields.get(field.wire()) {
             Some(value) => value.as_i64().expect("validated stage counter"),
-            None => field.default_value(self.stage),
+            None => 0,
         }
     }
 

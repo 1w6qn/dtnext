@@ -2708,6 +2708,21 @@
             }
         }
     },
+    "serverRules": {
+        "classicMissions": {
+            "unlockTime": 1668499200,
+            "runes": [
+                ["enemy_norgst_1", "enemy_hp_3"],
+                ["char_cost_slow_2", "enemy_magicresistance_1"],
+                ["enemy_atk_3", "token_predefinecanoe_1", "token_canoe_1"],
+                ["enemy_hvyslr_amod_2", "enemy_hp_2", "token_tidectrl_movespeed_1"],
+                ["enemy_hvyslr_bmod_2", "char_atk_3", "token_tidectrl_atkspeed_1"],
+                ["char_blockcnt_add", "global_costrecovery_3", "global_squadnum_2"],
+                ["enemy_atk_1", "char_blockcnt_add_2", "enemy_durbus_1"],
+                ["enemy_hvyslr_amod_3", "token_tidectrl_movespeed_1", "char_cdtime_1"]
+            ]
+        }
+    },
     "playerDataDelta": {
         "modified": {
             "crisis": {

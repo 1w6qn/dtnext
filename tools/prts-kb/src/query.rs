@@ -1,10 +1,10 @@
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range};
 
 use anyhow::{anyhow, Context, Result};
 use clap::Args;
 use regex::{Regex, RegexBuilder};
 
-use crate::{Catalog, Index, Section};
+use crate::{html, Catalog, Index, Section};
 
 #[derive(Args)]
 pub(super) struct Show {
@@ -68,14 +68,6 @@ fn hits<'a>(
         })
 }
 
-fn section_key(number: &str) -> Result<Vec<u64>> {
-    number
-        .split('.')
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .with_context(|| format!("无效的章节号：{number}"))
-}
-
 fn select_section<'a>(
     lines: &'a [&'a str],
     sections: &[Section],
@@ -91,17 +83,12 @@ fn select_section<'a>(
         .level
         .parse::<usize>()
         .with_context(|| format!("章节 {} 的层级无效：{}", section.number, section.level))?;
-    let key = section_key(&section.number)?;
-    let mut occurrence = 0;
-    for s in sections {
-        if s.level == section.level
-            && s.line == section.line
-            && s.number != section.number
-            && section_key(&s.number)? < key
-        {
-            occurrence += 1;
-        }
-    }
+    let heading = html::extract_text(&section.line);
+    let occurrence = sections
+        .iter()
+        .take_while(|s| s.number != section.number)
+        .filter(|s| s.level == section.level && html::extract_text(&s.line) == heading)
+        .count();
 
     let mut headings = lines.iter().enumerate().filter_map(|(i, line)| {
         let text = line.trim_start_matches('#');
@@ -114,7 +101,13 @@ fn select_section<'a>(
     });
     let (start, _, _) = headings
         .by_ref()
-        .filter(|&(_, depth, text)| depth == level && text == section.line)
+        .filter(|&(i, depth, text)| {
+            // PRTS 的章节元数据合并了标题内的换行，快照正文会把副标题单列。
+            depth == level
+                && heading.trim().strip_prefix(text).is_some_and(|rest| {
+                    rest.is_empty() || lines.get(i + 1).is_some_and(|line| line.trim() == rest)
+                })
+        })
         .nth(occurrence)
         .ok_or_else(|| anyhow!("正文中找不到章节标题：{} {}", section.number, section.line))?;
     let end = headings
@@ -129,9 +122,9 @@ impl Show {
         let entry = index
             .pages
             .get(resolved)
-            .ok_or_else(|| anyhow!("未收录：{}（先运行 sync）", self.title))?;
-        let page = entry.load()?;
-        let timestamp = entry
+            .ok_or_else(|| anyhow!("未收录：{}，请核对页面清单和本地快照", self.title))?;
+        let page = entry.load(resolved)?;
+        let timestamp = page
             .timestamp
             .as_deref()
             .filter(|s| !s.is_empty())
@@ -169,7 +162,7 @@ impl Show {
             }
             println!(
                 "……（已截断，共 {} 行；用 --max-lines 0 查看全部）",
-                all.len()
+                lines.len()
             );
         } else {
             println!("{}", lines.join("\n"));
@@ -183,14 +176,18 @@ impl Search {
         let pattern = pattern(&self.query, self.regex)?;
         let topic = self.topic.filter(|t| !t.is_empty());
         let mut count = 0;
+        let mut seen = HashSet::new();
         for title in catalog.pages().keys() {
-            let Some(entry) = index.pages.get(index.resolve(title)) else {
+            let resolved = index.resolve(title);
+            let Some(entry) = index.pages.get(resolved) else {
                 continue;
             };
-            if topic.as_ref().is_some_and(|t| !entry.topics.contains(t)) {
+            if topic.as_ref().is_some_and(|t| !entry.topics.contains(t))
+                || !seen.insert(entry.pageid)
+            {
                 continue;
             }
-            let page = entry.load()?;
+            let page = entry.load(resolved)?;
             let lines: Vec<_> = page.text.lines().collect();
             for (i, range) in hits(&lines, &pattern, self.context) {
                 count += 1;

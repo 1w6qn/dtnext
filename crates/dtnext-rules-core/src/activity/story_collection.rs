@@ -108,6 +108,36 @@ pub fn stage_belongs(package: &Package, stage: &str) -> bool {
         .is_some_and(|id| modern_basic(package, id).is_some() || legacy_stage(package, id, stage))
 }
 
+// 掉落展示只区分首次通过与三星，未标数量。前三期据同期攻略与 Terra Wiki 逐关核对，其余取 PRTS。
+pub fn first_coin(package: &Package, stage: &str, item: &str) -> Option<i64> {
+    let id = stage_activity(stage)?;
+    if stage_activity(item) != Some(id)
+        || (legacy::currency_activity(item) != Some(id) && modern_token(package, id) != Some(item))
+    {
+        return None;
+    }
+    let (_, suffix) = stage.split_once('_')?;
+    if id == "act9mini" && suffix == "05#f#" {
+        return Some(60);
+    }
+    let number = suffix.trim_end_matches("#f#").parse::<usize>().ok()?;
+    let amounts: &[i64] = match id {
+        "act4d0" => &[20, 30, 40, 50, 60],
+        "act6d5" => &[10, 20, 30, 30, 40, 40, 40, 50],
+        "act7d5" => &[10, 20, 30, 40, 50, 50],
+        "act10d5" => &[20, 20, 30, 30, 40, 40, 50],
+        "act7mini" => &[30, 30, 40, 40, 60],
+        "act8mini" => &[30, 30, 40, 40, 50, 50, 60],
+        "act9mini" => &[30, 30, 40, 50, 50, 70],
+        "act10mini" => &[20, 20, 30, 30, 40, 40, 50, 50, 50, 50],
+        "act13d0" | "act15d5" | "act11mini" | "act12mini" | "act13mini" | "act14mini"
+        | "act15mini" | "act16mini" | "act17mini" | "act18mini" | "act19mini" | "act20mini"
+        | "act21mini" => &[20, 20, 30, 30, 40, 40, 50, 50],
+        _ => return None,
+    };
+    amounts.get(number.checked_sub(1)?).copied()
+}
+
 pub fn stage_gate(package: &Package, stage: &str, now: i64) -> Option<bool> {
     let id = stage_activity(stage)?;
     if legacy_stage(package, id, stage) {

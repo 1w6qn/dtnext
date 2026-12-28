@@ -690,7 +690,7 @@ pub(in crate::rlv2) fn confirm_expedition_return(state: &mut PlayerState, pkg: &
             let count = reward["count"].i64_or_zero();
             match reward["id"].as_str() {
                 Some("rogue_3_vision") => {
-                    super::super::rogue_3_chaos::change_vision(&mut current, pkg, count)
+                    super::super::rogue_3_chaos::grant_vision(state, &mut current, pkg, count)
                 }
                 Some("rogue_3_gold") => rogue_3_modes::grant_gold(state, &mut current["player"], count),
                 _ => {}
@@ -911,7 +911,6 @@ pub(in crate::rlv2) mod exchange {
         detail: &Record<'_>,
         current: &Value,
         choice: &str,
-        now: i64,
     ) -> Option<Vec<(String, i64)>> {
         let (family, step) = exchange_step(choice, "choice_")?;
         let key = format!("{choice}|{}", current["player"]["cursor"]);
@@ -939,14 +938,12 @@ pub(in crate::rlv2) mod exchange {
         let mut ids = if family == TOTEM_FAMILY {
             item_pool(detail, THEME, "totem")
         } else {
-            crate::rlv2::rogue_3_chaos::relic_pool(state, detail, current, now)
+            crate::rlv2::archive::relics::pool(state, detail, current, THEME)
         };
         ids.retain(|id| {
-            !id.contains("_boss")
-                && !has_relic(current, id)
-                && detail.dict_record("Items", id).is_some_and(|row| {
-                    row.i64("Rarity") == Some(rarity) && row.bool("CanSacrifice") == Some(true)
-                })
+            detail.dict_record("Items", id).is_some_and(|row| {
+                row.i64("Rarity") == Some(rarity) && row.bool("CanSacrifice") == Some(true)
+            })
         });
         Some(if ids.is_empty() {
             Vec::new()

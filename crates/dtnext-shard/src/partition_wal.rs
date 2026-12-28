@@ -201,6 +201,9 @@ impl EncodedSnapshot {
 
 fn validate_partition(key: &str, value: &Value) -> Result<()> {
     PlayerState::validate_restored_partition(key, value)?;
+    if key == dtnext_state::EXT_PARTITION {
+        dtnext_store::validate_snapshot_extensions(value)?;
+    }
     ensure!(
         dtnext_json::fits_depth(value, PARTITION_DEPTH),
         "partition {key} exceeds applied WAL JSON depth limit"

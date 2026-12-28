@@ -1,5 +1,4 @@
 use super::shop_items::{charge_consumable, grant_rewards};
-use crate::calendar::civil_from_days;
 use crate::shop::{
     good_window_open, skin_exists, store_key, value_i64, PurchaseHistory, ShopListKind, ShopTables,
 };
@@ -174,9 +173,7 @@ mod purchase {
                 now,
                 shop,
                 good_id,
-                PackPayment::Direct {
-                    paid_or_developer: free_cash,
-                },
+                PackPayment::Direct { free_cash },
             ),
             ShopPurchase::GpWithTicket { good_id, ticket_id } => buy_gp_good(
                 state,
@@ -457,128 +454,6 @@ fn set_store_entry(
     Ok(())
 }
 
-const RESET_OFFSET_SECS: i64 = 4 * 3600;
-
-fn month_index(now: i64) -> i64 {
-    let days = crate::reset::game_day_key(now);
-    let (year, month, _) = civil_from_days(days);
-    year * 100 + month
-}
-
-/// PRTS 采购凭证区仅月度模组数据块每月恢复 4 次兑换，Perm 和 Temp 不定期轮换。
-fn reset_es_month_purchases(state: &mut PlayerState) -> RuleResult<bool> {
-    let path = ["shop", "ES", "info"];
-    let Some(Value::Array(mut info)) = state.get(&path) else { return Ok(false) };
-    let previous = info.len();
-    info.retain(|entry| !entry.field_str("id").is_some_and(|id| id.starts_with("ES_xShdShopMonth")));
-    if info.len() == previous {
-        return Ok(false);
-    }
-    Ok(state.set_value(&path, Value::Array(info))?)
-}
-
-// HS 与 CLASSIC 的阶梯编号不同步，月度商品须按显式整月窗口识别。
-fn covers_shop_month(good: &Value, month: i64) -> bool {
-    let (Some(start), Some(end)) = (
-        good.field_i64("goodStartTime"),
-        good.field_i64("goodEndTime"),
-    ) else {
-        return false;
-    };
-    start > 0
-        && end >= start
-        && end < i64::MAX - RESET_OFFSET_SECS
-        && month_index(start) == month
-        && month_index(start - 1) != month
-        && month_index(end) == month
-        && month_index(end + 1) != month
-}
-
-fn reset_voucher_month(
-    state: &mut PlayerState,
-    tables: &ShopTables,
-    kind: ShopListKind,
-    month: i64,
-) -> RuleResult {
-    let store = store_key(kind);
-    let table = tables.table(kind);
-    let goods = some_or!(table.field_array("goodList"), return Ok(()));
-    let mut materials = Vec::new();
-    for good in goods.iter().filter(|row| covers_shop_month(row, month)) {
-        if let Some(key) = good
-            .field_str("progressGoodId")
-            .filter(|key| !key.is_empty())
-        {
-            let path = ["shop", store, "progressInfo", key];
-            let Some(Value::Object(mut entry)) = state.get(&path) else {
-                continue;
-            };
-            let count = entry.get("count").and_then(value_i64).unwrap_or(0);
-            let order = entry.get("order").and_then(value_i64).unwrap_or(1);
-            if count != 0 || order != 1 {
-                entry.insert("count".to_string(), json!(0));
-                entry.insert("order".to_string(), json!(1));
-                state.set_value(&path, Value::Object(entry))?;
-            }
-        } else if kind == ShopListKind::High && good["item"]["type"] == "MATERIAL" {
-            if let Some(id) = good.field_str("goodId") {
-                materials.push(id);
-            }
-        }
-    }
-    if !materials.is_empty() {
-        let path = ["shop", store, "info"];
-        if let Some(Value::Array(mut info)) = state.get(&path) {
-            let mut changed = false;
-            for row in &mut info {
-                if row
-                    .field_str("id")
-                    .is_some_and(|id| materials.contains(&id))
-                    && row.field_i64("count").is_some_and(|count| count > 0)
-                {
-                    row["count"] = json!(0);
-                    changed = true;
-                }
-            }
-            if changed {
-                state.set_value(&path, Value::Array(info))?;
-            }
-        }
-    }
-    Ok(())
-}
-
-pub fn refresh_monthly_shop(
-    state: &mut PlayerState,
-    tables: &ShopTables,
-    now: i64,
-) -> RuleResult<bool> {
-    let month = month_index(now);
-    let stored = crate::ext::ext_get_i64(state, &["shop", "lsResetMonth"]);
-    if stored == Some(month) {
-        return Ok(false);
-    }
-    if let Some(stored) = stored {
-        if stored > month {
-            return Ok(false);
-        }
-    } else {
-        // 导入时只记基线，不能用 LS 阶梯编号反推月份。
-        crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
-        // 隐藏基线同样是持久化变更；调用方必须提交收据，跨月才能正确识别重置。
-        return Ok(true);
-    }
-    // 已结束的 LS 仍需购买记录展示售罄，等 refresh_ls_shop 切换期次再清空。
-    if !tables.low_shop_unavailable(now) && state.contains(&["shop", "LS", "info"]) {
-        state.set_value(&["shop", "LS", "info"], json!([]))?;
-    }
-    reset_voucher_month(state, tables, ShopListKind::High, month)?;
-    reset_voucher_month(state, tables, ShopListKind::Classic, month)?;
-    reset_es_month_purchases(state)?;
-    crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
-    Ok(true)
-}
-
 fn prepare_store_purchase(
     state: &mut PlayerState,
     inputs: &ShopInputs<'_>,
@@ -593,9 +468,6 @@ fn prepare_store_purchase(
         ..
     } = *inputs;
     positive_count(count)?;
-    if matches!(kind, Low | High | Classic | Extra) {
-        refresh_monthly_shop(state, tables, now)?;
-    }
     if kind == ShopListKind::Low {
         // 先切换期次，避免旧账本误判新商品已购。
         crate::shop::refresh_ls_shop(state, tables, now)?;
@@ -631,6 +503,7 @@ fn buy_store_good(
         voucher,
         ..
     } = *inputs;
+    let at = if kind == Low { crate::shop::shelf_time(state, now) } else { now };
     let table = match kind {
         Social => Cow::Owned(
             tables
@@ -638,14 +511,19 @@ fn buy_store_good(
                 .map_err(RuleError::internal)?,
         ),
         Lmtgs => Cow::Owned(crate::limited_shop::list_body(tables, gacha, now)),
-        Low if tables.low_shop_unavailable(now) => return Ok(BuyOutcome::rejected()),
-        Low => tables.low_at(now),
+        Low => {
+            let low = tables.low_at(at);
+            if crate::shop::availability::low_catalog(&low, at).is_err() {
+                return Ok(BuyOutcome::rejected());
+            }
+            low
+        }
         Rep => Cow::Owned(tables.rep_list_at(now)),
         High | Classic | Extra => tables.exchange_at(kind, package, gacha, now),
         _ => Cow::Borrowed(tables.table(kind)),
     };
     let good = some_or!(
-        open_good(&table, "goodList", good_id, now),
+        open_good(&table, "goodList", good_id, at),
         return Ok(BuyOutcome::rejected())
     );
     let voucher_shop = matches!(kind, High | Classic);
@@ -667,7 +545,7 @@ fn buy_store_good(
             .field_str("groupId")
             .or_internal("资质凭证商品缺少分组")?;
         let total = state.get_i64_or_zero(&["shop", "LS", "lggCostTotal"]);
-        let unlocked = crate::shop::availability::eligible_group(state, &table, now, total);
+        let unlocked = crate::shop::availability::eligible_group(state, &table, at, total);
         let ids = table["groups"].as_array().or_internal("资质凭证缺少阶段")?;
         let rank = |g: Option<&str>| ids.iter().position(|row| row.as_str() == g);
         if rank(Some(group_id)).is_none() || rank(Some(group_id)) > rank(unlocked) {
@@ -717,7 +595,7 @@ fn buy_store_good(
             delivery.voucher = voucher;
             Store::Low(&table)
         }
-        Social => Store::Social(good),
+        Social => Store::Social,
         _ => Store::Standard(kind),
     };
     StoreOrder {
@@ -786,7 +664,7 @@ pub(crate) fn grant_single_shop_reward(
         ));
     }
     let package = package.or_internal("missing shop character content")?;
-    if !(1..=8).contains(&reward.count)
+    if !(1..=crate::grant::MAX_CHAR_GRANTS_PER_BUNDLE).contains(&reward.count)
         || package
             .record(CHAR_TABLE, CHAR_CONTAINER, &reward.id)
             .is_none()
@@ -832,7 +710,7 @@ impl<'a> Delivery<'a> {
 enum Store<'a> {
     Standard(ShopListKind),
     Low(&'a Value),
-    Social(&'a Value),
+    Social,
 }
 
 impl Store<'_> {
@@ -840,7 +718,7 @@ impl Store<'_> {
         match self {
             Self::Standard(kind) => store_key(*kind),
             Self::Low(_) => "LS",
-            Self::Social(_) => "SOCIAL",
+            Self::Social => "SOCIAL",
         }
     }
 }
@@ -899,8 +777,8 @@ impl StoreOrder<'_> {
             record_voucher_mission(candidate, package, now, key, total)?;
             match store {
                 Store::Low(table) => record_low_spending(candidate, table, now, total)?,
-                Store::Social(good) => {
-                    apply_social_extras(candidate, good, &delivery, count, total, now)?;
+                Store::Social => {
+                    apply_social_extras(candidate, &delivery, count, total)?;
                     if let Some(pkg) = package {
                         dtnext_rules_core::mission::on_shop_purchase(candidate, pkg, now, key, total)?;
                     }
@@ -936,7 +814,8 @@ fn record_low_spending(state: &mut PlayerState, table: &Value, now: i64, cost: i
         .filter(|value| *value <= i64::from(i32::MAX))
         .or_internal("资质凭证累计消费超出 Int32")?;
     state.set_i64(&path, total)?;
-    if let Some(id) = crate::shop::availability::eligible_group(state, table, now, total) {
+    let at = crate::shop::shelf_time(state, now);
+    if let Some(id) = crate::shop::availability::eligible_group(state, table, at, total) {
         state.set_value(&["shop", "LS", "curGroupId"], json!(id))?;
     }
     Ok(())
@@ -944,11 +823,9 @@ fn record_low_spending(state: &mut PlayerState, table: &Value, now: i64, cost: i
 
 fn apply_social_extras(
     state: &mut PlayerState,
-    good: &Value,
     delivery: &Delivery<'_>,
     count: i64,
     price: i64,
-    now: i64,
 ) -> RuleResult {
     let path = ["shop", "SOCIAL", "costSocialPoint"];
     let cost = state.get(&path).as_ref().and_then(value_i64).unwrap_or(0);
@@ -959,15 +836,6 @@ fn apply_social_extras(
             .as_ref().and_then(value_i64).unwrap_or(0);
         set_store_entry(state, &path, delivery.id, json!(owned.saturating_add(count)))?;
     }
-    // curShopId 恒指向当天信用商店（客户端据此判断是否已跨日）。
-    let shop_id = match good
-        .field_str("curShopId")
-        .filter(|value| !value.is_empty())
-    {
-        Some(value) => value.to_string(),
-        None => crate::credit_shop::social_prefix(now),
-    };
-    state.set_value(&["shop", "SOCIAL", "curShopId"], json!(shop_id))?;
     Ok(())
 }
 

@@ -69,7 +69,7 @@ impl NodeRewards<'_> {
         if depth > 8 || self.items.len() >= 4096 {
             return Err(invalid_reward());
         }
-        if reward.item_type == "UNI_COLLECTION" {
+        if reward.opens_on_grant(self.package)? {
             let package = self.package.ok_or_else(invalid_reward)?;
             for item in reward.unpack(package)? {
                 self.append(item, depth + 1)?;

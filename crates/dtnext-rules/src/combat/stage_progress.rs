@@ -18,20 +18,32 @@ pub(crate) fn apply_start(entry: &mut DungeonStageEntry<'_>) {
 }
 
 pub(crate) fn record_result(state: &mut PlayerState, stage: &str, rank: i64) -> RuleResult<i64> {
+    record_runs(state, stage, rank, 1)
+}
+
+fn record_runs(state: &mut PlayerState, stage: &str, rank: i64, runs: i64) -> RuleResult<i64> {
     let mut entry = state.dungeon_stage_entry_with_defaults(stage)?;
-    let previous = apply_result(&mut entry, rank);
+    let previous = apply_runs(&mut entry, rank, runs);
     state.put_dungeon_stage_entry(entry)?;
     Ok(previous)
 }
 
 pub(crate) fn apply_result(entry: &mut DungeonStageEntry<'_>, rank: i64) -> i64 {
+    apply_runs(entry, rank, 1)
+}
+
+pub(super) fn apply_runs(entry: &mut DungeonStageEntry<'_>, rank: i64, runs: i64) -> i64 {
     let previous = entry.get(DungeonStageField::State);
     entry.set(DungeonStageField::State, previous.max(rank));
     if rank_passed(rank) {
         let count = entry.get(DungeonStageField::CompleteTimes);
-        entry.set(DungeonStageField::CompleteTimes, count.saturating_add(1));
+        entry.set(DungeonStageField::CompleteTimes, count.saturating_add(runs));
     }
     previous
+}
+
+pub(super) fn inherit_rating(state: &mut PlayerState, stage: &str, rank: i64) -> RuleResult<i64> {
+    record_runs(state, stage, rank, 0)
 }
 
 pub(super) fn on_stage_clear(

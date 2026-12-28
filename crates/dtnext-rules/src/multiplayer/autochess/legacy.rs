@@ -5,9 +5,9 @@ use dtnext_rules_core::mission::{
 };
 use serde::Deserialize;
 use super::{AutoChessData, medals, season::state_path};
-use super::progression::{self, append_reward, claim_missions, season_missions, MissionFacts};
+use super::progression::{self, append_reward, claim_missions, MissionFacts};
 pub use crate::reward_claim::Claim as LegacyMilestoneClaim;
-use crate::reward_claim::{claimed_values, Medals, Request, Requirement};
+use crate::reward_claim::{claimed, Medals, Request, Requirement};
 use crate::grant::grant_rewards_with_chars;
 
 pub(super) const SHARED: &str = "autochessSeason";
@@ -190,8 +190,7 @@ fn refresh_modes(state: &mut PlayerState, season: &Value, activity: &str) -> Rul
         let path = state_path(activity, &["mode", id, "unlock"]);
         state.set_value(&path, json!(unlocked))?;
         if unlocked && current["unlock"] != true && prerequisite.is_some() {
-            crate::system_push::enqueue(state, "autoChessSeasonUnlockMode",
-                json!({"actId":activity,"modeId":id}))?;
+            super::season::notify_mode_unlock(state, activity, id)?;
         }
         defaults(
             state,
@@ -451,7 +450,7 @@ pub fn claim_milestones(
     let rows = season["milestoneList"].as_array().or_internal("卫戍协议缺少历史功勋奖励")?;
     let point = state.get_i64_or_zero(&state_path(activity, &["milestone", "point"]));
     let got_path = state_path(activity, &["milestone", "got"]);
-    let got = claimed_values(state, &got_path);
+    let got = claimed(state, &got_path)?;
     let request = Request::one_or_all(milestone_id, point, now);
     let mut reached = Vec::new();
     for row in rows {
@@ -492,8 +491,7 @@ pub(crate) fn confirm_missions(
     }
     let (group, missions) = some_or!(activity_missions(package, activity), return Ok(out));
     let mut next = state.fork();
-    let missions = season_missions(&missions, activity);
-    let out = claim_missions(&mut next, activity, claim, missions, |state, out, rewards| {
+    let out = claim_missions(&mut next, activity, claim, &missions, |state, out, rewards| {
         for reward in rewards {
             if reward.item_type == "ACTIVITY_ITEM" && reward.id == format!("{activity}_token_chess")
             {

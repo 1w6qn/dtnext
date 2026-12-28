@@ -13,7 +13,7 @@ use dtnext_data::List;
 use serde::Deserialize;
 use self::content::{Group, Source};
 use crate::activities::shared::currency::ShopCoin;
-use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared, stage_state};
+use dtnext_rules_core::activity::{main_entry_cleared, retro::block_open, stage_cleared, stage_state};
 use crate::grant::grant_rewards_with_chars;
 use crate::PlayerEdit;
 
@@ -109,8 +109,9 @@ pub struct TreasureRewards {
     pub items: Vec<Value>,
 }
 
-pub(crate) fn is_stage(stage: &str) -> bool {
-    stage.starts_with("act17side_")
+crate::activities::shared::sidestory::story_stages! {
+    "act17side_", RETRO;
+    active: medal_group,
 }
 
 pub(crate) fn compass_group(item: &str) -> Option<&'static str> {
@@ -185,7 +186,7 @@ fn available(state: &mut PlayerState, group: &Group<'_>, now: i64, rewards: bool
             reward_end,
         } => (start..=if rewards { reward_end } else { end }).contains(&now),
         Source::Retro { start } => {
-            now >= start && flag(state, &["retro", "block", group.id, "open"])
+            now >= start && block_open(state, group.id)
         }
     }
 }
@@ -678,7 +679,7 @@ fn current_group<'a>(
     if let Some(id) = medal_group(package, now) {
         return Group::load(package, id);
     }
-    if !flag(state, &["retro", "block", RETRO, "open"]) {
+    if !block_open(state, RETRO) {
         return Ok(None);
     }
     Ok(Group::load(package, RETRO)?.filter(|group| available(state, group, now, false)))

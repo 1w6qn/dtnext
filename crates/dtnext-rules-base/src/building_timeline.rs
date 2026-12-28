@@ -55,7 +55,6 @@ mod activation {
     const BUILDING_ELAPSED_CLUE_TENDENCY_SCOPE: u8 = 35;
     const BUILDING_ELAPSED_TRADE_ORDER_RARITY: u8 = 36;
     const BUILDING_ELAPSED_ACTIVITY_ROOM_EXCLUSION: u8 = 37;
-    const BUILDING_ELAPSED_TRADE_ORDER_DURATION_SCOPE: u8 = 38;
     pub const BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE: u8 = 39;
     const BUILDING_ELAPSED_FAVOR_BUBBLES: u8 = 40;
     const BUILDING_ELAPSED_WORKSHOP_FORMULA_WIRE: u8 = 41;
@@ -131,12 +130,11 @@ mod activation {
     }
 
     // 线索倾向必须先于作用域启用，不能按版本号重排。
-    const MILESTONES: &[Milestone; 48] = &[
+    const MILESTONES: &[Milestone; 47] = &[
         step!(0, BeforeAdvance, RefreshAtSameTime, crate::recycle::enabled => crate::recycle::enable),
         step!(BUILDING_ELAPSED_CLUE_GUARANTEE, BeforeAdvance, KeepScales, crate::clue::guarantee_enabled => crate::clue::enable_guarantee),
         step!(BUILDING_ELAPSED_FAVOR_BUBBLES, BeforeAdvance, KeepScales, crate::intimacy::favor_bubbles_enabled => crate::intimacy::enable_favor_bubbles),
         step!(BUILDING_ELAPSED_ACTIVITY_ROOM_EXCLUSION, AfterAdvance, RefreshScales, crate::building_skills::ACTIVITY_ROOM_EXCLUSION),
-        step!(BUILDING_ELAPSED_TRADE_ORDER_DURATION_SCOPE, AfterAdvance, RefreshScales, crate::trading::TRADE_ORDER_DURATION_SCOPE),
         step!(BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE, AfterAdvance, RefreshScales, crate::mood::control_static_skill_scope_enabled => crate::mood::enable_control_static_skill_scope),
         step!(BUILDING_ELAPSED_WAREHOUSE, AfterAdvance, KeepScales, crate::manufacture::warehouse_enabled => crate::manufacture::enable_warehouse),
         Milestone {

@@ -6,6 +6,7 @@ use crate::grant::{grant_activity_rewards, grant_rewards_with_chars, reward_item
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::reward_claim::slots::HISTORY;
 
+pub(crate) mod missions;
 pub mod v3;
 
 pub use dtnext_rules_core::backflow::open_server::OPEN_SERVER_TABLE;
@@ -144,8 +145,43 @@ fn update_availability(map: &mut Map<String, Value>, key: &str, days: usize, act
     activity.insert("isAvailable".to_string(), Value::Bool(active && !exhausted));
 }
 
+fn legacy_resources(package: &Package, now: i64) -> Option<Record<'_>> {
+    let constants = package.root(OPEN_SERVER_TABLE)?.table("Constant")?;
+    let start = constants.i64("ResFullOpenStartTime")?;
+    let end = constants.i64("OpenServerV2EndTime")?;
+    (start..=end).contains(&now).then_some(constants)
+}
+
+fn set_legacy_resources(full: &mut Map<String, Value>, remain: i64, today: bool) {
+    full.insert("isAvailable".into(), Value::Bool(remain > 0));
+    full.insert("today".into(), Value::Bool(today));
+    full.insert("remain".into(), Value::from(remain));
+}
+
+// 旧版在领取第八阶段组奖励时开通。导入档仅续算已有的开通时间。
+pub(crate) fn on_guide_group_claim(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    group_id: &str,
+) -> RuleResult {
+    if legacy_resources(package, now).and_then(|c| c.nonempty_str("ResFullOpenGuideGroupThreshold")) != Some(group_id)
+        || state.get_i64(&["openServer", "fullOpen", "startTs"]).is_some_and(|ts| ts > 0)
+    {
+        return Ok(());
+    }
+    let (remain, today) = v3::legacy_resource_progress(package, now, now)
+        .or_internal("新人资源全开配置缺失")?;
+    let mut full = Map::new();
+    full.insert("startTs".into(), Value::from(now));
+    set_legacy_resources(&mut full, remain, today);
+    state.set_value(&["openServer", "fullOpen"], Value::Object(full))?;
+    Ok(())
+}
+
 fn ensure_daily(
     state: &mut PlayerState,
+    package: &Package,
     map: &mut Map<String, Value>,
     schedule: Option<&LoginSchedule<'_>>,
     now: i64,
@@ -156,6 +192,13 @@ fn ensure_daily(
     full.entry("startTs").or_insert(Value::from(-1));
     full.entry("today").or_insert(Value::Bool(false));
     full.entry("remain").or_insert(Value::from(0));
+    if let Some(start) = full.field_i64("startTs").filter(|ts| *ts > 0 && *ts <= now) {
+        if let Some((remain, today)) = v3::legacy_resource_progress(package, start, now) {
+            set_legacy_resources(full, remain, today);
+        } else if legacy_resources(package, now).is_none() {
+            set_legacy_resources(full, 0, false);
+        }
+    }
 
     let day = crate::reset::game_day_key(now);
     let stored = ext_get_i64(state, REFRESH_DAY);
@@ -193,7 +236,7 @@ fn update_daily<'a, T, R>(
     }
     state.try_update(|prepared| {
         let mut map = read_partition(prepared);
-        let active = ensure_daily(prepared, &mut map, schedule.as_ref(), now)?;
+        let active = ensure_daily(prepared, package, &mut map, schedule.as_ref(), now)?;
         let result = selected.filter(|_| active).map(|target| apply(prepared, &mut map, target)).transpose()?;
         prepared.set_value(&["openServer"], Value::Object(map))?;
         Ok(result)
@@ -202,7 +245,9 @@ fn update_daily<'a, T, R>(
 
 pub fn refresh_daily(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<bool> {
     let before = state.version();
-    let active = update_daily(state, package, now, |_| Some(()), |_, _, _| Ok(()))?.is_some();
+    let active = update_daily(state, package, now, |_| Some(()), |prepared, _, _| {
+        missions::refresh(prepared, package, now)
+    })?.is_some();
     Ok(active && state.version() != before)
 }
 
@@ -299,7 +344,7 @@ impl Welcome<'_> {
                     continue;
                 }
             }
-            let items = if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
+            let items = if reward.stores_consumable(package)? {
                 let (source, expiries) = match &self {
                     Self::New => ("openServerV3", None),
                     Self::Returning(cur) => ("backflow", (reward.item_type == "AP_SUPPLY").then(|| {

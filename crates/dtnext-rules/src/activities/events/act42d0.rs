@@ -1,6 +1,6 @@
 use super::{BattleActivity as Activity, Schedule};
 use crate::PlayerEdit;
-use crate::reward_claim::{claimed_values, Medals, Selection};
+use crate::reward_claim::{claimed, Medals, Selection};
 use crate::activities::shared::medals::Act42D0Battle;
 use dtnext_data::record::rows;
 use dtnext_rules_core::prelude::*;
@@ -170,9 +170,7 @@ pub fn start(
         rating
     };
     let assist = request.assist_friend.field_str("charId");
-    let size = super::squad_size(state, package, request.squad, assist, [
-        "纷争演绎编队包含未拥有的干员", "纷争演绎编队包含重复干员", "纷争演绎编队干员形态未解锁",
-    ])?;
+    let size = super::squad_size(state, package, request.squad, assist)?;
     RuleError::reject_if(size == 0, "纷争演绎编队为空")?;
     initialize(state, activity, now)?;
     let battle = Battle {
@@ -260,11 +258,7 @@ pub fn finish(
             assist_pass: passed && battle.has_assist,
         },
     )?;
-    if !medals.is_empty() {
-        outcome
-            .push
-            .push(json!({"path":"medalFinish","payload":{"idList":medals}}));
-    }
+    outcome.push.extend(crate::system_push::medal_finish(&medals));
     Ok(slot.settle(state, Receipt { battle, outcome })?.outcome)
 }
 
@@ -286,7 +280,7 @@ pub fn recv_milestone(
         .filter(|_| unlocked(state)).or_bad_request("思维下潜未开放")?;
     let points = state.get_i64_or_zero(&["activity", TYPE, activity.id, "milestone"]);
     let got_path = ["activity", TYPE, activity.id, "milestoneRecv"];
-    let got = claimed_values(state, &got_path);
+    let got = claimed(state, &got_path)?;
     let requested = Selection::List(&command.milestones);
     let mut selected = Vec::new();
     for row in activity.milestones() {
@@ -305,9 +299,6 @@ pub fn recv_milestone(
             Ok([bundle])
         })?
         .grant_recorded(state, package, now, &got_path, got, Medals::Return(activity_id))?;
-    let medals = claim.medals;
-    let push_message = (!medals.is_empty()).then(|| {
-        vec![json!({"path":"medalFinish","payload":{"idList":medals}})]
-    });
+    let push_message = (!claim.medals.is_empty()).then(|| crate::system_push::medal_finish(&claim.medals));
     Ok(Claim { items: claim.items, push_message })
 }

@@ -1,8 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
-use super::super::multiplay_battle::claimed_milestones;
 use crate::grant::grant_rewards_with_chars;
-use crate::reward_claim::{append_claimed, Batch};
+use crate::reward_claim::{append_claimed, claimed, Batch};
 use super::{FAMILY, Season, number};
 
 pub(super) fn rewards(value: &Value) -> RuleResult<Vec<RewardBundle>> {
@@ -17,7 +16,8 @@ pub(super) fn add_stat(
     baseline: i64,
     increment: i64,
 ) -> RuleResult {
-    if increment > 0 {
+    // 有明确胜负的对局要保留零胜场，避免再用关卡最高印章数推算胜场。
+    if increment > 0 || stat == "wins" {
         let path = ["dnExt", "teamQuestStats", id, stat];
         let previous = state.get_i64_or_zero(&path).max(baseline);
         state.set_i64(&path, previous.saturating_add(increment))?;
@@ -47,7 +47,7 @@ pub(super) fn add_points(
     let old = state.get_i64_or_zero(&path);
     let point = old.saturating_add(points.max(0)).min(cap).max(old);
     let got_path = ["activity", FAMILY, id, "milestone", "got"];
-    let got = claimed_milestones(state, &got_path)?;
+    let got = claimed(state, &got_path)?;
     let entries = rows.into_iter().map(|row| {
         let id = row["Id"].as_str().filter(|id| !id.is_empty()).or_internal("促融共竞热度里程碑缺少编号")?;
         Ok((id, row))

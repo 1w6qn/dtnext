@@ -5,7 +5,7 @@ use crate::prelude::*;
 use crate::tables::SHOP_CLIENT_TABLE;
 use crate::{
     ext::{ext_get_i64, ext_set_i64},
-    reset::{game_day_key, latest_game_day_start},
+    reset::game_day_key,
 };
 use open_server::{lookup, OPEN_SERVER_TABLE};
 
@@ -24,6 +24,7 @@ const OWNED: &[&str] = &["backflow", "managedStart"];
 pub const LOGIN_DAY: &[&str] = &["backflow", "loginDay"];
 pub const SEEN: &[&str] = &["backflow", "lastSeen"];
 const OPEN_DAY: &[&str] = &["backflow", "openDay"];
+const OPEN_GRANTED_AT: &[&str] = &["backflow", "openGrantedAt"];
 const RESOURCE_OPEN_REFRESH_AT: &[&str] = &["backflow", "resourceOpenRefreshAt"];
 
 pub fn table(pkg: &Package) -> Option<Record<'_>> {
@@ -49,8 +50,25 @@ pub fn owned_current(state: &mut PlayerState) -> Option<Value> {
     (current["start"].as_i64() == Some(start)).then_some(current)
 }
 
-pub fn owns_period(state: &mut PlayerState) -> bool {
-    owned_current(state).is_some()
+fn imported_current(state: &mut PlayerState) -> Option<Value> {
+    if !state.get(OPEN).is_some_and(|open| is_true(&open)) {
+        return None;
+    }
+    let current = state.get(CURRENT)?;
+    let start = current["start"].as_i64()?;
+    (start > 0 && value_i64(&current["finishTs"]) > start).then_some(current)
+}
+
+// 导入档的 remain 是旧存档最后一次在线当天的余额，不能从导入日重新起算。
+fn open_anchor(state: &mut PlayerState, current: &Value, now: i64) -> (i64, Option<i64>) {
+    let start = value_i64(&current["start"]);
+    let granted = ext_get_i64(state, OPEN_GRANTED_AT);
+    if ext_get_i64(state, OWNED) == Some(start) || granted == Some(start) {
+        return (ext_get_i64(state, OPEN_DAY).unwrap_or_else(|| game_day_key(now)), granted);
+    }
+    let observed = state.get_i64(&["status", "lastOnlineTs"])
+        .filter(|&ts| start <= ts && ts <= now).unwrap_or(start);
+    (game_day_key(observed), Some(start))
 }
 
 fn needs_mission_status_upgrade(state: &mut PlayerState) -> bool {
@@ -160,17 +178,32 @@ pub fn build_missions(
         .collect()
 }
 
-/// 新一期回归数据和寻访保底已初始化后，再登记托管期并执行首日刷新。
-pub fn start_period(state: &mut PlayerState, pkg: &Package, now: i64, start: i64) -> RuleResult {
+fn record_period(state: &mut PlayerState, start: i64, granted_at: i64, day: i64, login_day: i64) -> RuleResult {
     ext_set_i64(state, OWNED, start)?;
-    ext_set_i64(
-        state,
-        MISSION_STATUS_ENCODING,
-        NATIVE_MISSION_STATUS_ENCODING,
-    )?;
-    ext_set_i64(state, LOGIN_DAY, game_day_key(now) - 1)?;
-    ext_set_i64(state, OPEN_DAY, game_day_key(now))?;
+    ext_set_i64(state, MISSION_STATUS_ENCODING, NATIVE_MISSION_STATUS_ENCODING)?;
+    ext_set_i64(state, LOGIN_DAY, login_day)?;
+    ext_set_i64(state, OPEN_DAY, day)?;
+    ext_set_i64(state, OPEN_GRANTED_AT, granted_at)?;
+    Ok(())
+}
+
+pub fn start_period(state: &mut PlayerState, pkg: &Package, now: i64, start: i64) -> RuleResult {
+    let day = game_day_key(now);
+    record_period(state, start, now, day, day - 1)?;
     refresh(state, pkg, now)
+}
+
+// 官服快照已有原生任务状态、首日签到和寻访进度，接续同一期时只补服务端时钟。
+pub fn resume_period(state: &mut PlayerState, pkg: &Package, captured_at: i64) -> RuleResult {
+    let Some(current) = imported_current(state) else { return Ok(()) };
+    let start = value_i64(&current["start"]);
+    if start > captured_at || table(pkg).and_then(|data| group(data, current["groupId"].as_str()?)).is_none() {
+        return Ok(());
+    }
+    let observed = [state.get_i64_or_zero(&["status", "lastOnlineTs"]), crate::mission::last_refresh_ts(state)]
+        .into_iter().filter(|&ts| ts <= captured_at).max().unwrap_or(start).max(start);
+    let day = game_day_key(observed);
+    record_period(state, start, start, day, day)
 }
 
 fn refresh_open(
@@ -180,7 +213,7 @@ fn refresh_open(
     current: &mut Value,
 ) -> RuleResult {
     let day = game_day_key(now);
-    let previous = ext_get_i64(state, OPEN_DAY).unwrap_or(day);
+    let (previous, granted_at) = open_anchor(state, current, now);
     if previous > day {
         return Ok(());
     }
@@ -190,10 +223,10 @@ fn refresh_open(
         Vec::new()
     };
     for field in ["fullOpen", "campaignFullOpen"] {
-        let slot = &mut current[field];
+        let Some(slot) = current.get_mut(field).filter(|slot| slot.is_object()) else { continue };
         let periods = (field == "fullOpen").then_some(resource_periods.as_slice());
         let (remaining, today) =
-            open_remaining(pkg, now, previous, periods, value_i64(&slot["remain"]));
+            open_remaining(pkg, now, previous, granted_at, periods, value_i64(&slot["remain"]));
         slot["remain"] = json!(remaining);
         slot["today"] = json!(today);
         if let Some(periods) = periods {
@@ -211,6 +244,9 @@ fn refresh_open(
             ext_set_i64(state, RESOURCE_OPEN_REFRESH_AT, next)?;
         }
     }
+    if let Some(granted) = granted_at {
+        ext_set_i64(state, OPEN_GRANTED_AT, granted)?;
+    }
     ext_set_i64(state, OPEN_DAY, day)?;
     Ok(())
 }
@@ -219,10 +255,11 @@ fn open_remaining(
     pkg: &Package,
     now: i64,
     previous: i64,
+    granted_at: Option<i64>,
     public_resource: Option<&[(i64, i64)]>,
     remaining: i64,
 ) -> (i64, bool) {
-    let mut remaining = remaining.clamp(0, 90);
+    let remaining = remaining.clamp(0, 90);
     if remaining == 0 {
         return (0, false);
     }
@@ -234,32 +271,22 @@ fn open_remaining(
             campaign::training_publicly_open(pkg, ts)
         }
     };
-    // 至多扫过内容包支持的最长回归权益及中间公共活动；过长的历史间隔不保留权益。
-    if day.saturating_sub(previous) > 366 {
-        return (0, false);
-    }
-    for offset in previous..day {
-        if remaining == 0 {
-            break;
-        }
-        let date = latest_game_day_start(now) - (day - offset) * DAY;
-        if !paused(date) {
-            remaining -= 1;
-        }
-    }
+    let remaining = open_server::remaining_open_days(remaining, previous, day, granted_at, paused);
     (remaining, remaining > 0 && !paused(now))
 }
 
 pub fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     upgrade_mission_status_encoding(state)?;
-    let mut current = some_or!(owned_current(state), return Ok(()));
+    let owned = owned_current(state);
+    let managed = owned.is_some();
+    let mut current = some_or!(owned.or_else(|| imported_current(state)), return Ok(()));
     if now < value_i64(&current["start"]) {
         return Ok(());
     }
     refresh_open(state, pkg, now, &mut current)?;
     let day = game_day_key(now);
     let old = ext_get_i64(state, LOGIN_DAY).unwrap_or(day);
-    if day > old {
+    if managed && day > old {
         if !finish(&current, now) {
             if let Some((data, cfg)) = table(pkg)
                 .and_then(|data| group(data, current["groupId"].as_str()?).map(|cfg| (data, cfg)))
@@ -284,7 +311,7 @@ pub fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
         }
         ext_set_i64(state, LOGIN_DAY, day)?;
     }
-    if finish(&current, now) {
+    if value_i64(&current["finishTs"]) > 0 && finish(&current, now) {
         let pack = &current["cumulativeLoginPack"];
         let extra = value_i64(&current["fullOpen"]["remain"]) > 0
             || value_i64(&current["campaignFullOpen"]["remain"]) > 0
@@ -300,9 +327,11 @@ pub fn needs_status_refresh(state: &mut PlayerState, now: i64) -> bool {
     let last = hidden.max(state.get_i64_or_zero(&["status", "lastOnlineTs"]));
     needs_mission_status_upgrade(state)
         || (last > 0 && now >= last && now - hidden >= 3600)
-        || owned_current(state).is_some_and(|cur| {
-            now >= value_i64(&cur["start"])
-                && (ext_get_i64(state, LOGIN_DAY) != Some(game_day_key(now))
+        || owned_current(state).or_else(|| imported_current(state)).is_some_and(|cur| {
+            let start = value_i64(&cur["start"]);
+            let anchor = if ext_get_i64(state, OWNED) == Some(start) { LOGIN_DAY } else { OPEN_DAY };
+            now >= start
+                && (ext_get_i64(state, anchor) != Some(game_day_key(now))
                     || value_i64(&cur["fullOpen"]["remain"]) > 0
                         && ext_get_i64(state, RESOURCE_OPEN_REFRESH_AT)
                             .is_none_or(|ts| ts > 0 && now >= ts))
@@ -310,7 +339,7 @@ pub fn needs_status_refresh(state: &mut PlayerState, now: i64) -> bool {
 }
 
 pub fn projects_campaign(state: &mut PlayerState) -> bool {
-    owned_current(state).is_some() && state.contains(&["campaignsV2"])
+    state.contains(&["campaignsV2"]) && (owned_current(state).is_some() || imported_current(state).is_some())
 }
 
 pub fn advance(
@@ -375,26 +404,25 @@ pub fn advance(
 }
 
 pub fn resource_open(state: &mut PlayerState, pkg: &Package, now: i64) -> bool {
-    open_status(state, pkg, now, "fullOpen").unwrap_or(false)
+    open_status(state, pkg, now, "fullOpen")
 }
 
-pub fn campaign_open(state: &mut PlayerState, pkg: &Package, now: i64) -> Option<bool> {
+pub fn campaign_open(state: &mut PlayerState, pkg: &Package, now: i64) -> bool {
     open_status(state, pkg, now, "campaignFullOpen")
 }
 
-fn open_status(state: &mut PlayerState, pkg: &Package, now: i64, field: &str) -> Option<bool> {
-    let current = owned_current(state)?;
-    if now < value_i64(&current["start"]) {
-        return Some(false);
-    }
-    let day = game_day_key(now);
-    let previous = ext_get_i64(state, OPEN_DAY).unwrap_or(day);
+fn open_status(state: &mut PlayerState, pkg: &Package, now: i64, field: &str) -> bool {
+    let Some(current) = owned_current(state).or_else(|| imported_current(state)) else { return false };
     let remaining = value_i64(&current[field]["remain"]);
-    if remaining <= 0 || previous > day {
-        return Some(false);
+    if remaining <= 0 || now < value_i64(&current["start"]) {
+        return false;
+    }
+    let (previous, granted_at) = open_anchor(state, &current, now);
+    if previous > game_day_key(now) {
+        return false;
     }
     let periods = (field == "fullOpen").then(|| open_server::force_open_periods(pkg, None));
-    Some(open_remaining(pkg, now, previous, periods.as_deref(), remaining).1)
+    open_remaining(pkg, now, previous, granted_at, periods.as_deref(), remaining).1
 }
 
 pub fn gacha_available(state: &mut PlayerState, pool: &str, now: i64) -> bool {

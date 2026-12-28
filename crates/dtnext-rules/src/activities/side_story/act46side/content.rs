@@ -91,6 +91,12 @@ fn read_stage(package: &Package, stage: Record<'_>) -> Option<Stage> {
     let max_turn = stage.i64("MaxTurn")?;
     let task_required_amount = stage.i64("TaskRequiredAmount")?;
     let sort_id = stage.i64("SortId")?;
+    let rewards = RewardBundle::try_from_list(package, stage.table_list_or_empty("RewardList")?).ok()?;
+    for reward in &rewards {
+        if dtnext_rules_core::item::item_type_name(package, &reward.id)? != reward.item_type {
+            return None;
+        }
+    }
     // 基础产量和点数上限没有独立字段，两期场地简报与实测记录使用同一组值。
     let (base_yield, max_card) = match sort_id {
         1 => (1, 5),
@@ -116,7 +122,7 @@ fn read_stage(package: &Package, stage: Record<'_>) -> Option<Stage> {
         task_required_amount,
         base_yield,
         max_card,
-        rewards: RewardBundle::from_list(package, stage.table_list_or_empty("RewardList")?).ok()?,
+        rewards,
         buff_ids: stage
             .list("BuffIdList")
             .map_or_else(|| Some(Vec::new()), strings)?,

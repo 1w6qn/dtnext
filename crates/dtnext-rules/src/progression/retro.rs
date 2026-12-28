@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{main_entry_cleared, stage_state};
-use dtnext_rules_core::activity::retro::{archive_open, block_open, flag};
+use dtnext_rules_core::activity::retro::{archive_open, block_open, edition_playing, flag};
 use dtnext_rules_core::tables::ITEM_TABLE;
 use dtnext_rules_core::item::{full_potential_target, FULL_POTENTIAL_TYPE};
 
@@ -21,17 +21,6 @@ pub fn retro_unlock_cost(package: &Package) -> RuleResult<i64> {
         .or_internal("别传解锁消耗配置无效")
 }
 
-fn blocked_by_edition(state: &mut PlayerState, package: &Package, now: i64, retro_id: &str) -> bool {
-    let active = match retro_id {
-        crate::act25side::content::RETRO => crate::act25side::content::edition_at(package, now, false),
-        crate::act44side::RETRO => crate::act44side::edition_at(package, now, false),
-        crate::act38side::RETRO => crate::act38side::edition_at(package, now, false),
-        crate::act46side::battle::RETRO => crate::act46side::edition_at(package, now, false),
-        _ => return false,
-    };
-    active.is_some() || !main_entry_cleared(state)
-}
-
 pub fn unlock_retro_block(
     state: &mut PlayerState,
     package: &Package,
@@ -40,25 +29,17 @@ pub fn unlock_retro_block(
 ) -> RuleResult<RetroUnlockOutcome> {
     if !archive_open(package, retro_id, now)
         || crate::mainss::is_permanent_block(package, retro_id)
-        || !state.contains(&["retro", "block", retro_id])
-        || blocked_by_edition(state, package, now, retro_id)
+        || !flag(state, &["retro", "block", retro_id, "open"])
+        || !flag(state, &["retro", "block", retro_id, "locked"])
+        || !main_entry_cleared(state)
+        || edition_playing(package, retro_id, now)
     {
         return Ok(RetroUnlockOutcome {
             unlocked: false,
             coin: state.get_i64_or_zero(&["retro", "coin"]),
         });
     }
-    if retro_id == crate::act46side::battle::RETRO {
-        crate::act46side::refresh(state, package, now, None)?;
-    }
-    let open = block_open(state, retro_id);
     let coin = state.get_i64_or_zero(&["retro", "coin"]);
-    if open {
-        return Ok(RetroUnlockOutcome {
-            unlocked: false,
-            coin,
-        });
-    }
     let cost = retro_unlock_cost(package)?;
     if cost > 0 && coin < cost {
         return Ok(RetroUnlockOutcome {
@@ -68,8 +49,7 @@ pub fn unlock_retro_block(
     }
     let left = coin - cost;
     state.set_i64(&["retro", "coin"], left)?;
-    state.set_i64(&["retro", "block", retro_id, "locked"], 0)?;
-    state.set_i64(&["retro", "block", retro_id, "open"], 1)?;
+    state.set_value(&["retro", "block", retro_id], json!({"locked":0, "open":1}))?;
     crate::act9d0::seed_retro_stages(state, package, retro_id, now)?;
     if retro_id == crate::act12side::ARCHIVE_ID {
         crate::act12side::refresh(state, package, now)?;
@@ -123,9 +103,13 @@ fn stage_stars(state: &mut PlayerState, package: &Package, stage_id: &str) -> Ru
 }
 
 /// 唯一物品上限。该标量字典必须遍历根向量，不能把索引偏移当成记录或整数值。
-fn unique_item_cap(package: &Package, item_id: &str) -> Option<i64> {
-    package.root(ITEM_TABLE)?.list("UniqueInfo")?
-        .find_by_str("Key", item_id)?.i64("Value").map(|cap| cap.max(0))
+fn unique_item_cap(package: &Package, item_id: &str) -> RuleResult<i64> {
+    package.root(ITEM_TABLE)
+        .and_then(|table| table.list("UniqueInfo"))
+        .and_then(|rows| rows.find_by_str("Key", item_id))
+        .and_then(|row| row.i64("Value"))
+        .filter(|cap| *cap > 0)
+        .or_internal("记录修复家具上限缺失或无效")
 }
 
 // 记录修复只补足缺少的份数。空列表表示奖励已齐集，缺失或损坏的配置不能据此记为已领。
@@ -137,19 +121,15 @@ fn missing_restore_items(
     let mut items = match reward.item_type.as_str() {
         "CHAR" if state.owns_character(&reward.id) => return Ok(Vec::new()),
         "CHAR_SKIN" if state.owns_skin(&reward.id) => return Ok(Vec::new()),
-        "UNI_COLLECTION" => crate::grant::collection_rewards(package, reward)?,
+        "PLAYER_AVATAR" if state.contains(&["avatar", "avatar_icon", &reward.id]) => return Ok(Vec::new()),
+        "UNI_COLLECTION" => reward.unpack(package)?,
         "FURN" => vec![reward.clone()],
         _ => return Ok(vec![reward.clone()]),
     };
     for item in &mut items {
         RuleError::internal_if(item.item_type != "FURN", "记录修复收藏包包含非家具物品")?;
-        let cap = unique_item_cap(package, &item.id);
-        RuleError::internal_if(cap == Some(0), "记录修复家具上限无效")?;
-        let available = match reward.item_type.as_str() {
-            "UNI_COLLECTION" => cap.unwrap_or(item.count).min(item.count),
-            _ => some_or!(cap, continue),
-        };
-        item.count = item.count.min(available.saturating_sub(state.furniture_count(&item.id)));
+        let available = unique_item_cap(package, &item.id)?.min(item.count);
+        item.count = available.saturating_sub(state.furniture_count(&item.id));
     }
     items.retain(|item| item.count > 0);
     Ok(items)
@@ -158,7 +138,16 @@ fn missing_restore_items(
 pub fn claim_earned_retro_trails(
     state: &mut PlayerState, package: &Package, now: i64,
 ) -> RuleResult<usize> {
+    let (settled, messages) = settle_retro_trails(state, package, now)?;
+    crate::system_push::enqueue_messages(state, messages)?;
+    Ok(settled)
+}
+
+pub(crate) fn settle_retro_trails(
+    state: &mut PlayerState, package: &Package, now: i64,
+) -> RuleResult<(usize, Vec<Value>)> {
     let mut settled = 0;
+    let mut messages = Vec::new();
     let mut archives = package.keys(RETRO_TABLE, RETRO_TRAIL_LIST).unwrap_or_default();
     archives.sort_unstable();
     for archive in archives {
@@ -169,12 +158,12 @@ pub fn claim_earned_retro_trails(
         for reward in rewards.records().filter_map(|row| row.str("TrailRewardId")) {
             let path = ["retro", "trail", &archive, reward];
             if !flag(state, &path) {
-                retro_trail_reward(state, package, now, &archive, reward)?;
+                messages.extend(retro_trail_reward(state, package, now, &archive, reward)?.push_messages);
                 settled += usize::from(flag(state, &path));
             }
         }
     }
-    Ok(settled)
+    Ok((settled, messages))
 }
 
 #[derive(Default)]

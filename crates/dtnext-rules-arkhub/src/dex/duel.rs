@@ -325,15 +325,20 @@ fn settle_duel(
             dex.protected_unlocked = true;
             Some("area_3_guard")
         }
+        Some(7) => Some("area_1_block"),
+        Some(8) => Some("area_2_block"),
+        Some(9) => Some("area_3_blcok"),
+        Some(10) => Some("arkdex_mmkabi1"),
         _ => None,
     };
     let reward = if win { 15 } else { 7 };
     let drop_seed = win.then(|| player_seed(uid, battle_id ^ u64::from_le_bytes(*b"arkduel!")));
+    let previous_coin = dex.coin;
     let (rewards, item_changes) =
         content.grant_settlement_rewards(dex, reward, "arkdex.duelBonus", drop_seed)?;
     dex.duel_count = dex.duel_count.saturating_add(1);
     let result = json!({
-        "code": OK, "battleId": battle_id, "coin": dex.coin, "reward": reward,
+        "code": OK, "battleId": battle_id, "coin": dex.coin, "reward": dex.coin - previous_coin,
         "rewards": rewards, "itemChanges": item_changes, "unlockedGuide": unlocked_guide
     });
     dex.last_duel_settlement = Some(result.clone());

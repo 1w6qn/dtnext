@@ -90,11 +90,7 @@ impl PlayerWorker {
         let mut body = Vec::with_capacity(self.player.user_size_hint() + 96);
         body.extend_from_slice(sync_prefix(ts).as_bytes());
         let prefix_len = body.len();
-        if let Some(mut view) = self.own_medal_boards_wire_view() {
-            view.write_client_user_into(&mut body);
-        } else {
-            self.player.write_client_user_into(&mut body);
-        }
+        self.player.write_client_user_into(&mut body);
         if let Some(push) = push {
             body.extend_from_slice(b",\"pushMessage\":");
             body.extend_from_slice(push);
@@ -180,9 +176,11 @@ impl PlayerWorker {
 
     pub(crate) fn sync_status_reply(&mut self, ts: i64, push: Option<&[u8]>, project_friend_assist: bool) -> ShardReply {
         let part = if project_friend_assist {
-            self.take_delta_part_with_forced(&[&["social", "assistCharList"]])
+            self.take_delta_part_with_forced(&[
+                &["status", "lastOnlineTs"], &["retro"], &["social", "assistCharList"],
+            ])
         } else {
-            self.take_delta_part()
+            self.take_delta_part_with_forced(&[&["status", "lastOnlineTs"], &["retro"]])
         };
         ShardReply::plain(response::account_sync_status_body(ts, push, part.as_bytes()))
     }

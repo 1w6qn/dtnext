@@ -1,16 +1,66 @@
 use dtnext_rules_core::mission::{
     ActivityClaim, MissionOutcome, ACTIVITY_MISSION_TYPE, MISSION_STATE_ACTIVE,
-    MISSION_STATE_CLAIMED, write_mission_node, MissionDef, activity_missions,
+    MISSION_STATE_CLAIMED, MissionDef, activity_missions, first_progress, set_node, state_of,
 };
 use dtnext_rules_core::prelude::*;
 use crate::reward_claim::Selection;
 
-pub fn mission_path(id: &str) -> [&str; 4] {
-    dtnext_rules_core::mission::state_path(ACTIVITY_MISSION_TYPE, id)
+#[derive(Clone, Copy)]
+pub(in crate::multiplayer) enum Objective {
+    Total(i64),
+    Single(i64),
 }
 
-pub fn write_mission(state: &mut PlayerState, id: &str, target: i64, value: i64) -> RuleResult {
-    write_mission_node(state, ACTIVITY_MISSION_TYPE, id, MISSION_STATE_ACTIVE, target, value)?;
+impl Objective {
+    fn target(self) -> i64 {
+        match self {
+            Self::Total(count) => count,
+            Self::Single(_) => 1,
+        }
+    }
+
+    fn increment(self, observed: i64) -> i64 {
+        match self {
+            Self::Total(_) => observed,
+            Self::Single(required) => i64::from(observed >= required),
+        }
+    }
+}
+
+pub(in crate::multiplayer) fn objective(mission: &MissionDef, activity: &str) -> Option<Objective> {
+    let params = &mission.param;
+    if mission.template_type != "0" || params.first()? != "0" || params.get(1)? != activity {
+        return None;
+    }
+    let positive = |i: usize| params.get(i)?.parse::<i64>().ok().filter(|&n| n > 0);
+    Some(match mission.template.as_str() {
+        "ActAutoChessForceDamage" => Objective::Single(positive(3)?),
+        "ActAutoChessForceKill" | "ActAutoChessSeasonPassGame" => Objective::Total(positive(3)?),
+        "ActAutoChessSeasonPassRound" => Objective::Total(positive(4)?),
+        "ActAutoChessSeasonBondEffectCnt" | "ActAutoChessSeasonBondEffectCntWithoutPassGame" => {
+            Objective::Single(positive(4)?)
+        }
+        _ => return None,
+    })
+}
+
+pub(in crate::multiplayer) fn update_objectives(
+    state: &mut PlayerState,
+    missions: &[MissionDef],
+    activity: &str,
+    observe: impl Fn(&MissionDef) -> i64,
+) -> RuleResult {
+    for mission in missions {
+        let goal = objective(mission, activity).or_internal("卫戍协议任务配置无效")?;
+        let target = goal.target();
+        let (phase, value) = if state_of(state, ACTIVITY_MISSION_TYPE, &mission.id) == MISSION_STATE_CLAIMED {
+            (MISSION_STATE_CLAIMED, target)
+        } else {
+            let previous = first_progress(state, mission).unwrap_or_default().value.max(0);
+            (MISSION_STATE_ACTIVE, previous.saturating_add(goal.increment(observe(mission))))
+        };
+        set_node(state, mission, phase, target, value)?;
+    }
     Ok(())
 }
 
@@ -38,105 +88,46 @@ pub(super) fn update_missions(
     } else {
         &load()
     };
-    for mission in missions {
-        let target = some_or!(mission_target(mission, activity), continue);
-        let path = mission_path(&mission.id);
-        let saved = state.get(&path).unwrap_or_default();
-        if saved["state"] == MISSION_STATE_CLAIMED {
-            continue;
+    update_objectives(state, missions, activity, |mission| {
+        let Some(facts) = facts.filter(|facts| {
+            (mission.count_end_ts < 0 || now <= mission.count_end_ts)
+                && mission.param[2].split(';').any(|mode| mode == facts.mode_id)
+        }) else { return 0 };
+        match mission.template.as_str() {
+            "ActAutoChessSeasonPassGame" => i64::from(facts.cleared),
+            "ActAutoChessSeasonPassRound" => {
+                i64::from(mission.param[3].parse::<u8>().is_ok_and(|round| facts.pass_round >= round))
+            }
+            "ActAutoChessSeasonBondEffectCnt" if !facts.cleared => 0,
+            "ActAutoChessSeasonBondEffectCnt" | "ActAutoChessSeasonBondEffectCntWithoutPassGame" => facts.active_bonds.iter()
+                .filter(|(id, _)| mission.param[3].split(';').any(|bond| bond == *id))
+                .map(|(_, layer)| *layer)
+                .max()
+                .unwrap_or(0),
+            _ => 0,
         }
-        let previous = saved["progress"][0]["value"].i64_or_zero();
-        let updated = facts
-            .filter(|facts| {
-                (mission.count_end_ts < 0 || now <= mission.count_end_ts)
-                    && mission.param[2]
-                        .split(';')
-                        .any(|mode| mode == facts.mode_id)
-            })
-            .map_or(previous, |facts| mission_progress(mission, facts, previous));
-        let value = updated.min(target).max(previous);
-        if saved["state"] != MISSION_STATE_ACTIVE
-            || saved["progress"][0]["target"] != target
-            || value != previous
-        {
-            write_mission(state, &mission.id, target, value)?;
-        }
-    }
-    Ok(())
-}
-
-fn mission_target(mission: &MissionDef, activity: &str) -> Option<i64> {
-    if mission.template_type != "0"
-        || mission.param.first()?.as_str() != "0"
-        || mission.param.get(1)?.as_str() != activity
-    {
-        return None;
-    }
-    let index = match mission.template.as_str() {
-        "ActAutoChessSeasonPassGame" => 3,
-        "ActAutoChessSeasonPassRound"
-        | "ActAutoChessSeasonBondEffectCnt"
-        | "ActAutoChessSeasonBondEffectCntWithoutPassGame" => 4,
-        _ => return None,
-    };
-    mission
-        .param
-        .get(index)?
-        .parse::<i64>()
-        .ok()
-        .filter(|target| *target > 0)
-}
-
-fn mission_progress(mission: &MissionDef, facts: &MissionFacts<'_>, previous: i64) -> i64 {
-    match mission.template.as_str() {
-        "ActAutoChessSeasonPassGame" => previous.saturating_add(i64::from(facts.cleared)),
-        "ActAutoChessSeasonPassRound" => {
-            let required = mission.param[3].parse::<u8>().unwrap_or(u8::MAX);
-            previous.saturating_add(i64::from(facts.pass_round >= required))
-        }
-        "ActAutoChessSeasonBondEffectCnt" if !facts.cleared => previous,
-        _ => facts
-            .active_bonds
-            .iter()
-            .filter(|(id, _)| mission.param[3].split(';').any(|bond| bond == *id))
-            .map(|(_, layer)| *layer)
-            .fold(previous, i64::max),
-    }
-}
-
-pub(super) fn season_missions<'a>(
-    missions: &'a [MissionDef],
-    activity: &'a str,
-) -> impl Iterator<Item = (&'a str, i64, &'a [RewardBundle])> {
-    missions.iter().filter_map(move |mission| {
-        let target = mission_target(mission, activity)?;
-        Some((mission.id.as_str(), target, mission.rewards.as_slice()))
     })
 }
 
-pub fn claim_missions<'a>(
+pub(in crate::multiplayer) fn claim_missions(
     state: &mut PlayerState,
     activity: &str,
     claim: ActivityClaim<'_>,
-    missions: impl Iterator<Item = (&'a str, i64, &'a [RewardBundle])>,
+    missions: &[MissionDef],
     mut grant: impl FnMut(&mut PlayerState, &mut MissionOutcome, &[RewardBundle]) -> RuleResult,
 ) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     let mut selected = Selection::missions(activity, claim).select_once();
-    for (id, target, rewards) in missions {
-        if !selected(id) {
+    for meta in missions {
+        if !selected(&meta.id) || state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) != MISSION_STATE_ACTIVE {
             continue;
         }
-        let path = mission_path(id);
-        let mut node = some_or!(state.get(&path), continue);
-        if node["state"] != MISSION_STATE_ACTIVE
-            || node["progress"][0]["value"].as_i64().is_none_or(|value| value < target)
-        {
+        let target = objective(meta, activity).or_internal("卫戍协议任务配置无效")?.target();
+        if !first_progress(state, meta).is_some_and(|progress| progress.value >= target) {
             continue;
         }
-        grant(state, &mut out, rewards)?;
-        node["state"] = json!(MISSION_STATE_CLAIMED);
-        state.set_value(&path, node)?;
+        grant(state, &mut out, &meta.rewards)?;
+        set_node(state, meta, MISSION_STATE_CLAIMED, target, target)?;
         state.record_rule("领取达标的卫戍协议任务奖励");
         out.changed = true;
     }

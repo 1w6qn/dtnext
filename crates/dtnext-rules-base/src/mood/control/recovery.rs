@@ -1,10 +1,9 @@
 use std::collections::{BTreeMap, HashMap};
 
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{AMIYA, AMIYA_GUARD};
 
 use super::{
-    char_in_faction, matches_described_faction, parse_faction_term, ControlSkills, FactionKind,
+    faction_matcher, matches_described_faction, parse_faction_term, ControlSkills,
     GroupMaxima, CONTROL_MOOD_COST_PREFIX,
 };
 use crate::building_skills::{buff_group_key, ActiveBuff};
@@ -13,12 +12,10 @@ use crate::mood::{
     BUFFS_CONTAINER, BUILDING_TABLE, MAX_AP,
 };
 use crate::room::RoomSlot;
-use crate::skill_text::term_member_names;
+use crate::skill_text::{keyword_after, term_member_names};
 
 const OTHER_FACILITY_ROOMS: [&str; 5] = ["power", "manufacture", "trading", "hire", "meeting"];
 const PARTIAL_FACILITY_ROOMS: [&str; 3] = ["power", "hire", "meeting"];
-/// 「魔王」关键词对应的干员（阿米娅本体与近卫形态）。
-const MOWANG_CHARS: [&str; 2] = [AMIYA, AMIYA_GUARD];
 
 pub(in super::super) fn control_aegir_personal_rate(
     state: &mut PlayerState,
@@ -32,42 +29,29 @@ pub(in super::super) fn control_aegir_personal_rate(
     let aegir = buffs
         .iter()
         .find(|buff| buff.buff_id.starts_with("control_mp_aegir1"))?;
-    let outside_dorm = rooms
-        .iter()
-        .filter(|info| !matches!(info.room_type.as_str(), "DORMITORY" | "PRIVATE"))
-        .flat_map(|info| info.members.iter())
-        .filter(|other| {
-            char_ids
-                .get(other)
-                .is_some_and(|id| char_in_faction(package, id, FactionKind::Group, "abyssal"))
-        })
-        .count();
+    let (kind, term) = parse_faction_term(&aegir.description)?;
+    let hunter = faction_matcher(package, kind, term);
+    let drain = parse_mood_cost_points(&aegir.description)?;
     let values = parse_vup_values(&aegir.description);
-    if outside_dorm > 0 {
-        let drain = parse_mood_cost_points(&aegir.description)
-            .unwrap_or_else(|| values.first().copied().unwrap_or(0.0));
-        Some(-drain * outside_dorm as f64)
-    } else {
-        let dorm_full = rooms
-            .iter()
-            .filter(|info| info.room_type == "DORMITORY")
-            .flat_map(|info| info.members.iter())
-            .any(|other| {
-                char_ids
-                    .get(other)
-                    .is_some_and(|id| char_in_faction(package, id, FactionKind::Group, "abyssal"))
-                    && read_building_ap(state, &other.to_string()).unwrap_or(MAX_AP as f64)
-                        >= MAX_AP as f64
-            });
-        Some(
-            values.first().copied().unwrap_or(0.0)
-                + if dorm_full {
-                    values.get(1).copied().unwrap_or(0.0)
-                } else {
-                    0.0
-                },
-        )
+    let recovery = *values.first()?;
+    let full = *values.get(1)?;
+    let mut points = 0.0;
+    for room in rooms.iter().filter(|room| room.room_type != "PRIVATE") {
+        for other in &room.members {
+            if !char_ids.get(other).is_some_and(|id| hunter(id)) {
+                continue;
+            }
+            if room.room_type == "DORMITORY" {
+                points += recovery;
+                if read_building_ap(state, &other.to_string()).unwrap_or(MAX_AP as f64) >= MAX_AP as f64 {
+                    points += full;
+                }
+            } else {
+                points -= drain;
+            }
+        }
     }
+    Some(points)
 }
 
 pub(in super::super) fn control_room_mood_penalty(
@@ -148,10 +132,6 @@ impl ControlSkills<'_> {
         expand_control_skills: bool,
         faction_recovery: bool,
     ) -> Recovery {
-        let has_mowang = self
-            .members
-            .iter()
-            .any(|(_, id)| MOWANG_CHARS.contains(&id.as_str()));
         let mut holder_totals = Vec::new();
         let mut faction_bonus = HashMap::new();
         let mut facilities = FacilityRecovery::default();
@@ -190,14 +170,12 @@ impl ControlSkills<'_> {
                         *entry = entry.max(value);
                     }
                     best.record(group, value);
-                } else if desc.contains("其他设施") {
-                    let value =
-                        self.other_facility_points(buff, base, values.get(1).copied(), has_mowang);
-                    facilities.other = facilities.other.max(value);
-                } else if desc.contains("部分设施") {
+                } else if buff_group_key(id) == "control_mp_lonely" {
                     facilities.partial = facilities.partial.max(base);
-                    facilities.lonely |=
-                        expand_control_skills && buff_group_key(id) == "control_mp_lonely";
+                    facilities.lonely = expand_control_skills;
+                } else if desc.contains("其他设施") {
+                    let value = self.other_facility_points(buff, base, values.get(1).copied());
+                    facilities.other = facilities.other.max(value);
                 }
             }
             facilities.expanded += expandable_best.values().sum::<f64>();
@@ -241,7 +219,7 @@ impl ControlSkills<'_> {
         }
         if id.starts_with("control_allCost_condChar") {
             let partner = keyword_text(desc.split_once("当与")?.1)?;
-            if !self.has_partner(holder, partner) {
+            if !self.has_partner(holder, partner, true) {
                 return None;
             }
         }
@@ -290,7 +268,6 @@ impl ControlSkills<'_> {
         buff: &ActiveBuff,
         base: f64,
         extra: Option<f64>,
-        has_mowang: bool,
     ) -> f64 {
         let desc = buff.description.as_str();
         let mut value = base;
@@ -307,7 +284,9 @@ impl ControlSkills<'_> {
                 }
             }
         }
-        if desc.contains("魔王") && has_mowang {
+        if buff.family().is("control_mp_expand_double")
+            && keyword_after(desc, "当").is_some_and(|name| self.room_has_operator("CONTROL", name))
+        {
             if let Some(extra) = extra {
                 value += extra;
             }

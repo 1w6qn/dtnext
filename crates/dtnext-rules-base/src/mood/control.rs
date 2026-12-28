@@ -3,7 +3,7 @@ mod production;
 mod recovery;
 mod room_products;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use dtnext_rules_core::prelude::*;
 
@@ -37,6 +37,7 @@ pub struct ControlProjection {
     pub(crate) abyssal_manufacture: Option<(f64, f64)>,
     pub(crate) room_products: HashMap<String, ControlRoomProducts>,
     pub meeting_speed_up: f64,
+    pub(crate) meeting_special_speed: f64,
     pub training_speed: f64,
 }
 
@@ -73,6 +74,7 @@ pub fn enable_control_static_skill_scope(state: &mut PlayerState, now: i64) -> R
 #[derive(Debug, Clone, Default)]
 pub(super) struct RoomOccupancy {
     pub(super) slots: Vec<(String, Vec<String>)>,
+    pub(super) dispersed_control: HashSet<i64>,
     pub(super) training_specialization: bool,
     pub(super) faction_roster: bool,
 }
@@ -287,10 +289,12 @@ struct ControlSkills<'a> {
 }
 
 impl ControlSkills<'_> {
-    fn has_partner(&self, holder: i64, name: &str) -> bool {
-        self.members
-            .iter()
-            .any(|(inst, id)| *inst != holder && character_name(self.package, id) == Some(name))
+    fn has_partner(&self, holder: i64, name: &str, require_working: bool) -> bool {
+        self.members.iter().any(|(inst, id)| {
+            *inst != holder
+                && (!require_working || !self.occupancy.dispersed_control.contains(inst))
+                && character_name(self.package, id) == Some(name)
+        })
     }
 
     fn room_has_operator(&self, room_type: &str, name: &str) -> bool {
@@ -370,17 +374,20 @@ pub(super) fn control_projection_from_active(
         abyssal_manufacture: production.abyssal_manufacture,
         room_products: HashMap::new(),
         meeting_speed_up: production.speed("MEETING"),
+        meeting_special_speed: production.speed("MEETING_SPECIAL"),
         training_speed: production.speed("TRAINING"),
     }
 }
 
-/// 客户端未见 hire.spUp、sSpeed 和 roomSpeed 的用法，暂不写入这些中枢子字段。
 pub(super) fn write_control_projection(
     state: &mut PlayerState,
     slot_id: &str,
     projection: &ControlProjection,
 ) -> RuleResult<usize> {
     let mut written = 0;
+    let existing = state
+        .object_keys(&["building", "rooms", "CONTROL", slot_id, "buff", "apCost"])
+        .unwrap_or_default();
     let mut write_cost = |room: &str, field: &str, value: i64| {
         write_i64_count(
             state,
@@ -389,6 +396,13 @@ pub(super) fn write_control_projection(
         )
     };
     written += write_cost("global", "apCost", projection.global_ap_cost)?;
+    for key in existing {
+        if key.parse::<i64>().is_ok_and(|id| {
+            !projection.per_inst_ap_cost.iter().any(|(inst, _)| *inst == id)
+        }) {
+            written += write_cost("apCost", &key, 0)?;
+        }
+    }
     for (inst, value) in &projection.per_inst_ap_cost {
         written += write_cost("apCost", &inst.to_string(), *value)?;
     }
@@ -396,7 +410,7 @@ pub(super) fn write_control_projection(
         written += write_cost(room, "apCost", *value)?;
     }
     written += write_cost("dormitory", "recover", projection.dorm_recover)?;
-    let speed_fields: [(&str, &str, f64); 4] = [
+    let speed_fields = [
         (
             "manufacture",
             "speed",
@@ -404,6 +418,7 @@ pub(super) fn write_control_projection(
         ),
         ("trading", "speed", projection.trading_speed),
         ("meeting", "speedUp", projection.meeting_speed_up),
+        ("meeting", "sSpeed", projection.meeting_special_speed),
         ("training", "speed", projection.training_speed),
     ];
     for (room, field, value) in speed_fields {

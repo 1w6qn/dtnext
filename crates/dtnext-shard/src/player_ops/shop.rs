@@ -59,9 +59,6 @@ mod worker {
             };
             self.request(uid, now, operation).commit_action(|player, _| {
                 let state = &mut player.player;
-                if matches!(kind, Kind::Low | Kind::High | Kind::Classic | Kind::Extra) {
-                    dtnext_rules::refresh_monthly_shop(state, &tables, now)?;
-                }
                 match kind {
                     Kind::Low => {
                         dtnext_rules::refresh_ls_shop(state, &tables, now)?;

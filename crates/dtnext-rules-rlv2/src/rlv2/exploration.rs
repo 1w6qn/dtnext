@@ -220,6 +220,7 @@ fn open_landing(
     (rules.after_reveal)(&mut visit)?;
 
     let mut player = common::player_from_current(visit.current)?;
+    super::archive::relics::note_landing(visit.state, pkg, visit.current, landing.kind)?;
     (rules.before_save_player)(&mut visit, &mut player)?;
     visit.state.save_part("player", player)?;
     let map = visit.current.get("map").or_bad_request("当前没有地图")?;

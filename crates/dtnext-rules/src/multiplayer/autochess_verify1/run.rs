@@ -743,8 +743,7 @@ pub(super) fn settle(
     state.set_value(GAME, Value::Null)?;
     state.set_value(RECEIPT, &result)?;
     if !progress.medals.is_empty() {
-        result["pushMessage"] =
-            json!([{"path":"medalFinish","payload":{"idList":progress.medals}}]);
+        result["pushMessage"] = Value::Array(crate::system_push::medal_finish(&progress.medals));
     }
     Ok(result)
 }

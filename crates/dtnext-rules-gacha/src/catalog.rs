@@ -235,8 +235,8 @@ fn read_pool(
     Ok(pool)
 }
 
-fn free_entries(package: &Package) -> RuleResult<HashMap<String, FreeEntry>> {
-    let mut free = HashMap::new();
+fn free_entries(package: &Package) -> RuleResult<BTreeMap<String, FreeEntry>> {
+    let mut free = BTreeMap::new();
     for (id, rec) in records(package, "FreeGacha")? {
         let rec = rec.or_internal("免费寻访记录无效")?;
         free.insert(

@@ -3,10 +3,6 @@ use crate::str_list;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-pub mod act38side;
-pub mod act44side;
-pub mod act46side;
-pub mod edition_params;
 pub mod activity_consumption;
 mod counters;
 pub mod push {
@@ -29,11 +25,12 @@ pub mod push {
         Ok(())
     }
 
+    pub fn medal_finish(medals: &[String]) -> Vec<Value> {
+        medals.iter().map(|id| message("medalFinish", json!({"idList":[id]}))).collect()
+    }
+
     pub fn enqueue_medals(state: &mut PlayerState, medals: Vec<String>) -> RuleResult {
-        if medals.is_empty() {
-            return Ok(());
-        }
-        enqueue(state, "medalFinish", json!({"idList":medals}))
+        enqueue_messages(state, medal_finish(&medals))
     }
 
     pub fn message(path: &str, payload: Value) -> Value {
@@ -43,12 +40,11 @@ pub mod push {
 mod definitions;
 use counters::baseline_keys;
 pub use counters::{
-    MedalCounter, Rlv2ActionCounter, bump_counter, counter_definition, counter_value, freeze_baselines,
-    rlv2_action_target_index,
+    MedalCounter, bump_counter, counter_definition, counter_value, freeze_baselines,
     record_manufacture, record_recycle, record_workshop_group, workshop_group_progress,
 };
 pub use definitions::{
-    medal_defs, story_ids, MedalActivity, MedalDef, MedalDefs, RosterRule, SavedMedal, StageList,
+    medal_defs, story_ids, MedalDef, MedalDefs, MedalGoal, MedalGroups, RosterRule, SavedMedal, StageList,
 };
 
 pub use crate::tables::{MEDAL_CONTAINER, MEDAL_TABLE};
@@ -58,14 +54,18 @@ const TOWER_CONTAINER: &str = "Towers";
 pub use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 const ACTIVITY_ZONE_MAP: &str = "ZoneToActivity";
 use crate::stage::{STAGES_CONTAINER as STAGE_CONTAINER, STAGE_TABLE};
-const PENDING_FINISHED_PATH: &[&str] = &["medal", "pendingFinished"];
 
 #[derive(Debug, Clone, Default)]
 pub struct MedalRefresh {
     pub updated: usize,
     pub finished: usize,
-    /// 仅为带 MedalRewardGroup 的新勋章推送 medalFinish，官服完整推送范围尚未确认。
     pub finished_ids: Vec<String>,
+}
+
+impl MedalRefresh {
+    pub fn enqueue(self, state: &mut PlayerState) -> RuleResult {
+        push::enqueue_medals(state, self.finished_ids)
+    }
 }
 
 pub fn param_num(param: &[String], index: usize, default: i64) -> i64 {
@@ -93,25 +93,6 @@ pub fn stat_number(value: Option<&Value>) -> i64 {
     }
 }
 
-/// 事件直接写入 `fts` 后，下一次刷新无法识别首次达成，需保留事件供集齐章结算。
-pub fn mark_pending_finished(state: &mut PlayerState, medal_ids: &[String]) -> RuleResult {
-    if medal_ids.is_empty() {
-        return Ok(());
-    }
-    let mut current =
-        crate::ext::ext_read::<BTreeSet<String>>(state, PENDING_FINISHED_PATH)?.unwrap_or_default();
-    let before = current.len();
-    current.extend(medal_ids.iter().cloned());
-    if current.len() != before {
-        crate::ext::ext_write(state, PENDING_FINISHED_PATH, &current)?;
-    }
-    Ok(())
-}
-
-pub fn pending_finished(state: &mut PlayerState) -> RuleResult<HashSet<String>> {
-    Ok(crate::ext::ext_read(state, PENDING_FINISHED_PATH)?.unwrap_or_default())
-}
-
 pub fn stage_activity_id(stage_id: &str) -> Option<&str> {
     stage_id_prefix(stage_id).filter(|prefix| prefix.starts_with("act"))
 }
@@ -126,7 +107,12 @@ pub fn stage_activity<'a>(pkg: &'a Package, stage_id: &str) -> Option<dtnext_dat
     let stage = pkg.record(STAGE_TABLE, STAGE_CONTAINER, stage_id)?;
     let zone = stage.str("ZoneId")?;
     let id = pkg.str(ACTIVITY_TABLE, ACTIVITY_ZONE_MAP, zone)?;
-    pkg.activity_info(id)
+    let activity = pkg.activity_info(id)?;
+    // 第十四章起主线区域也关联首发活动，章节通关章不随活动关闭。
+    match activity.enum_name("Type", dtnext_data::enums::ACTIVITY_TYPE) {
+        Some("YEAR_5_GENERAL" | "TYPE_MAINSS") => None,
+        _ => Some(activity),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -143,7 +129,6 @@ fn saved_value(state: &mut PlayerState, medal_id: &str, index: usize) -> Option<
         .as_i64()
 }
 
-/// 目标沿用存档冻结值，缺失或非正数时由调用方根据模板推导。
 pub fn saved_target(state: &mut PlayerState, medal_id: &str) -> Option<i64> {
     saved_value(state, medal_id, 1).filter(|value| *value > 0)
 }
@@ -153,20 +138,7 @@ pub fn saved_progress(state: &mut PlayerState, medal_id: &str) -> i64 {
 }
 
 pub fn entry_done(state: &mut PlayerState, medal_id: &str) -> bool {
-    let entry = some_or!(
-        state.object_row(&["medal", "medals", medal_id]),
-        return false
-    );
-    if entry.get_i64("fts").is_some_and(|ts| ts > 0) {
-        return true;
-    }
-    let Some(val) = entry.get_value("val") else {
-        return false;
-    };
-    match (val[0][0].as_i64(), val[0][1].as_i64()) {
-        (Some(progress), Some(target)) => target > 0 && progress >= target,
-        _ => false,
-    }
+    state.get_i64_or_zero(&["medal", "medals", medal_id, "fts"]) > 0
 }
 
 pub fn ensure_medal_entry(state: &mut PlayerState, medal_id: &str) -> RuleResult {
@@ -180,14 +152,13 @@ pub fn ensure_medal_entry(state: &mut PlayerState, medal_id: &str) -> RuleResult
     Ok(())
 }
 
-/// 事件保留达成顺序，回算只需收集去重后的集齐章前置。
 pub fn write_medal_progress(
     state: &mut PlayerState,
     now: i64,
     id: &str,
     value: Option<(i64, i64)>,
     completed: bool,
-    finished: &mut impl Extend<String>,
+    finished: &mut Vec<String>,
 ) -> RuleResult {
     ensure_medal_entry(state, id)?;
     if let Some((progress, target)) = value {
@@ -195,18 +166,12 @@ pub fn write_medal_progress(
     }
     if completed {
         state.set_i64(&["medal", "medals", id, "fts"], now)?;
-        finished.extend([id.to_owned()]);
+        finished.push(id.to_owned());
     }
     Ok(())
 }
 
-fn note_finished(out: &mut MedalRefresh, def: &MedalDef) {
-    if def.has_reward_group {
-        out.finished_ids.push(def.id.clone());
-    }
-}
-
-/// 延迟结算的集齐章沿用最后一枚前置章的完成时间。
+/// 集齐章沿用最后一枚前置章的完成时间，只跟随本次新完成的前置章。
 pub fn settle_collection_medals(
     state: &mut PlayerState,
     pkg: &Package,
@@ -245,6 +210,9 @@ pub fn settle_collection_defs(
                 .filter(|ts| *ts > 0)
                 .max()
                 .unwrap_or(now);
+            if !def.available_at(finished_ts) {
+                continue;
+            }
             write_medal_progress(state, finished_ts, &def.id, None, true, &mut finished)?;
             newly_finished.insert(def.id.clone());
             lit_any = true;
@@ -256,65 +224,16 @@ pub fn settle_collection_defs(
 }
 
 impl MedalDef {
-    fn uses_saved_target(&self) -> bool {
-        use MedalActivity::*;
-        self.template != "ActivityCoinCost"
-            && matches!(self.activity, Casimir | AutochessObjectives | Other)
-            && !matches!(
-                self.id.as_str(),
-                "medal_activity_13d5_02"
-                    | "medal_activity_13d5_10"
-                    | "medal_activity_13side_04"
-                    | "medal_activity_13side_06"
-            )
-            && !matches!(
-                self.template.as_str(),
-                crate::activity::act44side::MEDAL_TEMPLATE | FOOTBALL_TEMPLATE
-            )
-    }
-
     fn resets_progress_per_edition(&self) -> bool {
-        use MedalActivity::*;
-        self.template == "ActivityCoinCost"
-            || matches!(
-                (self.template.as_str(), self.activity),
-                (
-                    "MissionCompleteSome",
-                    Wolumonde
-                        | IdealCity
-                        | Siracusano
-                        | LoneTrail
-                        | Volcano
-                        | Tuning
-                        | Firework
-                        | Ruin
-                        | Snow
-                        | Act19side
-                        | Gunsmith
-                ) | (crate::activity::act46side::MEDAL_TEMPLATE, Snow)
-                    | (crate::activity::act42side::MEDAL_TEMPLATE, Gunsmith)
-            )
+        matches!(self.template.as_str(),
+            "ActivityCoinCost" | "MissionCompleteSome" | "Act29SideInvestigateDailyNPC"
+            | crate::activity::act46side::MEDAL_TEMPLATE | crate::activity::act42side::MEDAL_TEMPLATE
+        )
     }
 
-    fn stores_partial_progress(&self) -> bool {
-        use MedalActivity::*;
-        self.template == FOOTBALL_TEMPLATE
-            || matches!(
-                self.activity,
-                Firework
-                    | Wolumonde
-                    | Dossoles
-                    | IdealCity
-                    | Siracusano
-                    | LoneTrail
-                    | Volcano
-                    | Tuning
-                    | Ruin
-                    | Act19side
-                    | Snow
-                    | Halfidle
-                    | AutochessObjectives
-            )
+    pub fn reported_progress(&self, progress: i64, target: i64) -> i64 {
+        // 不义之财的同档在复刻时由 265/300 变为 180/180。消费和击杀类则保留超额。
+        if self.template == "TotalSimpleTokenCount" { progress.min(target) } else { progress }
     }
 }
 
@@ -324,7 +243,6 @@ pub fn apply_derived(
     def: &MedalDef,
     entry: Option<SavedMedal>,
     derived: Derived,
-    newly_finished: &mut HashSet<String>,
     out: &mut MedalRefresh,
 ) -> RuleResult {
     let medal_id = &def.id;
@@ -341,39 +259,29 @@ pub fn apply_derived(
         return Ok(());
     }
     let (value, completed) = match derived {
-        Derived::Flag(false) => return Ok(()),
-        Derived::Flag(true) => (None, true),
+        Derived::Flag(false) if entry != Some(SavedMedal::Missing) => return Ok(()),
+        Derived::Flag(done) => (None, done),
         Derived::Progress { progress, target } => {
             let val = current.as_ref().and_then(|row| row.get_value("val"));
             let existing_target = val.as_ref().and_then(|v| v[0][1].as_i64());
-            let target = existing_target
-                .filter(|&value| value > 0 && def.uses_saved_target())
-                .unwrap_or(target);
+            let legacy_best = existing_target.is_some_and(|old| old > 1)
+                && matches!(def.template.as_str(), "Rlv2EndingWithModeGrade" | "ActMultiV3CompleteSimpleEvent");
             if target <= 0 {
                 return Ok(());
             }
             let current_progress = val.as_ref().and_then(|v| v[0][0].as_i64());
-            let progress = if def.resets_progress_per_edition() {
+            let progress = if legacy_best || def.resets_progress_per_edition() {
                 progress.max(0)
             } else {
                 progress.max(0).max(current_progress.unwrap_or(0))
             };
-            if current.is_none()
-                && progress < target
-                && (progress == 0 || !def.stores_partial_progress())
-            {
-                return Ok(());
-            }
+            let progress = def.reported_progress(progress, target);
             let changed = current_progress != Some(progress) || existing_target != Some(target);
             (changed.then_some((progress, target)), progress >= target)
         }
     };
-    write_medal_progress(state, now, medal_id, value, completed, newly_finished)?;
-    out.updated += usize::from(value.is_some()) + usize::from(completed);
-    if completed {
-        out.finished += 1;
-        note_finished(out, def);
-    }
+    write_medal_progress(state, now, medal_id, value, completed, &mut out.finished_ids)?;
+    out.updated += usize::from(value.is_some() || entry == Some(SavedMedal::Missing)) + usize::from(completed);
     Ok(())
 }
 
@@ -381,31 +289,13 @@ pub fn finish_refresh(
     state: &mut PlayerState,
     defs: &[MedalDef],
     now: i64,
-    newly_finished: HashSet<String>,
-    full: bool,
     mut out: MedalRefresh,
 ) -> RuleResult<MedalRefresh> {
-    // 官服 stage_complete_02 样本中，仅有历史前置时未补发集齐章。
-    let mut event_finished: Vec<String> = if !full {
-        newly_finished.iter().cloned().collect()
-    } else {
-        Vec::new()
-    };
-    for id in settle_collection_defs(state, defs, now, newly_finished)? {
-        if !full {
-            event_finished.push(id.clone());
-        }
-        out.updated += 1;
-        out.finished += 1;
-        if let Some(def) = defs.iter().find(|def| def.id == id) {
-            note_finished(&mut out, def);
-        }
-    }
-    if full {
-        crate::ext::ext_remove(state, PENDING_FINISHED_PATH)?;
-    } else {
-        mark_pending_finished(state, &event_finished)?;
-    }
+    let seeds = out.finished_ids.iter().cloned().collect();
+    let collections = settle_collection_defs(state, defs, now, seeds)?;
+    out.updated += collections.len();
+    out.finished_ids.extend(collections);
+    out.finished = out.finished_ids.len();
     Ok(out)
 }
 
@@ -419,7 +309,7 @@ pub fn settle_manufacture_medals(
     let mut matching = defs
         .iter()
         .filter(|def| {
-            def.template == "BuildingManufactureProductTimes" && def.counter.is_some()
+            def.template == "BuildingManufactureProductTimes" && def.counter.is_some() && def.available_at(now)
         })
         .peekable();
     if matching.peek().is_none() {
@@ -427,12 +317,10 @@ pub fn settle_manufacture_medals(
     }
     let baselines = freeze_baselines(state, &defs, &consumption)?;
     let mut out = MedalRefresh::default();
-    let mut finished = HashSet::new();
     for def in matching {
         if let Some(derived) = def.counter_progress(&baselines, state) {
-            apply_derived(state, now, def, None, derived, &mut finished, &mut out)?;
+            apply_derived(state, now, def, None, derived, &mut out)?;
         }
     }
-    let out = finish_refresh(state, &defs, now, finished, false, out)?;
-    push::enqueue_medals(state, out.finished_ids)
+    finish_refresh(state, &defs, now, out)?.enqueue(state)
 }

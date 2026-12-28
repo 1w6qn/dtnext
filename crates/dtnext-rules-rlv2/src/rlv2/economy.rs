@@ -329,14 +329,13 @@ pub(in crate::rlv2) struct WalletRules {
     count_bank_receipt:bool,
     shop_gold:Option<fn(&mut PlayerState,&mut Value,i64)>,
     shop_hp:Option<fn(&mut PlayerState,i64)>,
-    record_capacity:Option<fn(&mut PlayerState,&Value)->RuleResult>,
     adjust_award:Option<fn(&Package,&Value,&str,i64)->i64>,
 }
 
 const BASE_WALLET:WalletRules=WalletRules {
     credit:|_,player,n|add_property_i64(player,"gold",n),
     count_credit:CreditCounter::Omit,count_debit:DebitCounter::Omit,count_bank_receipt:false,
-    shop_gold:None,shop_hp:None,record_capacity:None,adjust_award:None,
+    shop_gold:None,shop_hp:None,adjust_award:None,
 };
 fn count_shop_gold(state:&mut PlayerState,_player:&mut Value,count:i64) {run_counter_add(state,&["goldSpent"],count);}
 fn count_band_shop_gold(state: &mut PlayerState, player: &mut Value, count: i64) {
@@ -352,8 +351,8 @@ pub(in crate::rlv2) const WALLET_2:WalletRules=WalletRules{
     shop_gold:Some(|state,player,n|{
         super::rogue_2_commission::gold_spent(player,n);
         super::rogue_2_archive::shop_spend(state,n);
-    }),shop_hp:Some(super::rogue_2_archive::lose_hp),
-    record_capacity:Some(super::rogue_2_archive::record_capacity),..BASE_WALLET
+    }),
+    ..BASE_WALLET
 };
 pub(in crate::rlv2) const WALLET_3:WalletRules=WalletRules{
     credit:super::rogue_3_modes::grant_gold,..BASE_WALLET
@@ -367,7 +366,7 @@ pub(in crate::rlv2) const WALLET_5:WalletRules=WalletRules{
 };
 pub(in crate::rlv2) const WALLET_6:WalletRules=WalletRules{
     count_debit:DebitCounter::All,shop_gold:Some(count_shop_gold),
-    record_capacity:Some(|state,p|super::rogue_6_relic_archive::record_max(state,"maxCapacity",p["capacity"].i64_or_zero())),..BASE_WALLET
+    ..BASE_WALLET
 };
 fn wallet(theme:&str)->WalletRules {policy::of(theme).map_or(BASE_WALLET,|rules|rules.wallet)}
 
@@ -375,14 +374,21 @@ pub(super) fn record_shop_payment(state:&mut PlayerState,player:&mut Value,theme
     let w=wallet(theme);
     match currency {
         SpendKind::Gold=>{if let Some(record)=w.shop_gold{record(state,player,n);}}
-        SpendKind::Hp{..}=>{if let Some(record)=w.shop_hp{record(state,n);}}
+        SpendKind::Hp{..}=>{
+            collection::nonbattle_hp_loss(state, theme, n);
+            if let Some(record)=w.shop_hp{record(state,n);}
+        }
         _=>{}
     }
 }
 
-fn record_capacity(state:&mut PlayerState,theme:&str,player:&Value)->RuleResult {
-    if let Some(record)=wallet(theme).record_capacity {record(state,&player["property"])?;}
-    Ok(())
+pub(super) fn record_capacity(state: &mut PlayerState, theme: &str, property: &Value) -> RuleResult {
+    match theme {
+        "rogue_2" => super::rogue_2_archive::record_capacity(state, property),
+        "rogue_1" | "rogue_3" | "rogue_4" | "rogue_6" =>
+            super::common::record_max(state, "maxCapacity", property["capacity"].i64_or_zero()),
+        _ => Ok(()),
+    }
 }
 
 pub(super) fn credit_gold(state:&mut PlayerState,player:&mut Value,theme:&str,count:i64,bank_receipt:bool) {

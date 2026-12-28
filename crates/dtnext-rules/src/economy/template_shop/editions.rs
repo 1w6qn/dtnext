@@ -164,7 +164,6 @@ pub(crate) mod act38side {
 pub(super) mod mainss {
     use crate::grant::grant_activity_rewards;
     use dtnext_rules_core::prelude::*;
-    use dtnext_rules_core::tables::DISPLAY_META_TABLE;
 
     pub(in super::super) const EP15_SHOP: &str = "shop_act2mainss";
     const EP15: &str = "act2mainss";
@@ -226,19 +225,11 @@ pub(super) mod mainss {
         ) -> RuleResult<Option<Vec<RewardBundle>>> {
             let rewards = match (reward.item_type.as_str(), reward.id.as_str()) {
                 ("HOME_THEME", "tm_mainline_1") if self.activity == EP15 && reward.count == 1 => {
-                    let themes = package
-                        .root(DISPLAY_META_TABLE)
-                        .and_then(|root| root.table("HomeBackgroundData"))
-                        .and_then(|root| root.list("ThemeList"));
-                    if !themes.is_some_and(|themes| {
-                        (0..themes.len()).any(|index| {
-                            themes.table(index).and_then(|row| row.str("Id"))
-                                == Some(reward.id.as_str())
-                        })
-                    }) {
-                        return Err(RuleError::internal("离解复合商店界面主题配置缺失"));
-                    }
-                    state.set_i64(&["homeTheme", "themes", &reward.id, "unlock"], now)?;
+                    RuleError::internal_if(
+                        !crate::home::theme_known(package, &reward.id),
+                        "离解复合商店界面主题配置缺失",
+                    )?;
+                    crate::grant::grant_exact(state, Some(package), now, reward, None)?;
                     return Ok(Some(vec![reward.clone()]));
                 }
                 ("AP_SUPPLY", AP_SAMPLE) => vec![reward.clone()],

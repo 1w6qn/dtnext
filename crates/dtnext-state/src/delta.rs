@@ -32,9 +32,7 @@ impl Partition {
 
 impl Obj {
     pub(super) fn collect_deletions(&self, next: &Obj, mut path: Vec<String>, deleted: &mut Vec<DeletedValue>) {
-        let mut missing = Vec::new();
-        missing_children(self, next, &mut path, &mut missing);
-        deleted.extend(missing.into_iter().map(|(_, removed)| removed));
+        Deletions::Pending(deleted).compare(self, next, &mut path);
     }
 }
 
@@ -133,7 +131,7 @@ impl PlayerState {
             } else if let Some(bytes) = part
                 .tree_ref()
                 .ok()
-                .and_then(|tree| tree.value_bytes(&full[1..]))
+                .and_then(|tree| tree.client_field_bytes(head, &full[1..]))
             {
                 project_appearance_path(&mut full);
                 modified.insert(full, bytes);
@@ -208,7 +206,7 @@ impl PlayerState {
             let section = part.key.name.clone();
             let Ok(tree) = part.tree_ref() else { continue };
             let mut fields = paths.into_iter().filter_map(|segments| {
-                tree.value_bytes(&segments).map(|bytes| (segments, bytes))
+                tree.client_field_bytes(&section, &segments).map(|bytes| (segments, bytes))
             }).peekable();
             // 已删除的路径可能没有对应值，避免输出空的 modified 分区。
             if fields.peek().is_none() {
@@ -253,7 +251,7 @@ impl PlayerState {
                 None => missing.push((depth, removed)),
                 Some(Val::Obj(current)) => {
                     if let Some(old) = removed.object {
-                        missing_children(&old, current, &mut removed.path, &mut missing);
+                        Deletions::Missing(&mut missing).compare(&old, current, &mut removed.path);
                     }
                 }
                 Some(_) => {}
@@ -332,35 +330,34 @@ fn project_appearance_field(path: &mut [String]) {
     }
 }
 
-fn missing_children(
-    old: &Obj,
-    current: &Obj,
-    path: &mut Vec<String>,
-    missing: &mut Vec<(usize, DeletedValue)>,
-) {
-    for key in old.keys() {
-        path.push(key.to_owned());
-        match current.get(key) {
-            None => {
-                let object = match old.get(key) {
-                    Some(Val::Obj(obj)) => Some(Arc::clone(obj)),
-                    _ => None,
-                };
-                missing.push((
-                    path.len(),
-                    DeletedValue {
-                        path: path.clone(),
-                        object,
-                    },
-                ));
-            }
-            Some(Val::Obj(child)) => {
-                if let Some(Val::Obj(previous)) = old.get(key) {
-                    missing_children(previous, child, path, missing);
+enum Deletions<'a> {
+    Pending(&'a mut Vec<DeletedValue>),
+    Missing(&'a mut Vec<(usize, DeletedValue)>),
+}
+
+impl Deletions<'_> {
+    fn compare(&mut self, old: &Obj, current: &Obj, path: &mut Vec<String>) {
+        for (key, before) in old.entries() {
+            match (before, current.get(key)) {
+                (Val::Obj(previous), Some(Val::Obj(child))) => {
+                    if !Arc::ptr_eq(previous, child) {
+                        path.push(key.to_owned());
+                        self.compare(previous, child, path);
+                        path.pop();
+                    }
+                    continue;
                 }
+                (_, None) => {}
+                // 对象暂时改成 null 等值后可能在同一响应内重建，投递时只删终态缺失的键。
+                (Val::Obj(_), Some(_)) if matches!(self, Self::Pending(_)) => {}
+                _ => continue,
             }
-            Some(_) => {}
+            let mut removed = DeletedValue { path: path.clone(), object: before.as_object().cloned() };
+            removed.path.push(key.to_owned());
+            match self {
+                Self::Pending(rows) => rows.push(removed),
+                Self::Missing(rows) => rows.push((removed.path.len(), removed)),
+            }
         }
-        path.pop();
     }
 }

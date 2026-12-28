@@ -25,7 +25,6 @@ pub(super) fn mission_fact(
             .fold(0i64, |sum, id| sum.saturating_add(count(state, &["recruitedProfessions", id]))),
         ("rogue_1", "CerternItem", item) if !item.is_empty() => count(state, &["monthlyItemsGained", item]),
         ("rogue_1", "ProtectBox", "") => count(state, &["protectBox"]),
-        ("rogue_1", "UsePopulation", "") => count(state, &["monthlyRecruitHopeSpent"]),
         ("rogue_2", "CompleteNodeMission", "") => count(state, &["nodeMissions"]),
         ("rogue_2", "UseItem", kind @ ("DICE_POINT" | "KEY_POINT")) => count(state, &["monthlyItemsUsed", kind]),
         ("rogue_3", "UseTotem", "") => count(state, &["totemsUsed"]),
@@ -56,14 +55,6 @@ pub(in crate::rlv2) fn visit_water_node(
     }
 }
 
-pub(in crate::rlv2) fn note_recruit_hope(state: &mut PlayerState, pkg: &Package, amount: i64) {
-    if amount > 0 && state.get(&["rlv2", "current", "game"])
-        .is_some_and(|game| game["theme"] == "rogue_1" && starts_in_active_period(pkg, &game))
-    {
-        run_counter_add(state, &["monthlyRecruitHopeSpent"], amount);
-    }
-}
-
 fn debit_or_gain(state: &mut PlayerState, key: &[&str], amount: i64) -> RuleResult {
     let path = [RUN, key].concat();
     let total = crate::ext::ext_get_i64(state, &path).unwrap_or(0).saturating_add(amount);
@@ -77,22 +68,6 @@ pub(in crate::rlv2) fn note_gold_spent(
         && starts_in_active_period(pkg, game)
     {
         debit_or_gain(state, &["goldSpent"], amount)?;
-    }
-    Ok(())
-}
-
-pub(in crate::rlv2) fn note_inventory_gain(
-    state: &mut PlayerState, pkg: &Package, game: &Value, kind: &str, amount: i64,
-) -> RuleResult {
-    let key = match kind {
-        "RELIC" => "gainedRelics",
-        "ACTIVE_TOOL" => "activeTools",
-        _ => return Ok(()),
-    };
-    if amount > 0 && matches!(game["theme"].as_str(), Some("rogue_2" | "rogue_3"))
-        && starts_in_active_period(pkg, game)
-    {
-        debit_or_gain(state, &[key], amount)?;
     }
     Ok(())
 }
@@ -245,26 +220,23 @@ pub(in crate::rlv2) fn project_chat(
         }
     }
     let mut progress = 0;
-    let use_zone_list = theme == "rogue_4" || outer["collect"]["chatV2"].is_object();
     let mut zones = outer["collect"]["chatV2"][chat].as_array().cloned().unwrap_or_default();
     let mut authored = book.records("ChatItemList")
         .map(|row| Ok((row.require_i64("Floor")?, row)))
         .collect::<RuleResult<Vec<_>>>()?;
     authored.sort_by_key(|&(floor, _)| floor);
-    for (index, (floor, row)) in authored.into_iter().enumerate() {
+    for (floor, row) in authored {
         let Some(id) = row.nonempty_str("ChatZoneId") else { continue; };
         if marked[id].i64_or_zero() != 1 && !observed.contains(id) { continue; }
-        // The established R5 scalar counts authored dialogue segments, not
-        // floor numbers. R2/R3 use the native Floor value; keep old values monotone.
-        let marker = if theme == "rogue_5" { index as i64 + 1 } else { floor };
-        progress = progress.max(marker);
-        if use_zone_list && !zones.iter().any(|zone| zone.as_str() == Some(id)) { zones.push(json!(id)); }
+        progress = progress.max(floor);
+        if !zones.iter().any(|zone| zone.as_str() == Some(id)) { zones.push(json!(id)); }
     }
-    if progress > 0 {
+    // 岁与树海的实测存档只推进 chatV2，旧的 chat 仍为 0。
+    if progress > 0 && !matches!(theme, "rogue_5" | "rogue_6") {
         let prev = outer["collect"]["chat"][chat].i64_or_zero();
         outer["collect"]["chat"][chat] = json!(prev.max(progress));
     }
-    if use_zone_list && !zones.is_empty() { outer["collect"]["chatV2"][chat] = json!(zones); }
+    if !zones.is_empty() { outer["collect"]["chatV2"][chat] = json!(zones); }
     Ok(())
 }
 
@@ -314,7 +286,7 @@ pub(in crate::rlv2) mod objective {
     enum Metric<'p> {
         Operator { base: &'p str, form: Option<&'p str> },
         Skill(&'p str),
-        Summons { owner: &'p str, tokens: Vec<&'p str> },
+        Summons(Vec<&'p str>),
     }
 
     pub(in crate::rlv2) struct Objective<'p> {
@@ -351,7 +323,7 @@ pub(in crate::rlv2) mod objective {
     }
 
     impl<'p> Objective<'p> {
-        fn from_row(pkg: &'p Package, row: &Record<'p>) -> Option<Self> {
+        pub(in crate::rlv2::monthly) fn from_row(pkg: &'p Package, row: &Record<'p>) -> Option<Self> {
             let member = Member::from_month(row.list("TeamChars")?.table(0)?)?;
             let (character, actual) = member.definitions(pkg)?;
             let (base, form) = (member.id, member.template);
@@ -366,7 +338,7 @@ pub(in crate::rlv2) mod objective {
                 if tail.strip_prefix("个")?.strip_suffix("的召唤物")? != subject { return None; }
                 let tokens = authored_tokens(&actual).into_iter().collect::<Vec<_>>();
                 if tokens.is_empty() { return None; }
-                (goal, Metric::Summons { owner: base, tokens })
+                (goal, Metric::Summons(tokens))
             } else {
                 let (goal, tail) = quantity(text.strip_prefix("累计部署")?)?;
                 let name = tail.strip_prefix("次")?;
@@ -383,7 +355,7 @@ pub(in crate::rlv2) mod objective {
                         }).collect()
                     };
                     if tokens.len() != 1 { return None; }
-                    (goal, Metric::Summons { owner: base, tokens })
+                    (goal, Metric::Summons(tokens))
                 }
             };
             Some(Self { goal, metric })
@@ -398,27 +370,7 @@ pub(in crate::rlv2) mod objective {
                     deployed(base).max(form.map_or(0, deployed))
                 }
                 Metric::Skill(id) => outcome.skill_triggers.get(*id).copied().unwrap_or(0).max(0),
-                Metric::Summons { tokens, .. } => tokens.iter().map(|id| deployed(id)).fold(0, i64::saturating_add),
-            }
-        }
-
-        pub(in crate::rlv2) fn run_progress(&self, state: &mut PlayerState) -> i64 {
-            let read = |state: &mut PlayerState, branch, id| {
-                crate::ext::ext_get_i64(state, &["rlv2", "run", branch, id]).unwrap_or(0).max(0)
-            };
-            match &self.metric {
-                Metric::Operator { base, form } => {
-                    let direct = read(state, "charDeployments", base);
-                    direct.max(form.map_or(0, |id| read(state, "charDeployments", id)))
-                }
-                Metric::Skill(id) => read(state, "skillTriggers", id),
-                Metric::Summons { owner, tokens } => {
-                    let exact = tokens.iter().map(|token| read(state, "charDeployments", token))
-                        .fold(0i64, i64::saturating_add);
-                    // Reuse the typed legacy per-owner summon record, not a second
-                    // sum of the same reports, when resuming an already ongoing run.
-                    exact.max(read(state, "summonDeployments", owner))
-                }
+                Metric::Summons(tokens) => tokens.iter().map(|id| deployed(id)).fold(0, i64::saturating_add),
             }
         }
     }

@@ -4,13 +4,15 @@ use std::sync::Arc;
 
 use dtnext_rules_core::backflow::campaign::{active_period, in_period};
 use dtnext_rules_core::character::GAME_DATA_TABLE;
+use dtnext_rules_core::reset::{game_day_key, game_week_key};
 use dtnext_rules_core::str_list;
-use dtnext_state::{DungeonStageEntry, DungeonStageField};
 
 const MISSIONS_CONTAINER: &str = "CampaignMissions";
-const RETURN_OPEN: &[&str] = &["backflow", "currentV2", "campaignFullOpen"];
-const RETURN_WINDOW: &[&str] = &["campaign", "returnTraining"];
-const DAY_SECONDS: i64 = 86_400;
+const LAST_REFRESH: &[&str] = &[CAMPAIGN, "lastRefreshTs"];
+
+fn refresh_due(last: i64, now: i64) -> bool {
+    last <= 0 || game_day_key(last) < game_day_key(now)
+}
 
 pub(crate) fn total_fee(state: &mut PlayerState, package: &Package) -> Option<i64> {
     state.get_i64(&[CAMPAIGN, "campaignTotalFee"])
@@ -28,12 +30,24 @@ pub struct CampaignBudget {
 impl CampaignBudget {
     fn read(state: &mut PlayerState, package: &Package, now: i64) -> Option<Self> {
         let total = total_fee(state, package)?;
-        let last = state.get_i64_or_zero(&[CAMPAIGN, "lastRefreshTs"]);
-        if last <= 0 || crate::reset::game_week_key(last) != crate::reset::game_week_key(now) {
-            return Some(Self { current: 0, total, refreshed_at: now });
-        }
-        let current = state.get_i64_or_zero(&[CAMPAIGN, "campaignCurrentFee"]).max(0);
-        Some(Self { current, total, refreshed_at: last })
+        let last = state.get_i64_or_zero(LAST_REFRESH);
+        // 官服 campaignsV2.lastRefreshTs 跟随账号换日，合成玉收益只在跨周时清零。
+        let refreshed_at = if refresh_due(last, now) {
+            let daily = dtnext_rules_core::mission::last_refresh_ts(state);
+            if daily > 0 && daily <= now && game_day_key(daily) == game_day_key(now) {
+                daily
+            } else {
+                now
+            }
+        } else {
+            last
+        };
+        let current = if last <= 0 || game_week_key(last) < game_week_key(now) {
+            0
+        } else {
+            state.get_i64_or_zero(&[CAMPAIGN, "campaignCurrentFee"]).max(0)
+        };
+        Some(Self { current, total, refreshed_at })
     }
 
     pub fn remaining(&self) -> i64 {
@@ -64,90 +78,22 @@ pub fn campaign_budget(state: &mut PlayerState, package: &Package, now: i64) -> 
     CampaignBudget::read(state, package, now).or_bad_request("当前内容包缺少剿灭初始周收益上限")
 }
 
-#[derive(Clone, Copy)]
-struct ReturnTrainingWindow {
-    start: i64,
-    end: i64,
-}
-
-/// 原生今天开关和剩余天数来自可信玩家存档。没有回归权益时，不凭离线时间推导。
-fn return_training_window(state: &mut PlayerState, package: &Package, now: i64) -> Option<ReturnTrainingWindow> {
-    if let Some(open) = crate::backflow::campaign_open(state, package, now) {
-        return open.then(|| ReturnTrainingWindow { start: now, end: crate::next_daily_boundary(now) });
-    }
-    if state.get(&["backflow", "open"]).and_then(|v| v.as_bool()) != Some(true) {
-        return None;
-    }
-    let current = state.object_row(&["backflow", "currentV2"])?;
-    let start = current.get_i64("start").filter(|ts| *ts > 0 && *ts <= now)?;
-    let finish = current.get_i64("finishTs").filter(|ts| *ts > start)?;
-    let open = current.member("campaignFullOpen")?;
-    if open.get_value("today")?.as_bool() != Some(true) {
-        return None;
-    }
-    let days = i32::try_from(open.get_i64("remain")?).ok()?;
-    if days <= 0 {
-        return None;
-    }
-
-    let end = if let Some(frozen) = crate::ext::ext_get(state, RETURN_WINDOW)
-        .filter(|anchor| anchor["start"].as_i64() == Some(start))
-    {
-        frozen["end"].as_i64()?.min(finish)
-    } else {
-        // 首次读取导入权益时，按存档的登录游戏日计算，不从导入当天重新计满。
-        let observed = state
-            .get_i64(&["status", "lastOnlineTs"])
-            .filter(|ts| *ts >= start && *ts <= now)
-            .unwrap_or(start);
-        crate::reset::latest_game_day_start(observed)
-            .saturating_add(i64::from(days) * DAY_SECONDS)
-            .min(finish)
-    };
-    Some(ReturnTrainingWindow { start, end })
-}
-
-fn refresh_return_training(
-    state: &mut PlayerState,
-    now: i64,
-    window: Option<ReturnTrainingWindow>,
-) -> RuleResult<bool> {
-    let window = some_or!(window.filter(|_| !crate::backflow::owns_period(state)), return Ok(false));
-    let mut changed = crate::ext::ext_set(
-        state,
-        RETURN_WINDOW,
-        json!({"start": window.start, "end": window.end}),
-    )?;
-    let game_day = crate::reset::latest_game_day_start(now);
-    let seconds = window.end.saturating_sub(game_day).max(0);
-    let remain = seconds.saturating_add(DAY_SECONDS - 1) / DAY_SECONDS;
-    let active = now < window.end;
-    let mut native = state.get(RETURN_OPEN).unwrap_or(Value::Null);
-    if let Some(fields) = native.as_object_mut() {
-        fields.insert("today".into(), json!(active));
-        fields.insert("remain".into(), json!(if active { remain } else { 0 }));
-        changed |= state.set_value(RETURN_OPEN, native)?;
-    }
-    Ok(changed)
-}
-
-/// 只有存在回流权益的账号才在高频状态同步中检查此窗口；到期那次也要下发关闭。
-pub fn needs_return_training_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bool {
-    return_training_window(state, package, now).is_some()
+pub fn needs_status_refresh(state: &mut PlayerState, _package: &Package, now: i64) -> bool {
+    state.contains(&[CAMPAIGN]) && refresh_due(state.get_i64_or_zero(LAST_REFRESH), now)
 }
 
 struct CampaignSchedule<'a> {
     permanent: Vec<String>,
     rotate: &'a str,
     training: BTreeSet<String>,
-    active_group: &'a str,
+    published: BTreeSet<String>,
     rotation_group: &'a str,
     training_group: &'a str,
-    all_open_group: &'a str,
+    all_open_group: Option<&'a str>,
 }
 
 impl<'a> CampaignSchedule<'a> {
-    fn at(package: &'a Package, now: i64, return_window: Option<ReturnTrainingWindow>) -> RuleResult<Self> {
+    fn at(package: &'a Package, now: i64, return_open: bool) -> RuleResult<Self> {
         let data = campaign_root(package).or_bad_request("剿灭开放配置缺失")?;
         let permanent = active_period(data, "CampaignGroups", now);
         let rotate = active_period(data, "CampaignRotateStageOpenTimes", now);
@@ -162,17 +108,17 @@ impl<'a> CampaignSchedule<'a> {
             .unwrap_or_default()
             .into_iter()
             .collect();
-        if all_open.is_some() || return_window.is_some_and(|window| now < window.end) {
-            // 公共／回流全开只包含已结束轮换的委托，当前委托和未来关卡保持原规则。
-            if let Some(list) = data.list("CampaignRotateStageOpenTimes") {
-                for entry in list.records() {
-                    let end = entry.require_i64("EndTs")?;
-                    if end > 0 && end < now {
-                        if let Some(stage_id) = entry.str("StageId") {
-                            training_stages.insert(stage_id.to_string());
-                        }
-                    }
-                }
+        let mut published: BTreeSet<_> = permanent_stages.iter().cloned().collect();
+        for row in data.records("CampaignRotateStageOpenTimes") {
+            let start = row.require_i64("StartTs")?;
+            if start > now {
+                continue;
+            }
+            let id = row.nonempty_str("StageId").or_internal("剿灭轮换关卡缺失")?;
+            published.insert(id.to_owned());
+            let end = row.require_i64("EndTs")?;
+            if (all_open.is_some() || return_open) && end > 0 && end < now {
+                training_stages.insert(id.to_owned());
             }
         }
         training_stages.retain(|id| id != rotate_stage && !permanent_stages.contains(id));
@@ -181,15 +127,23 @@ impl<'a> CampaignSchedule<'a> {
             permanent: permanent_stages,
             rotate: rotate_stage,
             training: training_stages,
-            active_group: group(permanent),
+            published,
             rotation_group: group(rotate),
             training_group: group(training),
-            all_open_group: group(all_open),
+            all_open_group: all_open.and_then(|row| row.nonempty_str("GroupId")),
         })
     }
 
-    fn store(&self, state: &mut PlayerState) -> RuleResult<bool> {
-        let mut changed = write(state, &["activeGroupId"], json!(self.active_group))?;
+    fn store(&self, state: &mut PlayerState, package: &Package) -> RuleResult<bool> {
+        let mut changed = state.remove_value_with_delta(&[CAMPAIGN, "activeGroupId"])?;
+        // 未解锁或已退出本期训练的委托仍有独立的歼灭、突破奖励记录。
+        for id in &self.published {
+            let count = campaign_goal(package, id)?.rewards;
+            if state.array_len(&[CAMPAIGN, "instances", id, "rewardStatus"]).is_none_or(|n| n < count) {
+                let instance = stage_instance(state, id, count)?;
+                changed |= write(state, &["instances", id], instance)?;
+            }
+        }
         for (key, value) in [
             ("permanent", json!(self.permanent)),
             ("rotate", json!(self.rotate)),
@@ -274,7 +228,6 @@ pub(super) struct CampaignPeriod<'a> {
     pub(super) package: &'a Package,
     pub(super) now: i64,
     schedule: CampaignSchedule<'a>,
-    return_window: Option<ReturnTrainingWindow>,
     pub(super) budget: CampaignBudget,
     mission_changes: BTreeMap<String, MissionStatus>,
 }
@@ -291,12 +244,11 @@ impl<'a> CampaignPeriod<'a> {
         now: i64,
         budget: CampaignBudget,
     ) -> RuleResult<Self> {
-        let return_window = return_training_window(state, package, now);
+        let return_open = crate::backflow::campaign_open(state, package, now);
         Ok(Self {
             package,
             now,
-            schedule: CampaignSchedule::at(package, now, return_window)?,
-            return_window,
+            schedule: CampaignSchedule::at(package, now, return_open)?,
             budget,
             mission_changes: BTreeMap::new(),
         })
@@ -360,23 +312,22 @@ impl<'a> CampaignPeriod<'a> {
             {
                 continue;
             }
-            let mut entry = DungeonStageEntry::new(id);
-            entry.set(DungeonStageField::NoCostCount, 0);
-            changed |= state.put_dungeon_stage_entry(entry)?;
+            changed |= state.seed_dungeon_stage(id)?;
         }
         Ok(changed)
     }
 
     pub(super) fn commit(self, state: &mut PlayerState) -> RuleResult<bool> {
         let mut changed = self.seed_unlocked(state)?;
-        changed |= refresh_return_training(state, self.now, self.return_window)?;
         for key in ["instances", "missions", "sweepMaxKills", "open"] {
-            if !state.object_row(&[CAMPAIGN, key]).is_some_and(|row| row.is_object()) {
+            if !state.contains(&[CAMPAIGN, key]) {
                 changed |= write(state, &[key], json!({}))?;
+            } else if !state.object_row(&[CAMPAIGN, key]).is_some_and(|row| row.is_object()) {
+                return Err(RuleError::internal(format!("剿灭记录 {key} 不是对象")));
             }
         }
         changed |= self.budget.store(state)?;
-        changed |= self.schedule.store(state)?;
+        changed |= self.schedule.store(state, self.package)?;
         for id in mission_table(self.package)?.0.keys() {
             if let Some(status) = self.mission_changes.get(id) {
                 changed |= write(state, &["missions", id], json!(*status as i64))?;

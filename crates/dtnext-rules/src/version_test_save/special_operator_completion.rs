@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::{
-    mission::{load_mission, mission_node, target_of, MissionTarget, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED},
+    mission::{load_mission, mission_node, target_of, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED},
     special_operator::{self as catalog, NODE_TYPE, TABLE},
 };
 
@@ -116,16 +116,15 @@ fn initialize_weekly(
             return Ok(None);
         }
         let target = target_of(&meta);
-        let required = MissionTarget::new(&meta, target).required();
         let Some(total) = meta.rewards.iter().try_fold(0i64, |sum, reward| {
             (reward.item_type == "SO_CHAR_EXP" && reward.count > 0)
                 .then_some(reward.count).and_then(|count| sum.checked_add(count))
         }) else { return Ok(None) };
-        if target <= 0 || required <= 0 || total <= 0 { return Ok(None); }
-        jobs.push((id.to_owned(), target, required, total));
+        if target <= 0 || total <= 0 { return Ok(None); }
+        jobs.push((id.to_owned(), target, total));
     }
     if jobs.is_empty() { return Ok(None); }
-    let Some(total) = jobs.iter().try_fold(0i64, |sum, job| sum.checked_add(job.3)) else { return Ok(None); };
+    let Some(total) = jobs.iter().try_fold(0i64, |sum, job| sum.checked_add(job.2)) else { return Ok(None); };
     let Some(recipient) = special_operator::pinned_recipient(state, package) else { return Ok(None); };
     let Some(inst) = state.character_key(&recipient) else { return Ok(None); };
     let level_path = ["troop", "chars", &inst, "level"];
@@ -149,10 +148,10 @@ fn initialize_weekly(
     let mut candidate = state.fork();
     candidate.set_i64(&level_path, level)?;
     candidate.set_i64(&exp_path, experience)?;
-    for (id, target, required, xp) in jobs {
+    for (id, target, xp) in jobs {
         candidate.set_value(
             &["mission", "missions", WEEKLY, &id],
-            mission_node(MISSION_STATE_ACTIVE, target, required),
+            mission_node(MISSION_STATE_ACTIVE, target, target),
         )?;
         if claim_weekly(&mut candidate, package, now, &id)? != xp {
             return Ok(None);

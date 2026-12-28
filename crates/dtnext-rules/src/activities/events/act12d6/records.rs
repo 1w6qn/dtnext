@@ -131,13 +131,13 @@ fn refresh_unlocks(run: &mut Run<'_>, mode: &Value) -> RuleResult<Value> {
                 relics.push(id.as_str());
             }
         }
-        if cleared_ending(run).is_some() {
-            let played_mode = &run.current["status"]["mode"];
-            for (id, mode) in run.content["modes"].object_entries() {
-                if mode["unlockMode"] == *played_mode && number(&run.stable["mode"][id]["uts"]) <= 0
-                {
-                    modes.push(id.as_str());
-                }
+    }
+    // 收藏品全开只涵盖分队和收藏品，难度仍按 unlockMode 解锁。
+    if allowed && cleared_ending(run).is_some() {
+        let played_mode = &run.current["status"]["mode"];
+        for (id, mode) in run.content["modes"].object_entries() {
+            if mode["unlockMode"] == *played_mode && number(&run.stable["mode"][id]["uts"]) <= 0 {
+                modes.push(id.as_str());
             }
         }
     }

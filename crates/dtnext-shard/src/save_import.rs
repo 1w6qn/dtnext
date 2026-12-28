@@ -251,8 +251,9 @@ fn prepare_candidate(
     let parts = std::mem::take(save);
     let prepare = || -> anyhow::Result<PlayerState> {
         let mut state = player_from_partitions(parts)?;
-        let repair = dtnext_rules::save_repair::prepare(&mut state, package, uid)?;
-        repair.apply(&mut state)?;
+        dtnext_rules::save_repair::reconcile_import(
+            &mut state, package, uid, origin.as_ref().map(|source| source.captured_at),
+        )?;
         Ok(state)
     };
     let mut state = prepare().map_err(|err| {
@@ -263,14 +264,6 @@ fn prepare_candidate(
         }
     })?;
     if let Some(source) = &origin {
-        if let Some(package) = package {
-            dtnext_rules::open_server::v3::reconcile_imported_progress(
-                &mut state,
-                package,
-                source.captured_at,
-            )
-            .map_err(|_| Invalid("官服见习进度无法安全迁移"))?;
-        }
         state.set_value(
             &["dnExt", "officialImport"],
             serde_json::to_value(source).map_err(anyhow::Error::from)?,
@@ -296,8 +289,10 @@ fn prepare_candidate(
 }
 
 fn snapshot(state: &mut PlayerState) -> Result<Value, SaveImportError> {
-    dtnext_json::from_slice(&state.storage_bytes())
-        .map_err(|err| anyhow::anyhow!("read normalized import snapshot: {err}").into())
+    let mut value: Value = dtnext_json::from_slice(&state.storage_bytes())
+        .map_err(|err| anyhow::anyhow!("read normalized import snapshot: {err}"))?;
+    value.sort_all_objects();
+    Ok(value)
 }
 
 fn source(value: &Value) -> Result<Option<OfficialSource>, SaveImportError> {
@@ -351,7 +346,7 @@ fn stats(value: &Value) -> SaveImportStats {
         }),
         cleared_stages: stages.map_or(0, |rows| {
             rows.values()
-                .filter(|row| row["completeTimes"].as_i64().unwrap_or_default() > 0)
+                .filter(|row| row["state"].as_i64().is_some_and(dtnext_rules::rank_passed))
                 .count()
         }),
         item_types: counts.map_or(0, |rows| {

@@ -3,14 +3,14 @@ use dtnext_rules_core::prelude::*;
 pub use dtnext_rules_core::character::GAME_DATA_TABLE;
 use dtnext_rules_core::character::{
     char_rarity, char_row, official_skills, cost_items, costs_affordable, pay_costs, ProfileRow,
-    SkillEdit, set_char_value, level_cap, phase_max_level, AMIYA,
+    SkillEdit, set_char_value, level_cap, phase_max_level, SKIN_TABLE,
 };
 use dtnext_rules_core::item::{consumable, item_type_name};
 use dtnext_state::ObjectRow;
 use dtnext_rules_core::special_operator::is_special_operator;
 use crate::progression::account::{record_char_growth, CharGrowth};
 use crate::char_ops::merge_costs;
-use crate::equip::catalog::{char_equips, EquipInfo};
+use crate::equip::catalog::{char_equips, reconcile_profile, EquipInfo};
 
 pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER};
 pub use dtnext_data::tables::EXP_ITEMS_CONTAINER;
@@ -130,8 +130,9 @@ pub(crate) fn reconcile_skills(
 ) -> RuleResult<bool> {
     let Some(operator) = char_row(state, char_inst_id) else { return Ok(false) };
     let evolve = operator.get_i64("evolvePhase").unwrap_or(0);
-    let current_default = operator.get_i64("defaultSkillIndex");
-    let existing = operator.get_value("skills").unwrap_or_default();
+    let Some(base) = ProfileRow::base(operator) else { return Ok(false) };
+    let current_default = base.data.get_i64("defaultSkillIndex");
+    let existing = base.data.get_value("skills").unwrap_or_default();
     let official = official_skills(package, char_id);
     let mut kept: Vec<_> = existing.array_items().filter(|entry| entry.is_object()).filter(|entry| {
         let id = entry.field_str("skillId").unwrap_or_default();
@@ -156,7 +157,7 @@ pub(crate) fn reconcile_skills(
         ordered.push(entry);
     }
     ordered.extend(kept.into_iter().cloned());
-    let unlocked = |skill: &Value| skill.field_i64("unlock") == Some(1);
+    let unlocked = dtnext_rules_core::character::skill_unlocked;
     let next_default = if ordered.is_empty() {
         current_default.filter(|&index| index != -1).map(|_| -1)
     } else if current_default.and_then(|i| ordered.get(i as usize)).is_some_and(unlocked) {
@@ -165,55 +166,14 @@ pub(crate) fn reconcile_skills(
         Some(ordered.iter().position(unlocked).unwrap_or(0) as i64)
     };
     let mut changed = false;
-    let skills = Value::Array(ordered);
-    if skills != existing {
-        changed = set_char_value(state, char_inst_id, "skills", skills)?;
+    let slot = base.slot.to_owned_slot();
+    if existing.as_array() != Some(&ordered) {
+        changed = slot.set_skills(state, char_inst_id, ordered)?;
     }
     if let Some(index) = next_default {
-        changed |= set_char_value(state, char_inst_id, "defaultSkillIndex", index.into())?;
+        changed |= slot.set_default_skill(state, char_inst_id, index)?;
     }
     Ok(changed)
-}
-
-/// 术师阿米娅的基础模组随精二开放；在本体和首次升变的术师模板上应用同一条规则。
-pub(crate) fn reconcile_caster_equips(
-    equips: &mut Map<String, Value>,
-    previous: Option<&str>,
-    evolve: i64,
-    infos: &[EquipInfo<'_>],
-) -> Option<String> {
-    let is_clear = |value: Option<&Value>| {
-        matches!(value, Some(value) if value.as_i64() == Some(0) || value.as_bool() == Some(false))
-    };
-    let is_caster = |info: &EquipInfo<'_>| {
-        info.char_id == AMIYA && info.template_id == AMIYA
-    };
-    let mut basic = None;
-    for info in infos.iter().filter(|info| is_caster(info) && evolve >= info.show_phase) {
-        let free = info.free_unlock();
-        let Some(entry) = equips
-            .entry(info.id.clone())
-            .or_insert_with(|| json!({"hide": 0, "locked": i64::from(!free), "level": 1}))
-            .as_object_mut()
-        else {
-            continue;
-        };
-        if !is_clear(entry.get("hide")) {
-            entry.insert("hide".to_owned(), json!(0));
-        }
-        if free {
-            if !is_clear(entry.get("locked")) {
-                entry.insert("locked".to_owned(), json!(0));
-            }
-            basic.get_or_insert(info.id.as_str());
-        }
-    }
-    let basic = basic?;
-    let selected = previous.filter(|id| {
-        infos.iter().any(|info| is_caster(info) && info.id == *id && evolve >= info.show_phase)
-            && is_clear(equips.get(*id).and_then(|entry| entry.get("locked")))
-    });
-    Some(selected.unwrap_or(basic).to_owned())
 }
 
 pub(crate) fn reconcile_equips(
@@ -223,64 +183,18 @@ pub(crate) fn reconcile_equips(
     infos: &[EquipInfo<'_>],
 ) -> RuleResult<bool> {
     let Some(operator) = char_row(state, char_inst_id) else { return Ok(false) };
-    let evolve = operator.get_i64("evolvePhase").unwrap_or(0);
-    if char_id == AMIYA {
-        let Some(base) = ProfileRow::base(operator) else { return Ok(false) };
-        let mut equips = match base.data.get_value("equip") {
-            Some(Value::Object(entries)) => entries,
-            None | Some(Value::Null) => Map::new(),
-            _ => return Ok(false),
-        };
-        let previous = base.data.get_str("currentEquip");
-        let selected = reconcile_caster_equips(&mut equips, previous.as_deref(), evolve, infos)
-            .filter(|id| Some(id.as_str()) != previous.as_deref());
-        let slot = base.slot.to_owned_slot();
-        let mut changed = !equips.is_empty() && slot.set_equips(state, char_inst_id, equips)?;
-        if let Some(id) = selected {
-            changed |= slot.select_equip(state, char_inst_id, &id)?;
-        }
-        return Ok(changed);
-    }
-    if infos.is_empty() {
-        return Ok(false);
-    }
-    let mut equip = match operator.get_value("equip") {
-        Some(Value::Object(equip)) => equip,
-        _ => Map::new(),
-    };
-    let mut changed = false;
-    for info in infos {
-        let entry = equip
-            .entry(info.id.clone())
-            .or_insert_with(|| json!({ "hide": 1, "locked": 1, "level": 1 }));
-        if !entry.is_object() {
-            *entry = json!({ "hide": 1, "locked": 1, "level": 1 });
-        }
-        let target_hide = if evolve >= info.show_phase.max(0) { 0 } else { 1 };
-        if entry.field_i64("hide") != Some(target_hide) {
-            entry["hide"] = json!(target_hide);
-            changed = true;
-        }
-        let locked = entry.field_i64("locked").unwrap_or(1);
-        if locked != 0 && evolve >= info.show_phase.max(0) && info.free_unlock() {
-            entry["locked"] = json!(0);
-            changed = true;
-        }
-    }
-    let selected = operator.get_str("currentEquip").is_some_and(|id| {
-        equip.get(id.as_ref()).and_then(|entry| entry.field_i64("locked")) == Some(0)
-    });
-    let fallback = if evolve >= 2 && !selected {
-        equip.iter().find(|(_, entry)| entry.field_i64("locked") == Some(0))
-            .map(|(id, _)| id.clone())
-    } else {
-        None
-    };
-    if changed {
-        set_char_value(state, char_inst_id, "equip", Value::Object(equip))?;
-    }
-    if let Some(id) = fallback {
-        changed |= set_char_value(state, char_inst_id, "currentEquip", id.into())?;
+    let Some(base) = ProfileRow::base(operator) else { return Ok(false) };
+    let previous = base.data.get_str("currentEquip");
+    let existing = base.data.get_value("equip");
+    let (equips, selected) = reconcile_profile(
+        infos, char_id, operator.get_i64_or_zero("evolvePhase"),
+        existing.as_ref().and_then(Value::as_object), previous.as_deref(),
+    );
+    let selection_changed = selected.as_deref() != previous.as_deref();
+    let slot = base.slot.to_owned_slot();
+    let mut changed = slot.set_equips(state, char_inst_id, equips)?;
+    if selection_changed {
+        changed |= slot.select_equip(state, char_inst_id, selected.as_deref())?;
     }
     Ok(changed)
 }
@@ -446,8 +360,13 @@ impl Evolution {
         set_char_value(state, inst, "evolvePhase", json!(phase))?;
         set_char_value(state, inst, "level", json!(1))?;
         set_char_value(state, inst, "exp", json!(0))?;
-        if phase >= 2 {
-            set_char_value(state, inst, "skin", json!(format!("{char_id}#2")))?;
+        if let Some(skin) = package.list(SKIN_TABLE, "BuildinEvolveMap", &char_id)
+            .and_then(|entries| entries.find_by_i64("Key", phase)?.nonempty_str("Value"))
+        {
+            let base = char_row(state, inst).and_then(ProfileRow::base)
+                .or_internal("精英化干员缺少基础职业")?;
+            let slot = base.slot.to_owned_slot();
+            slot.set_skin(state, inst, skin)?;
         }
         reconcile_skills(state, package, inst, &char_id)?;
         reconcile_equips(state, inst, &char_id, &char_equips(package, &char_id))?;
@@ -526,8 +445,8 @@ fn voucher_effect(
         Voucher::Elite if phase < 2 => VoucherEffect::Evolve(Evolution {
             char_id, previous: phase, phase: 2, gold: None,
         }),
-        Voucher::MaxLevel => {
-            let level = level_cap(package, &char_id, phase.max(0))?;
+        Voucher::MaxLevel if phase == 2 => {
+            let level = level_cap(package, &char_id, phase)?;
             let previous = row.get_i64("level").unwrap_or(1);
             // 满级时客户端隐藏入口，重复请求也不能扣券。
             if previous >= level {
@@ -535,10 +454,13 @@ fn voucher_effect(
             }
             VoucherEffect::Level { previous, level }
         }
-        Voucher::Specialize(skill_index) => {
+        Voucher::Specialize(skill_index) if phase == 2 => {
+            if !crate::specialization::has_max_main_skill(package, &char_id, row.get_i64("mainSkillLvl")?) {
+                return None;
+            }
             let mut edit = ProfileRow::active(row)?.edit_skill(skill_index)?;
             let skill = edit.skill();
-            if skill.field_i64("unlock") != Some(1) || skill.field_i64("state").unwrap_or(0) != 0
+            if !dtnext_rules_core::character::skill_unlocked(skill) || skill.field_i64("state").unwrap_or(0) != 0
                 || skill.field_i64("completeUpgradeTime").unwrap_or(-1) > 0
                 || skill.field_i64("specializeLevel").unwrap_or(0) >= 3
             {
@@ -547,7 +469,7 @@ fn voucher_effect(
             edit.complete(3);
             VoucherEffect::Skill(edit)
         }
-        Voucher::Elite => return None,
+        _ => return None,
     };
     Some(effect)
 }

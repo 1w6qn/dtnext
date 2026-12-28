@@ -6,7 +6,6 @@ impl Ledger {
         mut self,
         state: &mut PlayerState,
         package: &Package,
-        data: &AutoChessData,
         now: i64,
         catalog: &Catalog<'_>,
     ) -> RuleResult<Value> {
@@ -38,81 +37,11 @@ impl Ledger {
         }
 
         state.try_update(|next| {
-            let items = grant_rewards(next, package, data, now, &batch.rewards)?;
+            let items = crate::template_shop::grant_template_rewards(next, Some(package), now, &batch.rewards)?;
             self.record_claims(batch.ids);
             self.save(next, catalog)?;
             next.record_rule("卫戍商店累计消费达到领奖档位");
             Ok(json!({"itemList": items, "pushMessage": []}))
         })
     }
-}
-
-pub(super) fn grant_rewards(
-    state: &mut PlayerState,
-    package: &Package,
-    data: &AutoChessData,
-    now: i64,
-    rewards: &[RewardBundle],
-) -> RuleResult<Vec<Value>> {
-    for reward in rewards
-        .iter()
-        .filter(|reward| reward.item_type == "AUTOCHESS_SKIN")
-    {
-        let skin = data
-            .shared
-            .get("skinDataDict")
-            .and_then(|skins| skins.get(&reward.id))
-            .or_internal("卫戍终端主题定义缺失")?;
-        RuleError::internal_if(
-            reward.count != 1 || skin.field_str("id") != Some(reward.id.as_str()),
-            "卫戍终端主题奖励配置无效",
-        )?;
-        RuleError::reject_if(
-            skin.field_i64("skinStartTime")
-                .is_some_and(|start| start > now),
-            "卫戍终端主题尚未开放",
-        )?;
-        if let Some(owned) = state.get(&[ROOT, "skins", &reward.id]) {
-            RuleError::internal_if(!owned.is_object(), "卫戍终端主题存档无效")?;
-        }
-    }
-    let mut items = Vec::new();
-    for reward in rewards {
-        if reward.item_type == "AUTOCHESS_SKIN" {
-            if !state.contains(&[ROOT, "skins", &reward.id]) {
-                state.set_value(
-                    &[ROOT, "skins", &reward.id],
-                    json!({"unlockTs": now, "voiceLan": 0}),
-                )?;
-                crate::system_push::enqueue(
-                    state,
-                    "unlockAutoChessSkin",
-                    json!({"skinId":reward.id}),
-                )?;
-            }
-            items.push(json!({"id": reward.id, "type": reward.item_type, "count": 1}));
-        } else if reward.item_type == "EMOTICON_SET" {
-            let configured_type = package
-                .item(&reward.id)
-                .and_then(|item| item.i64("ItemType"))
-                .and_then(|kind| package.enum_name(ITEM_TYPE_ENUM, kind));
-            RuleError::internal_if(
-                reward.count != 1 || configured_type != Some("EMOTICON_SET"),
-                "卫戍商店表情套组配置无效",
-            )?;
-            RuleError::reject_if(
-                !crate::grant_reward(state, Some(package), now, reward)?,
-                "已拥有该商品",
-            )?;
-            items.push(json!({"id": reward.id, "type": reward.item_type, "count": 1}));
-        } else {
-            items.extend(crate::template_shop::grant_template_rewards(
-                state,
-                Some(package),
-                now,
-                std::slice::from_ref(reward),
-            )?);
-        }
-    }
-    Ok(items)
 }

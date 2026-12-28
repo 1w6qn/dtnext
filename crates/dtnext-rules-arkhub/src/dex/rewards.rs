@@ -71,11 +71,12 @@ impl Content<'_> {
         if coin == 0 {
             return Ok((Vec::new(), Vec::new()));
         }
-        dex.coin = dex
-            .coin
-            .checked_add(coin)
-            .or_internal("ArkDex coin overflow")?;
-        let mut rewards = vec![json!({"id": GOLD_ID, "count": coin})];
+        let gold = self.item(GOLD_ID).or_internal("缺少奇象兑换券配置")?;
+        let gained = grant_stack(&mut dex.coin, coin, gold)?;
+        let mut rewards = Vec::new();
+        if gained > 0 {
+            rewards.push(json!({"id": GOLD_ID, "count": gained}));
+        }
         let mut changes = Vec::new();
         if let Some((id, count, gained)) =
             drop_seed.and_then(|seed| self.roll_settlement_item(dex, mode, seed))
@@ -127,10 +128,6 @@ impl Content<'_> {
             let id = definition
                 .i64("ItemNumId")
                 .ok_or_else(|| RuleError::internal(format!("奇象巡展奖励缺少物品编号 {reward}")))?;
-            let limit = definition
-                .i64("StackLimit")
-                .filter(|&limit| limit > 0)
-                .ok_or_else(|| RuleError::internal(format!("奇象巡展奖励上限无效 {id}")))?;
             let current = match item_type {
                 2 if id == GOLD_ID => &mut dex.coin,
                 3 if id > 0 => dex.items.entry(id).or_default(),
@@ -140,15 +137,24 @@ impl Content<'_> {
                     )))
                 }
             };
-            let old = *current;
-            *current = old.max(old.saturating_add(count).min(limit));
-            if *current > old {
+            let gained = grant_stack(current, count, definition)?;
+            if gained > 0 {
                 if item_type == 3 {
                     changes.push(json!({"itemId": id, "count": *current}));
                 }
-                rewards.push(json!({"id": id, "count": *current - old}));
+                rewards.push(json!({"id": id, "count": gained}));
             }
         }
         Ok((rewards, changes))
     }
+}
+
+fn grant_stack(current: &mut i64, count: i64, definition: Record<'_>) -> RuleResult<i64> {
+    let limit = definition
+        .i64("StackLimit")
+        .filter(|&limit| limit > 0)
+        .or_internal("奇象巡展奖励堆叠上限无效")?;
+    let before = *current;
+    *current = before.max(before.saturating_add(count).min(limit));
+    Ok(*current - before)
 }

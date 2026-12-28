@@ -14,15 +14,15 @@ use dtnext_rules_core::character::char_rarity;
 use dtnext_rules_rlv2::rlv2;
 
 pub use dtnext_rules_core::medal::{
-    MedalRefresh, mark_pending_finished, record_manufacture, record_recycle,
+    MedalRefresh, record_manufacture, record_recycle,
     record_workshop_group, settle_collection_medals, workshop_group_progress,
 };
 use dtnext_rules_core::medal::{
-    Derived, MedalDef, MedalDefs, Rlv2ActionCounter, RosterRule, SavedMedal, StageList,
+    Derived, MedalDef, MedalDefs, MedalGoal, RosterRule, SavedMedal,
     activity_consumption,
     apply_derived, bump_counter, counter_definition, entry_done,
     finish_refresh, freeze_baselines, medal_defs, param_num, write_medal_progress,
-    pending_finished, saved_progress, saved_target, settle_collection_defs, story_ids,
+    saved_progress, saved_target, settle_collection_defs, story_ids,
 };
 
 mod scope {
@@ -49,7 +49,7 @@ mod scope {
         season_id: &str,
     ) -> RuleResult {
         if !season_id.is_empty() {
-            refresh_medals_inner(state, pkg, now, MedalScope::CrisisV1(season_id))?;
+            refresh_medals_inner(state, pkg, now, MedalScope::CrisisV1(season_id))?.enqueue(state)?;
         }
         Ok(())
     }
@@ -60,8 +60,7 @@ mod scope {
         now: i64,
         season_id: &str,
     ) -> RuleResult {
-        refresh_medals_inner(state, pkg, now, MedalScope::CrisisV2(season_id))?;
-        Ok(())
+        refresh_medals_inner(state, pkg, now, MedalScope::CrisisV2(season_id))?.enqueue(state)
     }
 
     pub fn settle_activity_coin_medals(
@@ -73,7 +72,7 @@ mod scope {
         if shop_id.is_empty() {
             return Ok(Vec::new());
         }
-        settle_activity_medals(state, pkg, now, ActivityScope::Shop(shop_id))
+        Ok(refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Shop(shop_id)))?.finished_ids)
     }
 
     #[derive(Clone, Copy)]
@@ -86,11 +85,8 @@ mod scope {
         CrisisV2(&'a str),
         Activity(ActivityScope<'a>),
         Ids(&'a [&'a str]),
-        Rl04Progress,
-        Rl02Progress,
-        Rl06Ending,
-        Rlv2ActionProgress(&'a [&'static str]),
-        SandboxV2(&'a str),
+        Rlv2(&'a str),
+        Sandbox(&'a str),
     }
 
     impl MedalScope<'_> {
@@ -107,8 +103,6 @@ mod scope {
                 Self::StoryGroup(_)
                     | Self::RecalRuneStage { .. }
                     | Self::Ids(_)
-                    | Self::Rl06Ending
-                    | Self::Rl02Progress
             )
         }
 
@@ -135,73 +129,62 @@ mod scope {
                     | "CrisisUnlockPermRuneSome" | "CrisisTempClearSome" | "CrisisUseAssist"),
                 Self::CrisisV2(season) => first == Some(season) && matches!(template,
                     "CrisisV2NodeSome" | "CrisisV2DimScoreTotal" | "CrisisV2DimScoreSome" | "CrisisV2UseAssist"),
-                Self::Rl04Progress => first == Some("rogue_4"),
-                Self::Rl02Progress => first == Some("rogue_2"),
-                Self::Rl06Ending => first == Some("rogue_6")
-                    && matches!(template, "Rlv2EndingCollect" | "Rlv2EndingWithModeGrade"),
-                Self::Rlv2ActionProgress(keys) => def.counter.as_ref().is_some_and(|counter| keys.contains(&counter.key.as_str())),
-                Self::SandboxV2(topic) => template.starts_with("Sbv2") && first == Some(topic),
+                Self::Rlv2(theme) => first == Some(theme),
+                Self::Sandbox(topic) => first == Some(topic)
+                    && (template.starts_with("Sbv2") || template.starts_with("Sbv3")),
             }
         }
     }
 
-    pub(crate) fn settle_sandbox_v2_medals(
+    pub(crate) fn settle_sandbox_medals(
         state: &mut PlayerState, pkg: &Package, now: i64, topic: &str,
     ) -> RuleResult {
-        refresh_medals_inner(state, pkg, now, MedalScope::SandboxV2(topic))?;
-        Ok(())
+        refresh_medals_inner(state, pkg, now, MedalScope::Sandbox(topic))?.enqueue(state)
     }
 
-    pub(crate) fn settle_rogue_4_medals(
-        state: &mut PlayerState, pkg: &Package, now: i64, record: &Value,
-    ) -> RuleResult {
-        let count = |key: &str| record[key].i64_or_zero();
-        let passed_nodes = count("cntArrivedNode").saturating_sub(record["cntArrivedNodeType"]["NONE"].i64_or_zero());
-        let fixed_chars = record["troopChars"].array_items()
-            .filter(|character| character["type"].as_str() == Some("MONTHLY")).count() as i64;
-        let counters = [
-            ("PermUpgrade", rlv2::rogue_4_run_count(state, "permUpgrade")),
-            ("UseAlchemy", rlv2::rogue_4_run_count(state, "alchemy")),
-            ("Rlv2Recruit", count("cntRecruitChar").saturating_sub(fixed_chars)),
-            ("Rlv2PassZone", rlv2::rogue_4_run_count(state, "passedZone3")),
-            ("Rlv2FinishBattleWithSpecChar", rlv2::rogue_4_run_count(state, "tinmanWins")),
-            ("Rlv2PassNode", passed_nodes),
-        ];
-        for (template, delta) in counters {
-            bump_counter(state, &format!("{template}|rogue_4"), delta)?;
-        }
-        refresh_medals_inner(state, pkg, now, MedalScope::Rl04Progress)?;
-        Ok(())
-    }
-
-    /// 当前局完成唯一一次结算时，才把真实事件累积到账号；同步不重复消费局内计数。
+    /// 仅在非预设探索结算时消费一次局内事件，按当前主题的勋章表选择目标。
     pub(crate) fn settle_rlv2_action_medals(
-        state: &mut PlayerState, pkg: &Package, now: i64, theme: &str, mode: &str, record: &Value,
+        state: &mut PlayerState, pkg: &Package, now: i64, run: &dtnext_rules_rlv2::Settlement<'_>,
     ) -> RuleResult {
-        let mut keys = [""; Rlv2ActionCounter::ALL.len()];
-        let mut count = 0;
-        for counter in Rlv2ActionCounter::ALL {
-            if let Some(key) = counter.record(state, theme, mode, record)? {
-                keys[count] = key;
-                count += 1;
+        let defs = medal_defs(pkg, now);
+        let scope = MedalScope::Rlv2(run.theme);
+        let ordinary = matches!(run.mode, "NORMAL" | "MONTH_TEAM");
+        let mut recorded = HashSet::new();
+        for def in &defs.rows {
+            if def.params.first().is_none_or(|theme| theme != run.theme) {
+                continue;
             }
+            let Some(counter) = &def.counter else { continue };
+            if !recorded.insert(&counter.key) {
+                continue;
+            }
+            let count = |state: &mut PlayerState, field: &str| {
+                ext::ext_get_i64(state, &["rlv2", "run", field]).unwrap_or(0)
+            };
+            let delta = match def.template.as_str() {
+                "Rlv2CopperDraw" => count(state, "copperDraws"),
+                "Rlv2TotemResonance" => count(state, "totemResonance"),
+                "Rlv2CompleteNodeMission" => count(state, "nodeMissions"),
+                _ if !ordinary => continue,
+                "PermUpgrade" => rlv2::rogue_4_run_count(state, "permUpgrade"),
+                "UseAlchemy" => rlv2::rogue_4_run_count(state, "alchemy"),
+                "Rlv2Recruit" => count(state, "hiredChars"),
+                "Rlv2PassZone" => {
+                    let Some(zone) = def.params.get(1) else { continue };
+                    ext::ext_get_i64(state, &["rlv2", "run", "clearedZones", zone]).unwrap_or(0)
+                }
+                "Rlv2FinishBattleWithSpecChar" => count(state, "specCharWins"),
+                "Rlv2PassNode" => run.record["cntArrivedNode"].i64_or_zero()
+                    .saturating_sub(run.record["cntArrivedNodeType"]["NONE"].i64_or_zero()),
+                "Rlv2PassNodeStrict" => count(state, "visitedNodes"),
+                "Rlv2SpecialZoneEnter" => count(state, "skyEntries"),
+                "Rlv2MoveByScrap" => count(state, "scrapMoves"),
+                "Rlv2GainCapsule" => run.record["capsuleList"].array_items().count() as i64,
+                _ => continue,
+            };
+            bump_counter(state, &counter.key, delta)?;
         }
-        if count > 0 {
-            refresh_medals_inner(state, pkg, now, MedalScope::Rlv2ActionProgress(&keys[..count]))?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn settle_rogue_2_medals(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-        refresh_medals_inner(state, pkg, now, MedalScope::Rl02Progress)?;
-        Ok(())
-    }
-
-    pub(crate) fn settle_rogue_6_ending_medals(
-        state: &mut PlayerState, pkg: &Package, now: i64,
-    ) -> RuleResult {
-        refresh_medals_inner(state, pkg, now, MedalScope::Rl06Ending)?;
-        Ok(())
+        refresh_with_defs(state, pkg, now, scope, &defs, None)?.enqueue(state)
     }
 
     pub(crate) fn record_recruit_medals(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Vec<String>> {
@@ -237,6 +220,25 @@ mod scope {
         all
     }
 
+    pub(crate) fn settle_claim_medals(
+        state: &mut PlayerState,
+        pkg: &Package,
+        now: i64,
+        activity: &str,
+    ) -> RuleResult {
+        let defs = medal_defs(pkg, now);
+        let ids: Vec<_> = defs.iter().filter(|def| {
+            matches!(def.template.as_str(),
+                "MissionCompleteSome" | "AutoChessMissionsSome" | "GotCharsBeforeTime"
+                | "GotItemBeforeTime" | activity_medals::MILESTONE_POINT)
+                && defs.groups.activities.get(&def.id).is_some_and(|ids| ids.contains(activity))
+        }).map(|def| def.id.as_str()).collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        refresh_with_defs(state, pkg, now, MedalScope::Ids(&ids), &defs, None)?.enqueue(state)
+    }
+
     pub(crate) fn settle_ungrouped_medals(
         state: &mut PlayerState,
         pkg: &Package,
@@ -249,9 +251,7 @@ mod scope {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let unfinished: Vec<_> = ids.iter().copied().filter(|id| !entry_done(state, id)).collect();
-        refresh_medals_inner(state, pkg, now, MedalScope::Ids(&ids))?;
-        Ok(unfinished.into_iter().filter(|id| entry_done(state, id)).map(str::to_owned).collect())
+        Ok(refresh_medals_inner(state, pkg, now, MedalScope::Ids(&ids))?.finished_ids)
     }
 
     pub(crate) fn settle_medal_group(
@@ -274,21 +274,19 @@ mod scope {
         season: &str,
         stage: &str,
     ) -> RuleResult {
-        refresh_medals_inner(state, pkg, now, MedalScope::RecalRuneStage { season, stage })?;
-        Ok(())
+        refresh_medals_inner(state, pkg, now, MedalScope::RecalRuneStage { season, stage })?.enqueue(state)
     }
 
-    /// 结算必须在活动写回回执前完成，调用方可立即使用本次达成的勋章。
     pub(crate) fn settle_activity_medals(
         state: &mut PlayerState,
         pkg: &Package,
         now: i64,
         scope: ActivityScope<'_>,
-    ) -> RuleResult<Vec<String>> {
-        Ok(refresh_medals_inner(state, pkg, now, MedalScope::Activity(scope))?.finished_ids)
+    ) -> RuleResult {
+        refresh_medals_inner(state, pkg, now, MedalScope::Activity(scope))?.enqueue(state)
     }
 
-    /// 剧情解锁事件只结算该组及其集齐章，不补发其它模板或消费其它事件的 pending。
+    /// 剧情解锁事件只结算该组及其集齐章，不补发其它模板。
     pub fn settle_story_group_medals(
         state: &mut PlayerState,
         pkg: &Package,
@@ -305,7 +303,7 @@ mod scope {
 
 use snapshot::{
     claimed_missions, CrisisV1Season, CrisisV2Season,
-    load_campaign_kills, load_char_stories, load_crisis_points, load_crisis_v1, load_crisis_v2,
+    load_char_stories, load_crisis_points, load_crisis_v1, load_crisis_v2,
     load_item_times, load_no_mistake, load_rlv2, load_stages, load_story_groups,
     load_tower_best, rlv2_bp_level, Rlv2Theme,
 };
@@ -325,18 +323,14 @@ pub use scope::{
     settle_event_counter_medals, settle_story_group_medals,
 };
 pub(crate) use scope::{
-    record_recruit_medals, record_shop_spend_medals, settle_activity_medals, settle_medal_group,
-    settle_recal_rune_stage_medals, settle_rogue_2_medals, settle_rogue_4_medals,
-    settle_rogue_6_ending_medals, settle_rlv2_action_medals, settle_sandbox_v2_medals,
-    settle_ungrouped_medals,
+    record_recruit_medals, record_shop_spend_medals, settle_activity_medals, settle_claim_medals,
+    settle_medal_group, settle_recal_rune_stage_medals, settle_rlv2_action_medals,
+    settle_sandbox_medals, settle_ungrouped_medals,
 };
 use scope::MedalScope;
 use crate::activities::shared::medals::{self as activity_medals, Editions, Selection};
 
 pub use battle::{record_battle_stats, BattleMedalOutcome, BattleMedalStats};
-
-/// 剿灭作战满击杀数（官方各剿灭图敌人总数都是 400，PRTS「剿灭作战」）。
-const CAMPAIGN_FULL_KILLS: i64 = 400;
 
 struct MedalChar {
     id: Option<String>,
@@ -404,7 +398,7 @@ struct Ctx<'a> {
     claimed: HashSet<String>,
     favor: Option<Vec<(i64, i64)>>,
     stages: Option<HashMap<Arc<str>, i64>>,
-    campaign_kills: Option<HashMap<String, i64>>,
+
     char_stories: Option<HashMap<String, HashSet<Arc<str>>>>,
     story_groups: Option<HashMap<String, HashSet<String>>>,
     tower_best: Option<HashMap<String, (i64, i64)>>,
@@ -444,11 +438,10 @@ impl Ctx<'_> {
         roster: Option<&RosterMedals>,
         consumption: &activity_consumption::Targets,
     ) -> Option<Derived> {
-        match self.editions.select(state, def, &self.claimed, &self.baselines, consumption)? {
+        match self.editions.select(state, def, &self.baselines, consumption)? {
             Selection::Computed(value) => Some(value),
-            Selection::Override(params) => evaluate(pkg, self, state, def, &params, now),
             Selection::Table => {
-                let mut compute = || evaluate(pkg, self, state, def, &def.params, now);
+                let mut compute = || evaluate(pkg, self, state, def, now);
                 if let (Some(roster), Some((_, slot))) = (roster, def.roster) {
                     *roster.values[slot].get_or_init(compute)
                 } else {
@@ -488,6 +481,7 @@ pub(crate) struct SyncMedals {
 }
 
 struct Rlv2Medals {
+    defs: Weak<MedalDefs>,
     outer: dtnext_state::ObjectStamp,
     progress: Option<dtnext_state::ObjectStamp>,
     themes: OnceLock<HashMap<String, Rlv2Theme>>,
@@ -497,6 +491,7 @@ impl Rlv2Medals {
     fn prepare<'a>(
         cached: &'a mut Option<Arc<Self>>,
         state: &mut PlayerState,
+        defs: &Arc<MedalDefs>,
     ) -> Option<&'a Self> {
         let Some(outer) = state.object_stamp(&["rlv2", "outer"]) else {
             *cached = None;
@@ -505,14 +500,21 @@ impl Rlv2Medals {
         // 黑流树海还会合并隐藏进度中的结局，新增和移除该子树都要重算。
         let progress = state.object_stamp(&[ext::EXT, "rlv2"]);
         let valid = cached.as_ref().is_some_and(|last| {
-            last.outer.matches(&outer) && match (&last.progress, &progress) {
-                (Some(a), Some(b)) => a.matches(b),
-                (None, None) => true,
-                _ => false,
-            }
+            last.defs.as_ptr() == Arc::as_ptr(defs)
+                && last.outer.matches(&outer)
+                && match (&last.progress, &progress) {
+                    (Some(a), Some(b)) => a.matches(b),
+                    (None, None) => true,
+                    _ => false,
+                }
         });
         if !valid {
-            *cached = Some(Arc::new(Self { outer, progress, themes: OnceLock::new() }));
+            *cached = Some(Arc::new(Self {
+                defs: Arc::downgrade(defs),
+                outer,
+                progress,
+                themes: OnceLock::new(),
+            }));
         }
         cached.as_deref()
     }
@@ -580,12 +582,6 @@ fn refresh_with_defs(
     cached: Option<&mut SyncMedals>,
 ) -> RuleResult<MedalRefresh> {
     let mut out = MedalRefresh::default();
-    // 只有全量刷新可以消费其他事件留下的 pending。
-    let mut newly_finished: HashSet<String> = if scope.is_full() {
-        pending_finished(state)?
-    } else {
-        HashSet::new()
-    };
     // 尚无进度的勋章可能没有存档条目，须遍历内容包。
     let consumption = activity_consumption::Targets::for_package(pkg);
     if !scope.is_full() && !defs.iter().any(|def| scope.includes(pkg, def, &consumption)) {
@@ -601,7 +597,7 @@ fn refresh_with_defs(
     let (roster, rlv2) = match cached {
         Some(cache) => (
             RosterMedals::prepare(&mut cache.roster, state, defs),
-            Rlv2Medals::prepare(&mut cache.rlv2, state),
+            Rlv2Medals::prepare(&mut cache.rlv2, state, defs),
         ),
         None => (None, None),
     };
@@ -614,7 +610,7 @@ fn refresh_with_defs(
         claimed: claimed_missions(state),
         favor: None,
         stages: None,
-        campaign_kills: None,
+
         char_stories: None,
         story_groups: None,
         tower_best: None,
@@ -633,20 +629,31 @@ fn refresh_with_defs(
     let saved = if scope.is_full() { defs.saved_entries(state) } else { Vec::new() };
     for (index, def) in defs.iter().enumerate() {
         let entry = saved.get(index).copied();
-        if def.template.is_empty() || entry == Some(SavedMedal::Finished)
-            || !scope.includes(pkg, def, &consumption)
+        if entry == Some(SavedMedal::Finished)
+            || !def.available_at(now) || !scope.includes(pkg, def, &consumption)
         {
             continue;
         }
-        let derived = ctx.evaluate_definition(pkg, state, def, now, roster, &consumption);
-        let derived = some_or!(derived, continue);
-        apply_derived(state, now, def, entry, derived, &mut newly_finished, &mut out)?;
+        let derived = match def.template.as_str() {
+            "" => None,
+            _ => ctx.evaluate_definition(pkg, state, def, now, roster, &consumption),
+        };
+        let derived = match derived {
+            Some(progress) => progress,
+            None if entry == Some(SavedMedal::Missing) => match def.goal(pkg) {
+                Some(MedalGoal::Flag) => Derived::Flag(false),
+                Some(MedalGoal::Count(target)) => Derived::Progress { progress: 0, target },
+                None => continue,
+            },
+            None => continue,
+        };
+        apply_derived(state, now, def, entry, derived, &mut out)?;
     }
 
-    finish_refresh(state, defs, now, newly_finished, scope.is_full(), out)
+    finish_refresh(state, defs, now, out)
 }
 
-pub(crate) fn settle_capped_medals(
+pub(crate) fn settle_activity_progress(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
@@ -655,14 +662,16 @@ pub(crate) fn settle_capped_medals(
 ) -> RuleResult<Vec<String>> {
     let defs = medal_defs(package, now);
     let mut finished = Vec::new();
-    for def in defs.iter().filter(|def| def.params.first().is_some_and(|id| id == activity)) {
+    for def in defs.iter().filter(|def| {
+        def.params.first().is_some_and(|id| id == activity) && def.available_at(now)
+    }) {
         if entry_done(state, &def.id) {
             continue;
         }
         let (current, target) = some_or!(progress(state, def), continue);
         if target > 0 {
             write_medal_progress(
-                state, now, &def.id, Some((current.min(target), target)), current >= target, &mut finished,
+                state, now, &def.id, Some((current, target)), current >= target, &mut finished,
             )?;
         }
     }
@@ -679,7 +688,7 @@ fn finish_event_medals(
 ) -> RuleResult {
     let seeds = finished.iter().cloned().collect();
     finished.extend(settle_collection_defs(state, defs, now, seeds)?);
-    mark_pending_finished(state, finished)
+    Ok(())
 }
 
 pub(crate) fn record_car_accessory(
@@ -693,7 +702,7 @@ pub(crate) fn record_car_accessory(
     }
     let defs = medal_defs(package, now);
     let mut finished = Vec::new();
-    for def in defs.iter() {
+    for def in defs.iter().filter(|def| def.available_at(now)) {
         let target = some_or!(activity_medals::car_accessory_target(def, accessory), continue);
         let id = &def.id;
         if state.get_i64_or_zero(&["medal", "medals", id, "fts"]) > 0 {
@@ -702,7 +711,8 @@ pub(crate) fn record_car_accessory(
         let after = saved_progress(state, id).saturating_add(1);
         write_medal_progress(state, now, id, Some((after, target)), after >= target, &mut finished)?;
     }
-    finish_event_medals(state, &defs, now, &mut finished)
+    finish_event_medals(state, &defs, now, &mut finished)?;
+    crate::system_push::enqueue_medals(state, finished)
 }
 
 pub fn settle_counter_medals(

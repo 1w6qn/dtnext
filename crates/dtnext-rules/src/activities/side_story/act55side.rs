@@ -348,16 +348,16 @@ pub(crate) fn high_score(
     ])
 }
 
-pub(crate) fn completed_all(
+pub(crate) fn publication_progress(
     state: &mut PlayerState,
     package: &Package,
     activity_id: &str,
-) -> Option<bool> {
+) -> Option<(i64, i64)> {
     if !state.contains(&["activity", TYPE, activity_id, "newspaperMap"]) {
         return None;
     }
     let activity = content::load(package, activity_id).ok()?;
-    Some(activity.papers.iter().all(|paper| {
+    let published = activity.papers.iter().filter(|paper| {
         state
             .get_i64(&[
                 "activity",
@@ -368,5 +368,6 @@ pub(crate) fn completed_all(
                 "state",
             ])
             .is_some_and(|value| value >= BASE_FINISHED)
-    }))
+    }).count();
+    Some((published as i64, activity.papers.len() as i64))
 }

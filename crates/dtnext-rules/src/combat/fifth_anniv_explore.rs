@@ -484,6 +484,14 @@ fn choice_values(id: &str, event_id: &str, stage: usize) -> (AbilityValues, Abil
     delta[(primary + 1) % 3] = reward / 2;
     if event_id.starts_with("eventSerial_") {
         delta[primary] = reward * 3 / 2;
+        // 各系列的首个事件写明了最终任务主要提升的能力。
+        let specialty = match event_id {
+            "eventSerial_1_3" => 0,
+            "eventSerial_2_4" => 1,
+            "eventSerial_3_5" => 2,
+            _ => primary,
+        };
+        delta.swap(primary, specialty);
     }
     let mut condition = [requirement / 2; 3];
     condition[primary] = requirement;

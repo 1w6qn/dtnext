@@ -30,7 +30,7 @@ fn resolve(session: &Session, actor: &str, option: &str) -> Option<Operation> {
             args: json!({"rewardId": "reward_guide_02"}),
             task: Some(("capture_update_guide", 1)),
         },
-        (HALL_MAP_ID, "arkhub_main_shiane_01", "capture_guide") => {
+        (HALL_MAP_ID, "arkhub_main_shiane_01" | "arkhub_main_shiane_01b", "capture_guide") => {
             Operation::Advance("capture_catch_guide_01", 1)
         }
         (HALL_MAP_ID, "arkhub_main_terminal_auto", "guide_shiane")
@@ -39,6 +39,9 @@ fn resolve(session: &Session, actor: &str, option: &str) -> Option<Operation> {
         }
         (HALL_MAP_ID, "arkhub_main_terminal_02a", "submit") => {
             Operation::Advance("pixel_unlock", 1)
+        }
+        (HALL_MAP_ID, "arkhub_main_terminal_02b", "submit") => {
+            Operation::Advance("terminal_guide_arkdex", 1)
         }
         (HALL_MAP_ID, "arkhub_main_bryota_01c", "open_guide") => {
             Operation::Advance("arkdex_battle_guide", 2)
@@ -185,20 +188,21 @@ pub(super) fn guide_flags(profile: &Value) -> BTreeMap<String, u64> {
         > 0
         && saved["capture_catch_guide_02"].is_null();
     let legacy_guide = if legacy_progress { 2 } else { 0 };
+    let npc_pixels = &profile["local"]["npcPixelArts"];
     let mut flags = [
         ("arkdex_battle_guide", legacy_guide),
         ("area_2_guard", flag(&profile["dex"]["glimmerUnlocked"])),
         ("area_3_guard", flag(&profile["dex"]["protectedUnlocked"])),
         ("terminal_guide", u64::from(legacy_progress)),
-        ("area_3_blcok", 1),
-        ("terminal_guide_arkdex", 1),
-        ("arkhub_login", 1),
-        ("arkdex_mmkabi1", 1),
+        ("area_3_blcok", flag(&npc_pixels["npcPixel_npc_4"])),
+        ("terminal_guide_arkdex", u64::from(legacy_progress)),
+        ("arkhub_login", u64::from(legacy_progress)),
+        ("arkdex_mmkabi1", flag(&npc_pixels["npcPixel_npc_1"])),
         ("capture_catch_guide_02", legacy_guide),
         ("pixel_unlock", u64::from(legacy_progress)),
         ("pixel_unlock_system", u64::from(legacy_progress)),
-        ("area_2_block", 1),
-        ("area_1_block", 1),
+        ("area_2_block", flag(&npc_pixels["npcPixel_npc_3"])),
+        ("area_1_block", flag(&npc_pixels["npcPixel_npc_2"])),
         ("capture_catch_guide_01", legacy_guide),
     ]
     .into_iter()

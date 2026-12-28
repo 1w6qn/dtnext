@@ -14,7 +14,7 @@ macro_rules! mission_rewards {
     )+) => {
         player_operation! { |uid, now|
             $(
-                $(#[$doc])* $command { $($arg: $ty),+ } [SocialOnly] =>
+                $(#[$doc])* $command { $($arg: $ty),+ } [DeferMissions] =>
                     request($operation).commit_events(|player, package| {
                         let package = package.ok_or_else(|| crate::ShardError::internal($missing))?;
                         mission::refresh_mission_period(&mut player.player, package, now)?;

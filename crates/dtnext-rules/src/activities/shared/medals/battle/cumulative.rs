@@ -1,33 +1,5 @@
-use dtnext_rules_core::stage::rank_passed;
+use dtnext_rules_core::stage::{FAIL_STATE, PASS_STATE};
 use super::*;
-
-pub(crate) struct CounterRule {
-    pub target: i64,
-    pub correct_target: bool,
-    pub partial: bool,
-}
-
-impl MedalEvent {
-    pub(crate) fn counter_rule(&self, def: &MedalDef, saved_target: Option<i64>) -> Option<CounterRule> {
-        let defined_target = def.counter.as_ref()?.target;
-        let balloons = def.id == act38side::BALLOONS;
-        let ruin = act44side::is_medal(&def.id);
-        let snow = act46side::is_medal(&def.id);
-        let taichi = def.template == "ActivityHoldTaichi";
-        let use_defined_target = def.id == "medal_activity_13d5_02" || balloons || ruin || taichi;
-        let target = if use_defined_target {
-            defined_target
-        } else {
-            saved_target.or(defined_target)
-        };
-        let target = target?;
-        Some(CounterRule {
-            target,
-            correct_target: use_defined_target && saved_target != Some(target),
-            partial: self.partial_counters || balloons || ruin || snow || taichi,
-        })
-    }
-}
 
 pub(crate) const CUMULATIVE_BATTLE_TEMPLATES: &[&str] = &[
     "TotalSimpleTokenCount",
@@ -50,12 +22,22 @@ pub(crate) fn cumulative_battle_delta(
     now: i64,
 ) -> Option<(String, i64)> {
     let template = def.template.as_str();
-    if !CUMULATIVE_BATTLE_TEMPLATES.contains(&template)
-        || (!rank_passed(stats.complete_state) && template != "TotalSimpleTokenCount")
-    {
+    if !CUMULATIVE_BATTLE_TEMPLATES.contains(&template) {
         return None;
     }
     let param = &def.params;
+    // “祭司学徒的感谢”包括演习和败局。矢量突破按各期模板指定的战果门槛累计。
+    let minimum = match template {
+        "ActivityBattleHeal" => FAIL_STATE,
+        _ if stats.is_practice => return None,
+        "TotalSimpleTokenCount" if crate::act_dp::is_activity(pkg, param.first()?) => FAIL_STATE,
+        "ActVecBreakV2SimpleEventAtLeast" => param.get(1)?.parse().ok()?,
+        "PassStageKilledTotal" | "PassStageWithActiveTotal" => param_num(param, 0, PASS_STATE).max(PASS_STATE),
+        _ => PASS_STATE,
+    };
+    if stats.complete_state < minimum {
+        return None;
+    }
     let key = def.counter.as_ref()?.key.clone();
     match template {
         "TotalSimpleTokenCount" => {
@@ -74,22 +56,16 @@ pub(crate) fn cumulative_battle_delta(
             (delta > 0).then_some((key, delta))
         }
         "PassStageKilledTotal" => {
-            if stats.complete_state < param_num(param, 0, 2).max(2) {
-                return None;
-            }
             if !stage_in_spec(
                 param.get(1).map(String::as_str).unwrap_or(""),
                 stats.stage_id,
             ) {
                 return None;
             }
-            let delta = enemy_defeats(stats.enemy_stats, param.get(2)?)?;
+            let delta = unit_defeats(stats, param.get(2)?)?;
             (delta > 0).then_some((key, delta))
         }
         "PassStageWithActiveTotal" => {
-            if stats.complete_state < param_num(param, 0, 2) {
-                return None;
-            }
             if !stat_ids(param.get(1)?).any(|id| id == stats.stage_id) {
                 return None;
             }
@@ -102,7 +78,7 @@ pub(crate) fn cumulative_battle_delta(
             if !activity_cumulative_gate(pkg, activity, stats, now) {
                 return None;
             }
-            let delta = enemy_defeats(stats.enemy_stats, param.get(1)?)?;
+            let delta = unit_defeats(stats, param.get(1)?)?;
             (delta > 0).then_some((key, delta))
         }
         "ActivityBattleHeal" => {
@@ -139,7 +115,6 @@ pub(crate) fn cumulative_battle_delta(
             (delta > 0).then_some((key, delta))
         }
         "ActVecBreakV2SimpleEventAtLeast" => {
-            // param[1] 为 1 或 3，含义未确认，暂只核对活动和统计键。
             let activity = param.first().map(String::as_str).unwrap_or("");
             if !activity_cumulative_gate(pkg, activity, stats, now) {
                 return None;

@@ -20,7 +20,6 @@ pub(in crate::rlv2) trait RewardRules: Sync {
     fn level_rows(&self, p: &RewardPhase<'_, '_, '_>) -> RuleResult<Vec<LevelRow>> { super::player_level_table(p.detail) }
     fn draws_earn_experience(&self) -> bool { false }
     fn experience(&self, _p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Experience> { Ok(Experience::default()) }
-    fn record_gain(&self, _p: &mut RewardPhase<'_, '_, '_>, _property: &Value, _earn: &Value) -> RuleResult { Ok(()) }
     fn apply_gain(&self, _p: &mut RewardPhase<'_, '_, '_>, _property: &mut Value, _earn: &mut Value) -> RuleResult { Ok(()) }
     fn reward_effects(&self, _p: &mut RewardPhase<'_, '_, '_>, _earn: &mut Value) -> RuleResult { Ok(()) }
     fn won(&self, p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Vec<Value>> {
@@ -104,7 +103,7 @@ pub(in crate::rlv2) mod claim {
     use dtnext_rules_core::prelude::*;
     use crate::rlv2::{
         dice_event_content, economy::{ResourceQuote, SpendKind, locked_chest_quote}, pools::RunPoolConfig,
-        rogue_1::endings, rogue_2::{combat, commission, modes}, rogue_3::{chaos, progress},
+        rogue_1::endings, rogue_2::{combat, commission, modes}, rogue_3::chaos,
         rogue_4::challenge, rogue_5::copper, rogue_6::{mechanics as grid, scrap},
         runtime::pending::PendingQueue,
     };
@@ -263,9 +262,9 @@ pub(in crate::rlv2) mod claim {
             .max().unwrap_or(pieces.len()).saturating_add(1);
         let index = format!("t_{index}");
         let mut piece = json!({"id": id, "index": index, "used": false, "ts": now});
-        progress::mark_collected(state, pkg, "totem", id, now)?;
+        crate::rlv2::settle::note_discovery(state, "totem", id)?;
         if let Some(affix) = chaos::totem_affix(state, current, pkg, id, &index) {
-            progress::mark_collected(state, pkg, "affix", &affix, now)?;
+            crate::rlv2::settle::note_discovery(state, "affix", &affix)?;
             piece["affix"] = json!(affix);
         }
         pieces.push(piece);

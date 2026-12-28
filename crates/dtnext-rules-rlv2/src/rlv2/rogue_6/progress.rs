@@ -36,20 +36,11 @@ pub(in crate::rlv2) fn check_entry(
 
 fn sync_grades(outer: &mut Value, detail: &Record<'_>, now: i64) {
     let clear = highest_clear(outer);
-    let mode = &mut outer["collect"]["modeGrade"]["NORMAL"];
     for (grade, row) in common::mode_grades(detail, "NORMAL") {
-        let entry = &mut mode[grade.to_string()];
         if !common::enrollment_open(detail, row.str("EnrollId"), now) {
             continue;
         }
-        let before = entry["state"].i64_or_zero();
-        let status = match common::normal_grade_state(grade, clear) {
-            2 => 2,
-            unlocked => before.max(unlocked),
-        };
-        if entry.is_null() || status != before {
-            *entry = json!({"state":status});
-        }
+        common::sync_grade(outer, "NORMAL", grade, common::normal_grade_state(grade, clear));
     }
 }
 
@@ -335,16 +326,10 @@ pub(crate) fn settle(
     if mode != "NORMAL" {
         return Ok(());
     }
-    common::record_won_stages(state, outer);
     if success && !ending.is_empty() && !band.is_empty() {
         let root = content::normal_band_id(&detail, band);
         common::record_band(outer, root, ending, grade, grade);
         unlock_professions(pkg, outer, current);
-    }
-    if let Some(used) = outer.pointer_mut(&format!("/collect/modeGrade/NORMAL/{grade}/state")) {
-        if used.as_i64().is_some_and(|state| state > 0) {
-            *used = json!(2);
-        }
     }
     common::record_history(outer, &detail, THEME, brief, success, now);
     sync_grades(outer, &detail, now);

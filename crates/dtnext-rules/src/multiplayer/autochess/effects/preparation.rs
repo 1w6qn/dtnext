@@ -93,7 +93,7 @@ impl EffectState {
         activated_layers(season, version_id, band_id, economy, &mut bonds)?;
         let next_round_coin =
             garrison::preparation_bonds(season, economy, &mut bonds, "SERVER_PREP_FIN", self)?;
-        let sale_prices = garrison::end_sale_prices(season, economy)?;
+        let sale_prices = garrison::end_sale_prices(season, economy, self)?;
         self.finish_skill_preparation(season, band_id, round, economy)?;
         self.activate_seat_tactics(economy);
         self.directive_choice = None;

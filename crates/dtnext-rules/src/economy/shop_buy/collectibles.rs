@@ -218,37 +218,48 @@ fn review_skin_voucher(
     tables: &ShopTables,
     now: i64,
 ) -> Option<crate::depot::VoucherInfo> {
-    let rows = tables
-        .table(ShopListKind::Skin)
-        .get("reviewVoucherPeriods")?
-        .as_array()?;
+    let skin = tables.table(ShopListKind::Skin);
     let package = package?;
     if item_type_of(Some(package), REVIEW_SKIN_VOUCHER).as_deref() != Some("VOUCHER_SKIN_V2") {
         return None;
     }
-    let row = rows
-        .iter()
-        .filter(|row| {
-            row["startTs"]
-                .as_i64()
-                .is_some_and(|start| start > 0 && start <= now)
-        })
-        .max_by_key(|row| row["startTs"].as_i64())?;
-    let (start, end) = row
-        .get("validTimeInfo")
-        .and_then(crate::depot::explicit_window)?;
+    let periods = skin.field_array("reviewVoucherPeriods");
+    let (start, end, description, items) = if let Some(rows) = periods {
+        let row = rows
+            .iter()
+            .filter(|row| row["startTs"].as_i64().is_some_and(|ts| ts > 0 && ts <= now))
+            .max_by_key(|row| row["startTs"].as_i64())?;
+        let (start, end) = crate::depot::explicit_window(&row["validTimeInfo"])?;
+        let items = row["skinIds"]
+            .as_array()?
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>()?;
+        (start, end, row["description"].as_str().unwrap_or_default(), items)
+    } else {
+        // 回顾入场券在商店下架后仍有效，成员按首次加入的期序累积。
+        let recall = &skin["recall"];
+        let period = recall["periods"]
+            .as_array()?
+            .iter()
+            .rposition(|row| row[0].as_i64().is_some_and(|ts| ts > 0 && ts <= now))? + 1;
+        let items = recall["members"]
+            .object_entries()
+            .filter(|(_, row)| row[0].as_u64().is_some_and(|n| n > 0 && n <= period as u64))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        (-1, -1, "", items)
+    };
     if !crate::depot::in_time(start, end, now) {
         return None;
     }
-    let items = row["skinIds"].as_array()?;
     let mut unique = std::collections::BTreeSet::new();
     if items.is_empty() || items.len() > 512 {
         return None;
     }
-    let mut grants = Vec::new();
-    for item in items {
-        let id = item.as_str().filter(|id| !id.is_empty())?;
-        if !skin_exists(Some(package), id) || !unique.insert(id) {
+    let mut grants = Vec::with_capacity(items.len());
+    for id in items {
+        if id.is_empty() || !skin_exists(Some(package), id) || !unique.insert(id) {
             return None;
         }
         grants.push(RewardBundle::new(id, 1, "CHAR_SKIN"));
@@ -257,7 +268,7 @@ fn review_skin_voucher(
         voucher_type: "SKIN_VOUCHER".into(),
         pick_num: 1,
         bg_desc: Some(String::new()),
-        description: row["description"].as_str().unwrap_or_default().to_owned(),
+        description: description.to_owned(),
         extra: json!({}),
         items: grants,
         valid_time: Some((start, end)),

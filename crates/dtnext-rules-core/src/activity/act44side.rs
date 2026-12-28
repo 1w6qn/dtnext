@@ -22,5 +22,3 @@ pub fn schedule(package: &Package, id: &str) -> Option<ActivityWindow> {
 pub fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
     super::tables::detail_entries(package, "TypeAct44SideData")
 }
-
-pub const MEDAL_TEMPLATE: &str = "ActivityMilestonePoint";

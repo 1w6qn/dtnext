@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use super::content::roguelike_item_type;
 use super::{
-    rogue_2_archive, rogue_2_combat, rogue_2_progress, collection, run_counter_add, statistics,
+    rogue_2_combat, collection, run_counter_add, statistics,
 };
 
 pub(super) fn has_relic(current: &Value, id: &str) -> bool {
@@ -64,6 +64,14 @@ pub(super) fn add_hp(player: &mut Value, key: &str, amount: i64) {
     add_field(player.pointer_mut("/property/hp"), key, amount);
 }
 
+pub(super) fn spend_hp_keep_one(state: &mut PlayerState, theme: &str, player: &mut Value, cost: i64) -> i64 {
+    let hp = player["property"]["hp"]["current"].i64_or_zero();
+    let paid = cost.clamp(0, hp.saturating_sub(1).max(0));
+    add_hp(player, "current", -paid);
+    collection::nonbattle_hp_loss(state, theme, paid);
+    paid
+}
+
 fn add_field(target: Option<&mut Value>, key: &str, amount: i64) {
     if amount != 0 {
         if let Some(object) = target.and_then(Value::as_object_mut) {
@@ -111,64 +119,52 @@ fn insert_item(
 }
 
 pub(super) fn add_inventory_relic(state: &mut PlayerState, current: &mut Value, id: &str, now: i64) -> RuleResult {
-    insert_item(state, current, "relic", "r_", id, 1, now)
-}
-
-pub(super) fn gain_exploration_relic(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    current: &mut Value,
-    theme: &str,
-    id: &str,
-    now: i64,
-) -> RuleResult {
-    if !id.is_empty() {
-        let (archive_id, slot_id) = if matches!(theme, "rogue_3" | "rogue_4" | "rogue_5")
-            && current["game"]["theme"].as_str() == Some(theme)
-        {
-            if let Some(effective) = super::content::resolve_relic_family(pkg, current, id) {
-                if super::content::has_relic_family(pkg, current, id) {
-                    return Ok(());
-                }
-                (super::content::base_relic_id(pkg, theme, id), effective)
-            } else {
-                (id, id)
-            }
-        } else {
-            (id, id)
-        };
-        add_inventory_relic(state, current, slot_id, now)?;
-        if theme == "rogue_3" {
-            super::rogue_3_chaos::sync_vision_cap(current, pkg);
-        }
-        if theme == "rogue_2" && matches!(id, rogue_2_combat::SURVIVOR_CONTRACT | rogue_2_combat::BATTLE_KILL_RELIC) {
-            rogue_2_combat::update_battle_layers(pkg, current, None);
-        }
-        if pkg.rogue_detail(theme).is_some_and(|detail| {
-            roguelike_item_type(&detail, id) == Some("RELIC")
-        }) {
-            collection::gain_item(state, pkg, now, "RELIC")?;
-            statistics::count_exploration_item(state, 1);
-            if super::growth_bands::uses_authored_bands(theme) {
-                run_counter_add(state, &["bandProgress", "relics"], 1);
-            }
-            super::monthly::note_item_gain(state, theme, id, 1);
-            if matches!(theme, "rogue_2" | "rogue_3") {
-                super::monthly::note_inventory_gain(state, pkg, &current["game"], "RELIC", 1)?;
-            }
-            if theme == "rogue_2" {
-                rogue_2_progress::note_collectible(state, id)?;
-                rogue_2_archive::gain_relic(state);
-            }
-        }
-        if matches!(theme, "rogue_5" | "rogue_6") {
-            run_counter_add(state, &["gainedRelics"], 1);
-        }
-        if theme == "rogue_5" && current["game"]["mode"] == "NORMAL" {
-            run_counter_add(state, &["archive", "relic", archive_id], 1);
-        }
+    insert_item(state, current, "relic", "r_", id, 1, now)?;
+    if current["game"]["theme"] != "rogue_6" {
+        super::settle::note_discovery(state, "relic", id)?;
     }
     Ok(())
+}
+
+pub(super) fn gain_exploration_relic<'a>(
+    state: &mut PlayerState,
+    pkg: &'a crate::Context<'_>,
+    current: &mut Value,
+    theme: &str,
+    id: &'a str,
+    now: i64,
+) -> RuleResult<Option<&'a str>> {
+    if id.is_empty() {
+        return Ok(None);
+    }
+    let slot_id = if matches!(theme, "rogue_3" | "rogue_4" | "rogue_5") {
+        if let Some(effective) = super::content::resolve_relic_family(pkg, current, id) {
+            if super::content::has_relic_family(pkg, current, id) {
+                return Ok(None);
+            }
+            effective
+        } else {
+            id
+        }
+    } else {
+        id
+    };
+    add_inventory_relic(state, current, slot_id, now)?;
+    if theme == "rogue_3" {
+        super::rogue_3_chaos::sync_vision_cap(current, pkg);
+    }
+    if theme == "rogue_2" && matches!(id, rogue_2_combat::SURVIVOR_CONTRACT | rogue_2_combat::BATTLE_KILL_RELIC) {
+        rogue_2_combat::update_battle_layers(pkg, current, None);
+    }
+    if pkg.rogue_detail(theme).is_some_and(|detail| roguelike_item_type(&detail, slot_id) == Some("RELIC")) {
+        collection::gain_item(state, pkg, now, "RELIC")?;
+        statistics::count_exploration_item(state, 1);
+        if super::growth_bands::uses_authored_bands(theme) {
+            run_counter_add(state, &["bandProgress", "relics"], 1);
+        }
+        super::monthly::note_item_gain(state, theme, slot_id, 1);
+    }
+    Ok(Some(slot_id))
 }
 
 pub(super) fn consumable_add(current: &mut Value, item_id: &str, count: i64) {

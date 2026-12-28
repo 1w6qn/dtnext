@@ -712,13 +712,12 @@
     "priority": 1,
     "state": "implemented",
     "source": "client-observed",
-    "type_source": "internal",
     "body": {
       "mode": "optional-object",
       "fields": [{"name": "to", "wire": ["to"], "ty": "json", "required": true}]
     },
     "handler": "rlv2::move_to",
-    "response_fields": ["omitted_compat_push_message", "delta"]
+    "response_fields": ["omitted_push_message", "delta"]
   },
   {
     "path": "/rlv2/nodeMission/closeTip",

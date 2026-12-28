@@ -6,7 +6,6 @@ use common::increment;
 pub(crate) const THEME: &str = "rogue_2";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
 const DEVELOPMENT: &[&str] = &["rlv2", "run", "caerulaDevelopment"];
-pub(crate) const COLLECTION_SAMPLES: i64 = 25;
 
 const SAN_ZONES: &[&str] = &["rlv2", "run", "caerulaSanZones"];
 const DICE: &[&str] = &["rlv2", "run", "caerulaDice"];
@@ -60,104 +59,6 @@ pub(in crate::rlv2) fn history(state: &mut PlayerState, end: i64, object: &mut M
     object.insert("mutation".into(), mutation);
 }
 
-pub(in crate::rlv2) fn note_collectible(state: &mut PlayerState, id: &str) -> RuleResult {
-    crate::ext::ext_set(
-        state,
-        &["rlv2", "run", "caerulaCollectibles", id],
-        json!(true),
-    )?;
-    Ok(())
-}
-
-pub(in crate::rlv2) fn note_symbols(state: &mut PlayerState, current: &Value) -> RuleResult {
-    for id in encountered_symbols(current) {
-        crate::ext::ext_set(state, &["rlv2", "run", "caerulaSymbols", id], json!(true))?;
-    }
-    Ok(())
-}
-
-fn encountered_symbols(current: &Value) -> impl Iterator<Item = &str> {
-    let variations = current["map"]["zones"].object_values()
-        .filter_map(|zone| zone["variation"].as_array())
-        .flatten();
-    let char_buffs = current["troop"]["chars"].object_values()
-        .filter_map(|char| char["charBuff"].as_array())
-        .flatten();
-    variations
-        .chain(char_buffs)
-        .chain(
-            current["buff"]["squadBuff"].array_items(),
-        )
-        .filter_map(Value::as_str)
-}
-
-fn settle_archive(
-    state: &mut PlayerState,
-    detail: &Record<'_>,
-    outer: &mut Value,
-    current: &Value,
-) -> i64 {
-    let mut items = std::collections::BTreeSet::new();
-    if let Some(Value::Object(rows)) =
-        crate::ext::ext_get(state, &["rlv2", "run", "caerulaCollectibles"])
-    {
-        items.extend(rows.into_iter().map(|(id, _)| id));
-    }
-    items.extend(
-        current["inventory"]["relic"].object_values()
-            .filter_map(|row| row["id"].as_str())
-            .map(str::to_owned),
-    );
-    if let Some(active_tool) = current["inventory"]["trap"]["id"].as_str() {
-        items.insert(active_tool.to_owned());
-    }
-    let archive = some_or!(detail.table("ArchiveComp"), return 0);
-    let mut collected = 0;
-    for (container, field) in [("Relic", "relic"), ("Trap", "activeTool")] {
-        let section = some_or!(archive.table(container), continue);
-        for id in &items {
-            if section.dict_record(container, id).is_none() {
-                continue;
-            }
-            let row = &mut outer["collect"][field][id];
-            if row["state"].as_i64() != Some(2) {
-                *row = json!({"state":2,"progress":null});
-                collected += 1;
-            }
-        }
-    }
-    let mut symbols: std::collections::BTreeSet<_> =
-        encountered_symbols(current).map(str::to_owned).collect();
-    if let Some(Value::Object(rows)) =
-        crate::ext::ext_get(state, &["rlv2", "run", "caerulaSymbols"])
-    {
-        symbols.extend(rows.into_iter().map(|(id, _)| id));
-    }
-    if let Some(section) = archive.table("Buff") {
-        for id in symbols {
-            if section.dict_record("Buff", &id).is_some() {
-                outer["collect"]["buff"][id] = json!({"state":2,"progress":null});
-            }
-        }
-    }
-    collected
-}
-
-pub fn conditionally_unlocked_band(id: &str) -> bool {
-    matches!(
-        id,
-        "rogue_2_band_2"
-            | "rogue_2_band_3"
-            | "rogue_2_band_4"
-            | "rogue_2_band_5"
-            | "rogue_2_band_6"
-            | "rogue_2_band_7"
-            | "rogue_2_band_8"
-            | "rogue_2_band_9"
-            | "rogue_2_band_10"
-    )
-}
-
 fn sync_bands(pkg: &Package, collect: &mut Value, unlocked: &Value) {
     for band in super::super::growth_bands::for_package(pkg).owned(THEME, Some(unlocked)) {
         collect["band"][band] = json!({"state":1,"progress":[0,1]});
@@ -172,18 +73,14 @@ pub(in crate::rlv2) fn sync_upgraded_bands(state: &mut PlayerState, pkg: &Packag
     Ok(())
 }
 
-fn sync_collect(pkg: &Package, outer: &mut Value, detail: &Record<'_>, now: i64) {
+fn sync_collect(state: &mut PlayerState, pkg: &Package, outer: &mut Value, detail: &Record<'_>, now: i64) {
     let unlocked = outer["buff"]["unlocked"].clone();
-    let normal_clear = common::has_normal_ending(outer);
+    let counts = ExplorationCounts::load(state, THEME);
+    let normal_clear = counts.endings("NORMAL").next().is_some();
     let normal_started =
         normal_clear || outer["collect"]["mode"]["MONTH_TEAM"]["state"].as_i64() == Some(1);
-    let highest = best_normal_grade(outer);
-    let available = highest
-        .map(|grade| grade + 1)
-        .into_iter()
-        .chain(common::cleared_normal_grades(outer))
-        .max()
-        .unwrap_or(i64::from(normal_clear));
+    let highest = best_normal_grade(outer, &counts);
+    let completed = highest.or_else(|| normal_clear.then_some(0));
     let collect = &mut outer["collect"];
     sync_bands(pkg, collect, &unlocked);
     for mode in ["EASY", "NORMAL"] {
@@ -193,19 +90,13 @@ fn sync_collect(pkg: &Package, outer: &mut Value, detail: &Record<'_>, now: i64)
         collect["recruitSet"][format!("recruit_group_{choice}")] =
             json!({"state":1,"progress":null});
     }
-    let random = &mut collect["recruitSet"]["recruit_group_random"];
-    if random.is_null() || normal_started && random["state"].as_i64() != Some(1) {
-        *random = json!({"state":i64::from(normal_started),"progress":[0,1]});
-    }
-    collect["modeGrade"]["EASY"]["0"] = json!({"state":2,"progress":null});
+    common::sync_random_group(outer, normal_started);
+    common::sync_grade(outer, "EASY", 0, 1);
     for (grade, row) in common::mode_grades(detail, "NORMAL") {
         if !common::enrollment_open(detail, row.str("EnrollId"), now) {
             continue;
         }
-        let progress = if grade == 0 { Value::Null } else { json!([0, 1]) };
-        let state = if grade <= available { 2 } else { 1 };
-        collect["modeGrade"]["NORMAL"][grade.to_string()] =
-            json!({"state":state,"progress":progress});
+        common::sync_grade(outer, "NORMAL", grade, common::normal_grade_state(grade, completed));
     }
 }
 
@@ -218,10 +109,10 @@ pub(in crate::rlv2) fn check_entry(
     now: i64,
 ) -> RuleResult {
     let mut outer = state.get(OUTER).unwrap_or_else(|| json!({}));
-    sync_collect(pkg, &mut outer, detail, now);
+    sync_collect(state, pkg, &mut outer, detail, now);
     super::super::rogue_2_archive::project(state, pkg, detail, &mut outer, now);
     if mode == "NORMAL"
-        && outer["collect"]["modeGrade"][mode][grade.to_string()]["state"].as_i64() != Some(2)
+        && outer["collect"]["modeGrade"][mode][grade.to_string()]["state"].i64_or_zero() == 0
     {
         return Err(RuleError::bad_request("该探索难度尚未解锁"));
     }
@@ -277,9 +168,6 @@ pub(in crate::rlv2) fn record_squad(state: &mut PlayerState, squad: &Value) -> R
         .filter_map(|id| common::member_form_id(&current["troop"]["chars"][id]))
         .collect();
     crate::ext::ext_set(state, &["rlv2", "battle", "caerulaArchiveSquad"], json!(chars))?;
-    if ids.iter().any(|id| current["troop"]["chars"][id]["charId"] == "char_4066_highmo") {
-        crate::ext::ext_set(state, &["rlv2", "battle", "caerulaHighmore"], json!(true))?;
-    }
     Ok(())
 }
 
@@ -313,13 +201,11 @@ pub(crate) fn settle(
     outer: &mut Value,
     current: &Value,
     brief: &Value,
-    record: &Value,
     success: bool,
     now: i64,
-) -> RuleResult<i64> {
-    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(0));
+) -> RuleResult {
+    let detail = common::theme_detail(pkg, THEME)?;
     let mode = current["game"]["mode"].str_or_empty();
-    let grade = current["game"]["modeGrade"].i64_or_zero();
     let zone = current["player"]["cursor"]["zone"].i64_or_zero();
     if matches!(mode, "EASY" | "NORMAL") && zone > 0 {
         let zone = if zone == 7 {
@@ -335,51 +221,16 @@ pub(crate) fn settle(
             zone,
         )?;
     }
-    if success {
-        increment(&mut outer["record"]["modeCnt"][mode], 1);
-    }
-    let mut new_collectibles = 0;
     if mode == "NORMAL" {
         if zone > 0 {
             outer["collect"]["mode"]["MONTH_TEAM"] = json!({"state":1,"progress":[0,1]});
         }
-        if success {
-            increment(
-                &mut outer["record"]["modeGrade"][mode][grade.to_string()],
-                1,
-            );
-        }
-        settle_bands(state, pkg, outer, current, brief, success)?;
+        common::settle_standard_bands(state, pkg, THEME, outer, current, brief, success);
         super::super::rogue_2_archive::settle(state, pkg, &detail, current, brief, success, now)?;
-        new_collectibles = settle_archive(state, &detail, outer, current);
     }
-    if matches!(mode, "NORMAL" | "MONTH_TEAM") {
-        common::record_won_stages(state, outer);
-        let visited = record["cntArrivedNode"].i64_or_zero()
-            .saturating_sub(record["cntArrivedNodeType"]["NONE"].i64_or_zero());
-        add_progress(state, "passedNodes", visited)?;
-        for key in ["passedZone3", "recruits", "highmoreWins"] {
-            let delta = common::run_count(state, key);
-            add_progress(state, key, delta)?;
-        }
-    }
-    let commissions = crate::ext::ext_get_i64(state, &["rlv2", "run", "nodeMissions"]).unwrap_or(0);
-    add_progress(state, "nodeMissions", commissions)?;
-    sync_collect(pkg, outer, &detail, now);
+    sync_collect(state, pkg, outer, &detail, now);
     super::super::rogue_2_archive::project(state, pkg, &detail, outer, now);
-    Ok(new_collectibles)
-}
-
-fn add_progress(state: &mut PlayerState, key: &str, delta: i64) -> RuleResult {
-    if delta > 0 {
-        let total = progress(state, key).saturating_add(delta);
-        crate::ext::ext_set_i64(state, &["rlv2", "progress", THEME, key], total)?;
-    }
     Ok(())
-}
-
-pub fn progress(state: &mut PlayerState, key: &str) -> i64 {
-    crate::ext::ext_get_i64(state, &["rlv2", "progress", THEME, key]).unwrap_or(0)
 }
 
 pub(in crate::rlv2) fn support_available(state: &mut PlayerState, record: &Value) -> bool {
@@ -387,54 +238,6 @@ pub(in crate::rlv2) fn support_available(state: &mut PlayerState, record: &Value
         .map_or_else(|| has_reached_zone3(record), |zone| zone >= 3)
 }
 
-pub fn best_normal_grade(outer: &Value) -> Option<i64> {
-    common::recorded_normal_grades(outer)
-        .chain(common::band_grades(outer).map(|(_, grade)| grade))
-        .max()
-}
-
-fn settle_bands(
-    state: &mut PlayerState,
-    pkg: &Package,
-    outer: &mut Value,
-    current: &Value,
-    brief: &Value,
-    success: bool,
-) -> RuleResult {
-    let band = &mut outer["collect"]["band"];
-    let open = |band: &mut Value, id, ready| {
-        let row = &mut band[format!("rogue_2_band_{id}")];
-        if ready && row["state"].as_i64() != Some(1) {
-            *row = json!({"state":1,"progress":null});
-        }
-    };
-    open(band, 2, common::run_count(state, "passedZone3") > 0);
-    for (id, key, target) in [(3, "goldEarned", 200), (9, "expEarned", 1000)] {
-        let delta = common::run_count(state, key);
-        let path = ["rlv2", "progress", THEME, key];
-        let total = crate::ext::ext_get_i64(state, &path)
-            .unwrap_or(0)
-            .saturating_add(delta);
-        crate::ext::ext_set_i64(state, &path, total)?;
-        open(&mut outer["collect"]["band"], id, total >= target);
-    }
-    if !success {
-        return Ok(());
-    }
-    let band = &mut outer["collect"]["band"];
-    let hp = brief["endProperty"]["hp"].as_i64()
-        .or_else(|| {
-            current["player"]["property"]["hp"]["current"].as_i64()
-        })
-        .unwrap_or(0);
-    open(band, 4, hp >= 10);
-    let chars = current["troop"]["chars"].object_values();
-    let professions: Vec<_> = chars
-        .filter_map(|char| common::member_profession(pkg, char))
-        .collect();
-    for (band_id, pair) in (5..).zip(common::TACTICAL_PROFESSIONS) {
-        open(band, band_id, common::count_professions(&professions, pair) >= 5);
-    }
-    open(band, 10, professions.len() >= 20);
-    Ok(())
+pub fn best_normal_grade(outer: &Value, counts: &ExplorationCounts) -> Option<i64> {
+    common::completed_grade(outer, "ro2_ending_", counts)
 }

@@ -2218,6 +2218,21 @@
             }
         }
     },
+    "serverRules": {
+        "classicMissions": {
+            "unlockTime": 1661414400,
+            "runes": [
+                ["enemy_atk_1", "enemy_defmagicresis_1", "char_respawntime_1"],
+                ["enemy_dzom_1", "global_costrecovery_1", "global_squadnum_1"],
+                ["enemy_dzom_2", "char_atk_2"],
+                ["enemy_dklord_2", "enemy_atk_2"],
+                ["enemy_dklord_3", "char_hp_2", "enemy_dmech_hidden_1"],
+                ["enemy_manfri_bmod_2", "enemy_atk_3", "global_forbidloc_rt_1"],
+                ["enemy_dzom_3", "enemy_defmagicresis_2", "trap_gunctrl_1"],
+                ["enemy_manfri_amod_3", "global_costrecovery_3"]
+            ]
+        }
+    },
     "playerDataDelta": {
         "modified": {
             "crisis": {

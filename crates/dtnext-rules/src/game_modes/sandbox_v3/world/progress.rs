@@ -88,7 +88,7 @@ fn unlock_difficulty(ctx: &mut Context<'_>) -> Result<()> {
         let passed = number(&ctx.save["dungeon"]["difficulty"][prev]["state"]) >= 2;
         let zone_rank = match level {
             1 | 2 => 3,
-            3 => 4,
+            3 | 4 => 4,
             _ => 5,
         };
         let mut region = false;

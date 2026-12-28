@@ -104,9 +104,6 @@ impl SceneChoice<'_> {
                 &mut draft.player,
                 self.id,
             )?;
-        if self.theme == Topic::Rogue5.id() && cost_receipt.paid_hp > 0 {
-            routes::record_copper_hp_cost(self.pkg, &mut draft.current, cost_receipt.paid_hp);
-        }
         let trade_failed =
             trade_failed(draft.state, &draft.current, self.id, &self.row.description, self.event_index)?;
         if trade_failed || redeemed {
@@ -166,7 +163,6 @@ impl SceneChoice<'_> {
         rogue_1_node: i64,
         divine_applied: bool,
     ) -> RuleResult<ChoiceCostReceipt> {
-        let hp_before = draft.player["property"]["hp"]["current"].i64_or_zero();
         let mut cost_receipt = ChoiceCostReceipt::default();
         if let Some(relic) = routes::story_relic_cost(self.id) {
             routes::consume_story_relic(draft.state, &mut draft.current, relic)?;
@@ -223,21 +219,15 @@ impl SceneChoice<'_> {
             {
                 self.charge(draft, &mut cost_receipt)?;
             }
-            if self.theme == "rogue_2" {
-                let before = hp_before;
-                let after = draft.player["property"]["hp"]["current"]
-                    .as_i64()
-                    .unwrap_or(before);
-                routes::record_archive_hp_loss(draft.state, before.saturating_sub(after));
-                if self.scene["id"]
+            if self.theme == "rogue_2"
+                && self.scene["id"]
                     .as_str()
                     .is_some_and(|id| id.starts_with("scene_ro2_ent1_"))
+            {
+                if let Some(next) =
+                    routes::printer_followup(draft.state, &draft.current, self.id, self.event_index)?
                 {
-                    if let Some(next) =
-                        routes::printer_followup(draft.state, &draft.current, self.id, self.event_index)?
-                    {
-                        self.row.next_scene = next.to_owned();
-                    }
+                    self.row.next_scene = next.to_owned();
                 }
             }
         }
@@ -293,6 +283,11 @@ impl SceneChoice<'_> {
             &self.row,
             &mut draft.outcome.push_messages,
             receipt,
-        )
+        )?;
+        crate::rlv2::collection::nonbattle_hp_loss(draft.state, self.theme, receipt.paid_hp);
+        if self.theme == Topic::Rogue5.id() && receipt.paid_hp > 0 {
+            routes::record_copper_hp_cost(self.pkg, &mut draft.current, receipt.paid_hp);
+        }
+        Ok(())
     }
 }

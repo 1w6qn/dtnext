@@ -55,6 +55,9 @@ fn run(old: &Value, new: &Value) -> Result<()> {
 
 fn theme(package: Option<&Package>, now: i64, id: &str, old: &Value, new: &Value) -> Result<()> {
     ensure!(new.is_object(), "主题记录必须是对象");
+    if old["record"] != new["record"] {
+        rlv2::ExplorationCounts::validate_record(&new["record"])?;
+    }
     let resources = || package.context("无法读取当前主题的资源包");
     if old["bp"]["point"] != new["bp"]["point"] {
         let cap = rlv2::sample_cap(resources()?, id, now).context("未找到里程碑点数上限")?;
@@ -77,11 +80,7 @@ fn theme(package: Option<&Package>, now: i64, id: &str, old: &Value, new: &Value
     for (path, valid) in [
         ("/collect/band", &[0, 1][..]),
         ("/collect/relic", &[0, 1, 2][..]),
-        ("/collect/modeGrade/NORMAL", match id {
-            "rogue_2" => &[1, 2][..],
-            "rogue_3" => &[0, 2][..],
-            _ => &[0, 1, 2][..],
-        }),
+        ("/collect/modeGrade/NORMAL", &[0, 1, 2][..]),
     ] {
         if old.pointer(path) == new.pointer(path) { continue; }
         let entries = new.pointer(path).and_then(Value::as_object)

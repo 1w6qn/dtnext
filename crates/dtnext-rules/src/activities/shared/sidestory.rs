@@ -2,20 +2,20 @@ pub(in crate::activities) mod battle;
 mod stages;
 
 pub(in crate::activities) use stages::{
-    Archive, SideStoryStages, archive_open, archive_unlocked, edition_suffix, edition_zone_open,
+    SideStoryStages, archive_open,
     seed_player_entries, seed_resolved_stage, seed_stage_entries, seed_static_entries, stage_cleared,
     stage_state, stage_valid, valid_at,
 };
 
 macro_rules! story_stages {
-    ($prefix:expr, $zones:expr, $archive:expr;
-        active: $active:expr, entered: $entered:expr, allowed: $allowed:expr,
+    ($prefix:expr, $archive:expr;
+        active: $active:expr, $(allowed: $allowed:expr,)?
         $(entries: $entries:expr,)? $(favor: $favor:expr,)?
     ) => {
         pub(in crate::activities) const STAGES: $crate::activities::shared::sidestory::SideStoryStages =
             $crate::activities::shared::sidestory::SideStoryStages {
-                prefix: $prefix, zone_prefixes: $zones, retro: $archive,
-                active_id: $active, entered: $entered, allowed: $allowed,
+                prefix: $prefix, retro: $archive,
+                active_id: $active, allowed: $crate::activities::shared::sidestory::story_stages!(@allowed $($allowed)?),
             };
 
         pub fn stage_belongs(stage: &str) -> bool {
@@ -30,6 +30,8 @@ macro_rules! story_stages {
             stage_belongs(stage) && (STAGES.active_id)(package, started).is_some() && $favor.contains(&character)
         })?
     };
+    (@allowed $value:expr) => { Some($value) };
+    (@allowed) => { None };
 }
 
 pub(in crate::activities) use story_stages;
@@ -70,7 +72,6 @@ pub(crate) struct SideStory {
     belongs: fn(&str) -> bool,
     pub open: fn(&Package, &str, i64) -> bool,
     pub favor_bonus: fn(&Package, &str, i64, &str) -> bool,
-    pub allow_retro: bool,
     pub wallet: ActivityWallet<'static>,
     rewarding: fn(&Package, i64) -> bool,
 }
@@ -81,7 +82,6 @@ const STORIES: &[SideStory] = &[
         belongs: arkodc::stage_belongs,
         open: arkodc::stage_open,
         favor_bonus: arkodc::favor_bonus,
-        allow_retro: false,
         wallet: arkodc::WALLET,
         rewarding: arkodc::rewarding,
     },
@@ -90,7 +90,6 @@ const STORIES: &[SideStory] = &[
         belongs: act54side::stage_belongs,
         open: act54side::stage_open,
         favor_bonus: act54side::favor_bonus,
-        allow_retro: true,
         wallet: act54side::WALLET,
         rewarding: act54side::rewarding,
     },
@@ -99,7 +98,6 @@ const STORIES: &[SideStory] = &[
         belongs: act55side::stage_belongs,
         open: act55side::stage_open,
         favor_bonus: act55side::favor_bonus,
-        allow_retro: false,
         wallet: act55side::WALLET,
         rewarding: act55side::rewarding,
     },

@@ -15,7 +15,8 @@ use crate::activities::shared::sidestory::{self, battle::FixedDrops, stage_clear
 use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::tables::{detail_list, dictionary};
 use dtnext_rules_core::stage::{COMPLETE_STATE, stage_conditions_satisfied};
-use crate::activities::shared::stages::{favor_chars, common_stage_prerequisites, resolve_player_stage_at, stage_record_at};
+use crate::activities::shared::favor;
+use crate::activities::shared::stages::{common_stage_prerequisites, resolve_player_stage_at, stage_record_at};
 
 pub(crate) use dtnext_rules_core::activity::act9d0::{TYPE, detail, editions, entered, rewarding, token};
 use dtnext_rules_core::activity::act9d0::{DETAILS, MAIN_ENTRY, basic};
@@ -213,20 +214,12 @@ pub(crate) fn edition_for_stage<'a>(
         .map(|(id, _)| id)
 }
 
-fn linked_retro<'a>(package: &'a Package, stage: &str) -> Option<&'a str> {
-    let zone = package
-        .retro_stage(stage)?
-        .str("ZoneId")?;
-    package.str(RETRO_TABLE, "ZoneToRetro", zone)
-}
-
 /// 记录修复跨活动期沿用关卡 ID，所有权由回溯区表确定。
 pub(crate) fn retro_id<'a>(package: &'a Package, stage: &str, now: i64) -> Option<&'a str> {
     if !uses_shared_stages(package, stage) {
         return None;
     }
-    let id = linked_retro(package, stage)?;
-    retro::archive_open(package, id, now).then_some(id)
+    retro::stage_archive(package, stage, now)
 }
 
 // 专属玩法也会沿用首开的关卡 ID。只认常驻表关联的活动，并按当前期次校验
@@ -260,16 +253,19 @@ pub(crate) fn record_participation(
     stage: &str,
     now: i64,
 ) -> RuleResult {
-    let retro_id = some_or!(linked_retro(package, stage), return Ok(()));
-    let path = ["dnExt", "act9d0", "participated", retro_id];
-    if state.get(&path) == Some(Value::Bool(true)) {
+    let retro_id = some_or!(retro::linked_archive(package, stage), return Ok(()));
+    let path = ["retro", "block", retro_id];
+    if crate::mainss::is_permanent_block(package, retro_id)
+        || state.get_i64(&["retro", "block", retro_id, "locked"]) == Some(0)
+    {
         return Ok(());
     }
     if edition_for_stage(package, stage, now).is_some()
         || crate::default_activity::stage_open(package, stage, now) == Some(true)
         || linked_edition_open(package, retro_id, stage, now)
     {
-        state.set_value(&path, Value::Bool(true))?;
+        let open = i64::from(retro::archive_open(package, retro_id, now));
+        state.set_value(&path, json!({"locked":0, "open":open}))?;
     }
     Ok(())
 }
@@ -293,23 +289,12 @@ pub(crate) fn seed_retro_stages(
     }
     for stage in package.keys(RETRO_TABLE, RETRO_STAGE_LIST).unwrap_or_default() {
         if !state.contains(&["dungeon", "stages", &stage])
-            && retro_stage(package, &stage, now)
-            && linked_retro(package, &stage) == Some(retro_id)
+            && retro::stage_archive(package, &stage, now) == Some(retro_id)
         {
             seed_stage(state, package, &stage, now)?;
         }
     }
     Ok(())
-}
-
-pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    if crate::default_activity::stage_open(package, stage, now).is_some() {
-        return false;
-    }
-    let family = some_or!(native_zone(package, stage).and_then(|(_, _, row)| token_family(row)), return false);
-    !editions(package)
-        .any(|(id, row)| token_family(row) == Some(family) && playing(package, id, now))
-        && retro_id(package, stage, now).is_some()
 }
 
 pub fn stage_belongs(package: &Package, stage: &str) -> bool {
@@ -335,7 +320,7 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<boo
     if custom_edition(native) {
         return None;
     }
-    Some(edition_for_stage(package, stage, now).is_some() || retro_stage(package, stage, now))
+    Some(edition_for_stage(package, stage, now).is_some() || retro_id(package, stage, now).is_some())
 }
 
 pub(crate) fn player_stage_open(
@@ -354,16 +339,12 @@ pub(crate) fn player_stage_open(
     if edition_for_stage(package, stage, now).is_some() {
         return entered(state);
     }
-    retro_stage(package, stage, now)
-        && retro_id(package, stage, now)
-            .is_some_and(|id| retro::block_open(state, id))
+    retro_id(package, stage, now).is_some_and(|id| retro::block_open(state, id))
 }
 
 pub(crate) fn battle_favor<'a>(package: &'a Package, stage: &str, now: i64) -> RuleResult<Vec<&'a str>> {
-    let Some(id) = edition_for_stage(package, stage, now).filter(|id| !custom_edition(id)) else {
-        return Ok(Vec::new());
-    };
-    favor_chars(detail(package, id).or_internal("别传活动配置缺失")?, now)
+    let Some(id) = battle_edition(package, stage, now) else { return Ok(Vec::new()) };
+    favor::roster(id, detail(package, id).or_internal("别传活动配置缺失")?, now)
 }
 
 fn write_wallet(
@@ -439,7 +420,7 @@ fn refresh_edition(
         write_wallet(state, id, shop, token, 0, true)?;
     }
     let favors: Vec<_> = if playing(package, id, now) {
-        favor_chars(detail, now)?
+        favor::roster(id, detail, now)?
     } else {
         Vec::new()
     };
@@ -605,14 +586,6 @@ pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
         item == native_coin || active.is_some_and(|(_, coin)| item == coin)
     });
     let Some((id, coin)) = active else { return };
-    if matches!(id, "act17d0" | "act1r6sre") {
-        // OD-1 至 OD-4 的首次三星家具在复刻表里只保留了展示条目。
-        for reward in &mut drops.first {
-            if reward.item_type == "FURN" && reward.count == 0 {
-                reward.count = 1;
-            }
-        }
-    }
     drops.append_coin_drops(round, id, coin, "ACTIVITY_ITEM");
 }
 
@@ -662,7 +635,7 @@ pub(crate) fn coin_display(package: &Package, id: &str, stage: &str) -> Option<(
     Some((first, normal))
 }
 
-fn drop_edition<'a>(package: &'a Package, stage: &str, now: i64) -> Option<&'a str> {
+fn battle_edition<'a>(package: &'a Package, stage: &str, now: i64) -> Option<&'a str> {
     if crate::default_activity::stage_open(package, stage, now) == Some(true) {
         return None;
     }
@@ -686,7 +659,7 @@ pub(crate) fn require_battle_coins(
     if rank.is_some_and(|rank| rank != COMPLETE_STATE) {
         return Ok(());
     }
-    let Some(id) = drop_edition(package, &stage.stage_id, now) else { return Ok(()) };
+    let Some(id) = battle_edition(package, &stage.stage_id, now) else { return Ok(()) };
     let coin = token(package, id).or_internal("当前内容包缺少别传活动代币")?;
     let native = native_zone(package, &stage.stage_id).and_then(|(_, _, row)| row.str("TokenItemId"));
     let shows = |item: &str| item == coin || Some(item) == native;

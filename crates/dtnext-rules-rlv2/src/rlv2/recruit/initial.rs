@@ -4,8 +4,6 @@ use crate::rlv2::runtime::pending::PendingQueue;
 
 use dtnext_rules_core::character::OperatorProfession;
 
-const RANDOM_TICKETS: [&str; 3] = ["5star", "quad_melee", "quad_ranged"];
-pub(super) const ROGUE_6_RANDOM_TICKET: &str = "rogue_6_recruit_ticket_5star";
 const GROUND_TICKETS: [&str; 4] = ["pioneer", "warrior", "tank", "special"];
 const RANGED_TICKETS: [&str; 4] = ["sniper", "caster", "support", "medic"];
 
@@ -102,15 +100,30 @@ fn random_group_rarity(detail: &Record<'_>) -> Option<i64> {
     }
 }
 
-pub(super) fn marked_starting_rarity(detail: &Record<'_>, current: &Value, ticket: &Value) -> Option<i64> {
-    if ticket["from"] != "initial" || ticket["mustExtra"].as_i64() != Some(1)
-        || current["game"]["mode"] == "MONTH_TEAM"
-    {
-        return None;
+fn random_group_tickets(
+    theme: &str,
+    detail: &Record<'_>,
+    group_seed: i64,
+    pool: Option<&RunPoolConfig>,
+) -> RuleResult<Vec<String>> {
+    let rarity = random_group_rarity(detail).or_internal("随心所欲缺少临时招募星级")?;
+    let draw = |kind: &str, ids: Vec<String>| {
+        pick_pool_n(seed(group_seed, theme, kind), &ids, 1, pool, PoolKind::RecruitTicket)
+            .pop().or_internal("随心所欲缺少可用的职业招募券")
+    };
+    let advanced = GROUND_TICKETS.into_iter().chain(RANGED_TICKETS)
+        .flat_map(|role| ["sp", "vip"].map(|rank| ticket_id(theme, &format!("{role}_{rank}"))))
+        .filter(|id| detail.dict_record("RecruitTickets", id)
+            .and_then(|row| row.list("ExtraFreeRarity")?.i64(0)) == Some(rarity))
+        .collect();
+    let mut tickets = vec![draw("recruit_group_random", advanced)?];
+    for (kind, roles) in [("melee", GROUND_TICKETS), ("ranged", RANGED_TICKETS)] {
+        let ids = roles.into_iter().map(|role| ticket_id(theme, role))
+            .filter(|id| detail.dict_record("RecruitTickets", id).is_some())
+            .collect();
+        tickets.push(draw(kind, ids)?);
     }
-    let rarity = random_group_rarity(detail)?;
-    let info = detail.dict_record("RecruitTickets", ticket["id"].as_str()?)?;
-    ticket_allows_rarity(&info, rarity).then_some(rarity)
+    Ok(tickets)
 }
 
 fn pick_recruit_tickets(
@@ -141,17 +154,6 @@ fn pick_recruit_tickets(
                 .flat_map(|profession| [ticket_id(theme, profession), ticket_id(theme, &format!("{profession}_sp"))])
                 .collect();
         }
-        if select == "recruit_group_random" {
-            let melee = GROUND_TICKETS;
-            let ranged = ["sniper", "caster", "medic", "support"];
-            let advanced = melee.into_iter().chain(ranged).map(|profession| ticket_id(theme, &format!("{profession}_sp"))).collect::<Vec<_>>();
-            let mut out = pick_pool_n(rng_seed, &advanced, 1, pool_config, PoolKind::RecruitTicket);
-            for (kind, professions) in [("melee", melee), ("ranged", ranged)] {
-                let ids = professions.into_iter().map(|profession| ticket_id(theme, profession)).collect::<Vec<_>>();
-                out.extend(pick_pool_n(seed(group_seed, theme, kind), &ids, 1, pool_config, PoolKind::RecruitTicket));
-            }
-            return out;
-        }
     }
     let desc = recruit_group_desc(detail, select).unwrap_or_default();
     if theme == "rogue_3" && select == "ro3_recruit_group_c1" {
@@ -177,24 +179,7 @@ fn pick_recruit_tickets(
         pick_pool_n(rng_seed, &ids, count, pool_config, PoolKind::RecruitTicket)
     };
     if desc.contains("随机") {
-        if select.starts_with("recruit_group_m") || game_mode == "MONTH_TEAM" {
-            return random_professions(2);
-        }
-        let preferred: Vec<String> = RANDOM_TICKETS
-            .iter()
-            .filter(|suffix| available(suffix))
-            .map(|suffix| ticket_id(theme, suffix))
-            .collect();
-        if preferred.len() == RANDOM_TICKETS.len() && pool_config.is_none() {
-            return preferred;
-        }
-        return pick_pool_n(
-            rng_seed,
-            &preferred,
-            3,
-            pool_config,
-            PoolKind::RecruitTicket,
-        );
+        return random_professions(2);
     }
     let mut hits: Vec<(usize, String)> = Vec::new();
     for role in OperatorProfession::ALL {
@@ -308,13 +293,8 @@ fn rogue_6_initial_tickets(
         return Ok(tickets);
     }
     let run_seed = crate::rlv2::random::run_seed(state, current);
-    let mut tickets = Vec::with_capacity(if monthly { 2 } else { 3 });
-    if !monthly {
-        if recruit_ticket_info(detail, ROGUE_6_RANDOM_TICKET).is_none() {
-            return Err(missing_ticket());
-        }
-        tickets.push(ROGUE_6_RANDOM_TICKET.to_owned());
-    }
+    RuleError::internal_if(!monthly, "黑流树海开局招募组合配置缺失")?;
+    let mut tickets = Vec::with_capacity(2);
     for (kind, roles) in [
         ("ground", GROUND_TICKETS),
         ("ranged", RANGED_TICKETS),
@@ -415,7 +395,9 @@ fn choose_initial_recruit_set_inner(
     let detail = common::theme_detail(pkg, &theme)?;
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
     let group_seed = crate::rlv2::random::keyed(state, &current, "opening-recruit", select) as i64;
-    let mut picked = if is_rogue_6 {
+    let mut picked = if select == "recruit_group_random" {
+        random_group_tickets(&theme, &detail, group_seed, pool_config.as_ref())?
+    } else if is_rogue_6 {
         rogue_6_initial_tickets(
             state,
             &current,
@@ -435,20 +417,6 @@ fn choose_initial_recruit_set_inner(
         )
     };
     let regular_count = picked.len();
-    let guaranteed_slot = if !is_monthly && matches!(theme.as_str(), "rogue_2" | "rogue_3" | "rogue_4" | "rogue_5")
-        && select == "recruit_group_random"
-    {
-        if let Some(rarity) = random_group_rarity(&detail) {
-            let eligible: Vec<_> = picked.iter().enumerate().filter_map(|(slot, id)| {
-                let info = detail.dict_record("RecruitTickets", id)?;
-                if !ticket_allows_rarity(&info, rarity) { return None; }
-                let roles = ticket_professions(pkg, &info);
-                (!temporary_pool(pkg, &current, &roles, Some(rarity)).is_empty()).then_some(slot)
-            }).collect();
-            let mut rng = SeededRng::new(seed(group_seed, &theme, "initial-group-guarantee"));
-            eligible.get(rng_below(&mut rng, eligible.len())).copied()
-        } else { None }
-    } else { None };
     picked.extend(initial_recruit_bonus_tickets(
         pkg,
         &theme,
@@ -478,9 +446,9 @@ fn choose_initial_recruit_set_inner(
                 "result": null,
                 "ts": now,
                 "from": "initial",
-                "mustExtra": i64::from(guaranteed_slot == Some(order) || (is_rogue_6 && ticket == ROGUE_6_RANDOM_TICKET)
-                    || (theme == "rogue_1" && ticket.ends_with("_sp"))),
-                "needAssist": theme != "rogue_1" || order < regular_count,
+                "mustExtra": i64::from(detail.dict_record("RecruitTickets", ticket)
+                    .and_then(|row| row.list("ExtraFreeRarity")?.i64(0)).is_some()),
+                "needAssist": order < regular_count || !matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_3"),
             }),
         );
         tickets.push(json!(index));

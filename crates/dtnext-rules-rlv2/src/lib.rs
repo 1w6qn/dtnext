@@ -19,7 +19,6 @@ impl std::ops::Deref for Context<'_> {
 pub struct Settlement<'a> {
     pub theme: &'a str,
     pub mode: &'a str,
-    pub success: bool,
     pub score: i64,
     pub record: &'a Value,
 }

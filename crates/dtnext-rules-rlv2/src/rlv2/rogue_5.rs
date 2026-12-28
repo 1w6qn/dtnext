@@ -107,15 +107,6 @@ pub(in crate::rlv2) mod battle_finish {
         }
         fn after_verdict(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, _perfect: bool) -> RuleResult {
             let b = p.battle;
-            if b.outcome.played_out() {
-                run_counter_add(p.state, &["enemyEscapes"], b.outcome.leaked_enemies);
-                p.deployment_stats(|state, id, count| {
-                    if id.starts_with("token_10020_ling_soul") {
-                        run_counter_add(state, &["summonDeployments", "char_2023_ling"], count);
-                    }
-                });
-                if r.victory { run_counter_add(p.state, &["wonStages", b.stage], 1); }
-            }
             if r.victory { p.record_training_victory()?; }
             if b.outcome.played_out() {
                 let mut current = relic_context(p.state);
@@ -177,17 +168,13 @@ pub(in crate::rlv2) mod battle_finish {
             let bonuses = combat::exp_bonus(p.state, p.pkg, &p.current, b.stage, b.kind);
             Ok(Experience { base: Some(combat::apply_bonus(base, &bonuses)), bonuses: Vec::new() })
         }
-        fn record_gain(&self, p: &mut RewardPhase<'_, '_, '_>, property: &Value, _earn: &Value) -> RuleResult {
-            track_level_ups(p.state, property, p.before_level);
-            Ok(())
-        }
         fn reward_effects(&self, p: &mut RewardPhase<'_, '_, '_>, earn: &mut Value) -> RuleResult {
             if !p.result.victory { return Ok(()); }
             let current = &mut p.current;
             combat::level_rewards(p.state, p.pkg, current, p.player, p.before_level, p.battle.now)?;
             let before = p.player["property"]["hp"]["current"].i64_or_zero();
             if p.result.verdict.special != Encounter::GroupDuel {
-                combat::battle_recovery(p.pkg, current, p.player, earn);
+                combat::battle_recovery(p.state, p.pkg, current, p.player, earn);
             }
             let after = p.player["property"]["hp"]["current"].i64_or_zero();
             let mut changed = combat::record_hp_cost(p.pkg, current, before.saturating_sub(after));
@@ -227,8 +214,11 @@ pub(in crate::rlv2) mod battle_finish {
                 let elite = b.kind & 2 != 0;
                 if elite || (b.kind & 1 != 0 && rng_chance(&mut rng, 0.3)) {
                     let roll = keyed(p.state, &p.current, "battle", &format!("battle-copper-choice|{battle_id}"));
-                    if let Some((id, _)) = copper::stock_coin_options(p.detail, roll, !elite && b.zone <= 2, 1).pop() {
-                        rewards.push(json!({"index": rewards.len(), "done": 0, "items": [{"id": id, "count": 1, "sub": 0}]}));
+                    let items = combat::battle_coin_options(
+                        p.state, p.pkg, p.detail, &p.current, roll, !elite && b.zone <= 2,
+                    );
+                    if !items.is_empty() {
+                        rewards.push(json!({"index": rewards.len(), "done": 0, "items": items}));
                     }
                 }
                 if elite {

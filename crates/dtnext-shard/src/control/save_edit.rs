@@ -111,6 +111,14 @@ impl ShardWorker {
     }
 }
 
+fn import_edited_partition(staged: &mut PlayerState, key: &str, value: Value) -> Result<(), EditError> {
+    staged.import_partition_with_delta(key, value).map_err(storage)?;
+    if key == "rlv2" {
+        dtnext_rules::rlv2::sync_private_records(staged).map_err(|e| Invalid(e.to_string()))?;
+    }
+    Ok(())
+}
+
 impl SavePartition<'_> {
     fn view(self, player: &mut PlayerState) -> Value {
         let Self {
@@ -178,9 +186,13 @@ impl SavePartition<'_> {
         let pending = if run {
             self.stage_run(player, edit, value_changed, &mut result)?
         } else if apply && value_changed {
-            let after = guard(uid, key, &edit.value)?;
             let mut staged = player.fork();
-            staged.import_partition_with_delta(key, edit.value).map_err(storage)?;
+            if key == "status" && self.current["maxAp"] != edit.value["maxAp"] {
+                let cap = edit.value["maxAp"].as_i64().expect("validated maxAp");
+                dtnext_rules::record_edited_ap_cap(&mut staged, cap).map_err(storage)?;
+            }
+            import_edited_partition(&mut staged, key, edit.value)?;
+            let after = guard(uid, key, &staged.get(&[key]).ok_or(Missing)?)?;
             Some((after, staged))
         } else {
             None

@@ -29,6 +29,13 @@ pub(crate) use hunt::record_encounters;
 const EXT: &str = "act24side";
 pub const COLLAB_SEQUEL: &str = "act50side";
 
+pub(crate) fn live_zone(package: &Package, stage: &str, now: i64) -> Option<String> {
+    if !is_stage(stage) {
+        return None;
+    }
+    content::zone_for_edition(package, content::active(package, stage, now)?, stage)
+}
+
 pub fn is_stage(stage_id: &str) -> bool {
     stage_id.starts_with("act24side_") || stage_id.starts_with("act50side_")
 }
@@ -501,7 +508,7 @@ pub(crate) mod mission_rules {
                 pass_stages_and_ride(state, meta, battle)?
             }
             ("StageWithCondition", "0") if meta.mission_group == COLLAB_SEQUEL => {
-                let killed = qualifying_stage(meta, battle).map_or(0, |battle| {
+                let killed = accumulated(meta, battle, |battle| {
                     dtnext_rules_core::battle_stats::enemy_total(
                         battle.enemy_stats, "killed", |id| id == param_at(meta, 2),
                     )
@@ -509,7 +516,7 @@ pub(crate) mod mission_rules {
                 (int_or(param_at(meta, 3), 0), saved.saturating_add(killed))
             }
             ("StageWithCondition", "3") if meta.mission_group == COLLAB_SEQUEL => {
-                let count = qualifying_stage(meta, battle).map_or(0, |battle| {
+                let count = accumulated(meta, battle, |battle| {
                     activity_battle_event_count(
                         battle.extra_info,
                         battle.enemy_stats,
@@ -520,21 +527,22 @@ pub(crate) mod mission_rules {
                 (int_or(param_at(meta, 4), 0), saved.saturating_add(count))
             }
             ("StageWithCondition", "4") => {
-                let count = qualifying_stage(meta, battle)
-                    .and_then(|battle| dtnext_rules_core::battle_stats::extra_total(battle.extra_info, param_at(meta, 2)))
-                    .unwrap_or_default();
+                let count = accumulated(meta, battle, |battle| {
+                    dtnext_rules_core::battle_stats::extra_total(battle.extra_info, param_at(meta, 2))
+                        .unwrap_or_default()
+                });
                 (int_or(param_at(meta, 3), 0), saved.saturating_add(count))
             }
             _ => {
-                let clear = battle.map(|battle| (battle.stage, battle.rank));
-                let value = some_or!(EditionClears::CountRanked.progress(state, meta, saved, clear), return Ok(false));
+                let clear = battle.map(|battle| (battle.stage, battle.rank, battle.runs));
+                let value = some_or!(edition_progress(state, meta, saved, clear), return Ok(false));
                 (target_of(meta), value)
             }
         };
         if target <= 0 {
             return Ok(false);
         }
-        write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
+        set_node(state, meta, MISSION_STATE_ACTIVE, target, value)
     }
 
     fn pass_stages_and_ride(
@@ -584,10 +592,13 @@ pub(crate) mod mission_rules {
         Ok((target, value))
     }
 
-    fn qualifying_stage<'a>(
+    fn accumulated(
         meta: &MissionDef,
-        battle: Option<&'a MissionBattle<'a>>,
-    ) -> Option<&'a MissionBattle<'a>> {
-        battle.filter(|battle| rank_passed(battle.rank) && stage_clear::stage_matches(meta, battle.stage))
+        battle: Option<&MissionBattle<'_>>,
+        per_run: impl FnOnce(&MissionBattle<'_>) -> i64,
+    ) -> i64 {
+        battle
+            .filter(|battle| rank_passed(battle.rank) && stage_clear::stage_matches(meta, battle.stage))
+            .map_or(0, |battle| per_run(battle).saturating_mul(battle.runs))
     }
 }

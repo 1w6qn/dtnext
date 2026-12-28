@@ -156,26 +156,6 @@ pub fn report_fields(report: &Value) -> (String, i64, i64) {
     (battle_id, complete_state, kills)
 }
 
-pub fn battle_stats_payload(report: &Value) -> (Value, Value, i64) {
-    let stats = report
-        .get("battleData")
-        .and_then(|value| value.get("stats"));
-    let enemy_stats = stats
-        .and_then(|value| value.get("enemyStats"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let extra_info = stats
-        .and_then(|value| value.get("extraBattleInfo"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let total_heal = stats
-        .and_then(|value| value.get("totalHeal"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
-    (enemy_stats, extra_info, total_heal)
-}
-
 pub fn merge_activity_battle_stats(report: &mut Value, battle_data: Option<&Value>) {
     let outer = battle_data.and_then(|data| data.get("stats"));
     let inner = report.pointer("/battleData/stats");

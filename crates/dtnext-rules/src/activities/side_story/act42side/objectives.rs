@@ -74,10 +74,11 @@ pub(crate) mod mission_rules {
         edition: &str,
         stage: &str,
         rank: i64,
+        runs: i64,
     ) -> RuleResult {
         if !crate::act42side::stage_belongs(stage) || !matches!(rank, 2 | 3) || !unlocked(state) {
             return Ok(());
         }
-        stage_clear::ClearRule::Ranked.apply(state, pkg, edition, Some((stage, rank)))
+        stage_clear::ClearRule::Ranked.apply(state, pkg, edition, Some((stage, rank, runs)))
     }
 }

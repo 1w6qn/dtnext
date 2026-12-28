@@ -425,7 +425,7 @@ pub fn sale_settle(
     state.set_i64(&settled, day)?;
     state.set_i64(&point_prev, previous)?;
     state.set_i64(&["dnExt", ORIGINAL, id, "signInDate"], game_day_key(now))?;
-    settle_activity_medals(state, package, now, ActivityScope::Volcano)?;
+    settle_activity_medals(state, package, now, ActivityScope::MilestonePoint(id))?;
     save_market(state, id, &market)?;
     Ok(Settlement { point_prev: previous, rewards })
 }
@@ -450,26 +450,6 @@ pub fn claim(
         .milestones(content::milestones(package, id)?, "营业奖励档位不存在或消费券不足")?
         .direct(&claimed)?
         .grant_recorded(state, package, now, &path, claimed, Medals::None)
-}
-
-pub(crate) fn medal_progress(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    target: i64,
-) -> Option<(i64, i64)> {
-    let id = content::edition(package, now, true)?;
-    let current = state.get_i64(&["activity", TYPE, id, "milestone", "point"]);
-    if id == ORIGINAL {
-        current.map(|points| (points, 500_000))
-    } else {
-        let original = state.get_i64(&["activity", TYPE, ORIGINAL, "milestone", "point"]);
-        current
-            .into_iter()
-            .chain(original)
-            .max()
-            .map(|points| (points, target))
-    }
 }
 
 pub(crate) use event::mission_rules;

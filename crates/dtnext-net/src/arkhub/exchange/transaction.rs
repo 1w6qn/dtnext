@@ -54,10 +54,8 @@ async fn validate(context: &Context, offer: &Offer) -> Option<()> {
     let incoming = offer.to_creature["uniqueId"].as_u64()?;
     let (from, to) = inspect_pair(context, uid, other, outgoing, incoming).await?;
     let at = context.clock.server_time_seconds();
-    let left =
-        json!({"id": offer.id, "at": at, "incoming": to, "outgoing": outgoing, "sourceUid": other});
-    let right =
-        json!({"id": offer.id, "at": at, "incoming": from, "outgoing": incoming, "sourceUid": uid});
+    let left = json!({"id": offer.id, "at": at, "incoming": to, "outgoing": outgoing});
+    let right = json!({"id": offer.id, "at": at, "incoming": from, "outgoing": incoming});
     let (left_valid, right_valid) = tokio::join!(
         shard(context, uid, "validate", left),
         shard(context, other, "validate", right)

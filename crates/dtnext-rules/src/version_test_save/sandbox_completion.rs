@@ -58,7 +58,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
             if draft.get(&path).is_some_and(|save| !save.is_null()) {
                 continue;
             }
-            sandbox_v3::select_topic(&mut draft, &content, topic, false).map_err(rule)?;
+            sandbox_v3::select_topic(&mut draft, &content, topic, false, now).map_err(rule)?;
             let level = seed_v3_base(&mut draft, package, &content, topic, topic_data, now)?;
             let recipes: BTreeSet<_> = entries(topic_data, "CookbookData")
                 .map(|(id, _)| id)

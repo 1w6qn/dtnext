@@ -1,7 +1,6 @@
 //! Activity observations before and after ordinary battle settlement.
 
 pub mod granted {
-    use dtnext_rules_core::report::battle_stats_payload;
     use dtnext_rules_core::prelude::*;
     use super::super::SharedStage;
     use super::super::{Battle, StandardBattleFinishOutcome};
@@ -13,6 +12,29 @@ pub mod granted {
     use dtnext_rules_core::squad::squad_inst_ids;
 
     impl Battle<'_> {
+        pub(in super::super::super) fn record_medals(
+            &self,
+            state: &mut PlayerState,
+            outcome: &StandardBattleFinishOutcome,
+            runs: i64,
+        ) -> RuleResult {
+            let activities = &self.activities;
+            let stats = crate::BattleMedalStats {
+                runs,
+                is_practice: outcome.is_practice,
+                deepsea_tech: activities.deep_sea.as_ref().and_then(|setup| setup.tech.as_deref()),
+                ..crate::BattleMedalStats::from_stats(
+                    &self.stage.stage_id,
+                    outcome.complete_state,
+                    &self.report["battleData"]["stats"],
+                )
+            };
+            let medals = crate::record_battle_stats(
+                state, activities.package, activities.now, activities.started_at, &stats,
+            )?;
+            crate::system_push::enqueue_medals(state, medals.achieved)
+        }
+
         pub(in super::super::super) fn after_grant(
             &self,
             state: &mut PlayerState,
@@ -26,7 +48,9 @@ pub mod granted {
             let (report, victory_state) = (self.report, self.rank);
             let (complete_state, kills, assist_friend) =
                 (outcome.complete_state, outcome.kills, outcome.assist_friend);
-            let (enemy_stats, extra_info, total_heal) = battle_stats_payload(report);
+            let battle_stats = &report["battleData"]["stats"];
+            let enemy_stats = &battle_stats["enemyStats"];
+            let extra_info = &battle_stats["extraBattleInfo"];
             if activities.shared == SharedStage::DefaultActivity {
                 crate::activities::missions::record_default_activity_battle(state, package, mission_ctx)?;
             }
@@ -36,16 +60,17 @@ pub mod granted {
                     package,
                     started_at,
                     mission_ctx,
-                    &extra_info,
-                    &enemy_stats,
+                    extra_info,
+                    enemy_stats,
                 )?;
             }
             let granted_battle = GrantedBattle {
+                runs,
                 stage: &stage.stage_id,
                 rank: victory_state,
                 now,
                 squad: &outcome.squad,
-                stats: &report["battleData"]["stats"],
+                stats: battle_stats,
                 first_rewards: &outcome.first_rewards,
                 drop_rewards: &outcome.drop_rewards,
             };
@@ -59,7 +84,8 @@ pub mod granted {
                     now,
                     &stage.stage_id,
                     complete_state,
-                    &report["battleData"]["stats"],
+                    battle_stats,
+                    runs,
                 )?;
             }
             if let Some(id) = activities.act27_id {
@@ -68,10 +94,11 @@ pub mod granted {
                     package,
                     id,
                     &crate::activities::missions::Act27sideBattle {
+                        runs,
                         stage: &stage.stage_id,
                         rank: victory_state,
-                        enemy_stats: &enemy_stats,
-                        extra_info: &extra_info,
+                        enemy_stats,
+                        extra_info,
                     },
                 )?;
             }
@@ -88,8 +115,8 @@ pub mod granted {
                         stage: &stage.stage_id,
                         rank: complete_state,
                         first_clear: outcome.first_clear,
-                        enemy_stats: &enemy_stats,
-                        extra_info: &extra_info,
+                        enemy_stats,
+                        extra_info,
                     },
                 )?;
             }
@@ -101,15 +128,15 @@ pub mod granted {
                     &crate::activities::missions::SiracusanoBattle {
                         stage: &stage.stage_id,
                         rank: victory_state,
-                        enemy_stats: &enemy_stats,
-                        extra_info: &extra_info,
-                        char_stats: &report["battleData"]["stats"]["charStats"],
+                        enemy_stats,
+                        extra_info,
+                        char_stats: &battle_stats["charStats"],
                         squad: &outcome.squad,
                     },
                 )?;
                 settle_activity_medals(state, package, started_at, ActivityScope::Siracusano)?;
             }
-            crate::activities::missions::record_lone_trail_battle(state, package, started_at, &stage.stage_id, victory_state)?;
+            crate::activities::missions::record_lone_trail_battle(state, package, started_at, &stage.stage_id, victory_state, runs)?;
             if crate::act29side::stage_belongs(&stage.stage_id) {
                 crate::activities::missions::record_act29side_battle(
                     state,
@@ -117,23 +144,25 @@ pub mod granted {
                     started_at,
                     &stage.stage_id,
                     victory_state,
-                    &extra_info,
+                    extra_info,
+                    runs,
                 )?;
             }
-            crate::activities::missions::record_informant_battle(state, package, started_at, &stage.stage_id, victory_state)?;
-            StageMissionActivity::Firework.record_battle(state, package, started_at, &stage.stage_id, victory_state)?;
+            crate::activities::missions::record_informant_battle(state, package, started_at, &stage.stage_id, victory_state, runs)?;
+            StageMissionActivity::record_battle(state, package, started_at, &stage.stage_id, victory_state, runs)?;
             if crate::act11d0::stage_belongs(&stage.stage_id) {
                 crate::activities::missions::record_wolumonde_battle(
                     state,
                     package,
                     started_at,
                     &crate::activities::missions::WolumondeBattle {
+                        runs,
                         stage: &stage.stage_id,
                         rank: complete_state,
                         kills,
                         squad_size: squad_inst_ids(&outcome.squad).len() + usize::from(assist_friend),
-                        enemy_stats: &enemy_stats,
-                        extra_info: &extra_info,
+                        enemy_stats,
+                        extra_info,
                     },
                 )?;
             }
@@ -147,35 +176,18 @@ pub mod granted {
                     },
                 )?;
             }
-            let medal_outcome = crate::medal_progress::record_battle_stats(
-                state,
-                package,
-                now,
-                started_at,
-                &crate::medal_progress::BattleMedalStats {
-                    stage_id: &stage.stage_id,
-                    complete_state,
-                    enemy_stats: &enemy_stats,
-                    char_stats: &report["battleData"]["stats"]["charStats"],
-                    extra_info: &extra_info,
-                    total_heal,
-                    deepsea_tech: activities
-                        .deep_sea
-                        .as_ref()
-                        .and_then(|setup| setup.tech.as_deref()),
-                },
-            )?;
-            outcome.medals = medal_outcome.achieved;
+            self.record_medals(state, outcome, runs)?;
             if rank_passed(complete_state) {
-                if stage.zone_id == year5::ZONE_ID {
-                    outcome.fifth_anniv_settled = crate::fifth_anniv::on_battle_clear(
-                        state,
-                        package,
-                        now,
-                        &stage.stage_id,
-                        complete_state,
-                        &outcome.squad,
-                    )?;
+                match stage.zone_id.as_str() {
+                    year5::ZONE_ID => {
+                        outcome.fifth_anniv_settled = crate::fifth_anniv::on_battle_clear(
+                            state, package, &granted_battle,
+                        )?;
+                    }
+                    "main_8" => crate::combat::special_story::refresh(
+                        state, package, now, Some(&stage.zone_id), Some(&granted_battle),
+                    )?,
+                    _ => {}
                 }
             }
             Ok(())
@@ -204,7 +216,6 @@ pub mod granted {
 }
 
 pub mod progress {
-    use dtnext_rules_core::report::battle_stats_payload;
     use dtnext_rules_core::prelude::*;
     use serde::Deserialize;
     use super::super::super::FAIL_STATE;
@@ -213,19 +224,18 @@ pub mod progress {
         crystal_arrow, obsidian, volcano, Battle, BattleStage, ObsidianEdition,
         StandardBattleFinishOutcome,
     };
-    use crate::activities::missions::StageMissionActivity;
     use crate::activities::shared::medals::ActivityScope;
     use crate::medal_progress::settle_activity_medals;
     use crate::act20side;
     use crate::act32side;
     use crate::act46side::battle as snow_mountain;
-    use crate::activity_checkin::year5;
 
     impl Battle<'_> {
         pub(in super::super::super) fn record_encounters(
             &self,
             state: &mut PlayerState,
             outcome: &mut StandardBattleFinishOutcome,
+            runs: i64,
         ) -> RuleResult {
             let activities = &self.activities;
             let (package, started_at, now) = (activities.package, activities.started_at, activities.now);
@@ -242,10 +252,10 @@ pub mod progress {
                 )?;
             }
             if activities.act24_id == Some(crate::act24side::COLLAB_SEQUEL) {
-                crate::act24side::record_encounters(state, package, &report["battleData"]["stats"])?;
+                crate::act24side::record_encounters(state, package, &report["battleData"]["stats"], runs)?;
             }
             if act20side::stage_belongs(&stage.stage_id) && act20side::active_id(package, started_at).is_some() {
-                let (_, extra_info, _) = battle_stats_payload(report);
+                let extra_info = &report["battleData"]["stats"]["extraBattleInfo"];
                 let accessories =
                     Vec::<String>::deserialize(&pending["cartParts"]).unwrap_or_default();
                 crate::activities::missions::record_act20side_battle(
@@ -256,8 +266,8 @@ pub mod progress {
                         stage_id: &stage.stage_id,
                         stars: complete_state,
                         kills,
-                        clears: i64::from(rank_passed(complete_state)),
-                        extra_info: &extra_info,
+                        clears: if rank_passed(complete_state) { runs } else { 0 },
+                        extra_info,
                         accessories: &accessories,
                     },
                 )?;
@@ -274,7 +284,7 @@ pub mod progress {
             if activities.kind == BattleStage::ArkOdc {
                 crate::arkodc::record_campaign(state, package, &stage.stage_id, started_at, kills)?;
             }
-            crate::mission::on_act3d0_enemy_kills(state, package, now, kills)?;
+            crate::mission::on_act3d0_enemy_kills(state, package, now, kills.saturating_mul(runs))?;
             if let Some(entry) = activities
                 .obsidian_entry
                 .filter(|entry| entry.edition == ObsidianEdition::Original)
@@ -289,24 +299,18 @@ pub mod progress {
                     package,
                     now,
                     &stage.stage_id,
-                    i64::from(rank_passed(complete_state)),
+                    if rank_passed(complete_state) { runs } else { 0 },
                     entry.ticket_cost - refund,
                 )?;
             }
             Ok(())
         }
 
-        pub(in super::super::super) fn failure_refund(&self, full_refund: bool, charged: i64, deferred: bool) -> i64 {
-            let trial = self.activities.interlock.is_some();
-            let base = self.stage.ap_fail_return;
-            if full_refund && !trial {
+        pub(in super::super::super) fn failure_refund(&self, full_refund: bool, charged: i64) -> i64 {
+            if full_refund && self.activities.interlock.is_none() {
                 charged
-            } else if deferred || self.stage.zone_id == year5::ZONE_ID || self.activities.mainss() || trial {
-                self.activities
-                    .pending.field_i64("apFailReturn")
-                    .unwrap_or(base)
             } else {
-                base
+                self.activities.pending.field_i64("apFailReturn").unwrap_or(self.stage.ap_fail_return)
             }
         }
 
@@ -363,6 +367,7 @@ pub mod progress {
             state: &mut PlayerState,
             outcome: &mut StandardBattleFinishOutcome,
             state_before: i64,
+            runs: i64,
         ) -> RuleResult {
             let activities = &self.activities;
             let (package, started_at, now) = (activities.package, activities.started_at, activities.now);
@@ -404,6 +409,7 @@ pub mod progress {
                         started_at,
                         &stage.stage_id,
                         complete_state,
+                        runs,
                     )?;
                     crate::act19side::hidden::record_battle(
                         state,
@@ -420,18 +426,11 @@ pub mod progress {
                     crate::act29side::on_battle_clear(state, package, now, &stage.stage_id, state_before)?;
                 if activities.kind == BattleStage::Act32Side {
                     outcome.trap_unlocks =
-                        crystal_arrow::record_clear(state, package, &stage.stage_id, started_at, complete_state)?;
+                        crystal_arrow::record_clear(state, package, &stage.stage_id, started_at, complete_state, runs)?;
                 }
                 if snow_mountain::stage_belongs(&stage.stage_id) {
                     outcome.snow_trap_unlocks =
                         snow_mountain::record_trap_clear(state, package, started_at, &stage.stage_id)?;
-                    StageMissionActivity::Rebuild.record_battle(
-                        state,
-                        package,
-                        started_at,
-                        &stage.stage_id,
-                        complete_state,
-                    )?;
                 }
             }
             if activities.kind == BattleStage::Act36Side {
@@ -441,6 +440,7 @@ pub mod progress {
                     started_at,
                     &stage.stage_id,
                     complete_state,
+                    runs,
                 )?;
             }
             self.record_dossoles(state, outcome)?;
@@ -481,7 +481,9 @@ pub mod progress {
             }
             outcome.mainss |= crate::mainss::on_clear(state, package, &stage.stage_id, started_at, now)?;
             if activities.mainss_activity == Some("act4mainss") {
-                crate::mainline_clue::record_battle(state, package, &stage.stage_id, self.report)?;
+                crate::mainline_clue::record_battle(
+                    state, package, &stage.stage_id, self.report, outcome.complete_times_delta,
+                )?;
             }
             Ok(())
         }
@@ -529,6 +531,7 @@ pub mod progress {
                     started_at,
                     &stage.stage_id,
                     victory_state,
+                    outcome.complete_times_delta,
                 )?;
             } else if main_entry {
                 crate::activities::missions::refresh_act45side_missions(state, package, now)?;

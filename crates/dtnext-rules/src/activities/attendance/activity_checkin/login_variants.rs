@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use super::{
-    activity_state, activity_window, checkin_window, detail, flat_expiries, game_day_key, granted_json,
+    activity_state, checkin_window, detail, flat_expiries, game_day_key, granted_json,
     json_reward, orundum_receipt, require_dyn_act_config, require_type,
     response_field, rewards_from_record, write_activity, Event, HISTORY,
 };
@@ -191,7 +191,7 @@ impl Login {
 
 pub(super) fn refresh_login(state: &mut PlayerState, event: Event<'_>, login: Login) -> RuleResult {
     if let Login::Unique = login {
-        activity_window(event.package, event.id, event.now)?;
+        checkin_window(event.package, event.id, event.now)?;
     }
     let path = ["activity", login.family(), event.id, "reward"];
     if !state.contains(&path) {

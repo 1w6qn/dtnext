@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared};
+use dtnext_rules_core::equipment;
 use dtnext_rules_core::tables::{RLV2_TABLE, SANDBOX_TABLE};
+use crate::mission_progress::operator_profiles;
 use crate::story_review;
 
 const TRIGGER_ENUM: &str = "enum__Torappu_StoryData_Trigger_TriggerType";
@@ -33,12 +35,13 @@ impl Capabilities {
         let mut advanced_module = false;
         let mut upgraded_module = false;
         if let Some(roster) = state.object_rows(&["troop", "chars"]) {
-            for (_, operator) in roster {
-                let Some(equipment) = operator.member("equip") else { continue };
-                for (id, owned) in equipment.entries() {
-                    let (Some(level), Some(row)) = (owned.get_i64("level"),
-                        package.equipment(id)) else { continue; };
-                    if level < 1 || owned.get_i64("hide") != Some(0) || owned.get_i64("locked") != Some(0)
+            for profile in roster.flat_map(|(_, operator)| operator_profiles(operator)) {
+                let Some(entries) = profile.data.member("equip") else { continue };
+                for (id, owned) in entries.entries() {
+                    let Some(level) = owned.get_i64("level") else { continue; };
+                    let Some((info, row)) = equipment::lookup(package, id) else { continue; };
+                    if level < 1 || info.char_id != profile.base_id.as_ref() || info.template_id != profile.id()
+                        || !equipment::selectable(&owned.to_value())
                         || row.bool("IsSpecialEquip") == Some(true)
                         || row.enum_name("Type", "enum__Torappu_UniEquipType")
                             != Some("ADVANCED")

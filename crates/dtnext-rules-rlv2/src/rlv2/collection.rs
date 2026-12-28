@@ -56,12 +56,10 @@ pub(super) fn gain_item(
     now: i64,
     kind: &str,
 ) -> RuleResult {
-    if super::current_theme(state).as_deref() == Some("rogue_4") {
-        match kind {
-            "RELIC" => super::run_counter_add(state, &["gainedRelics"], 1),
-            "ACTIVE_TOOL" => super::run_counter_add(state, &["activeTools"], 1),
-            _ => {}
-        }
+    match kind {
+        "RELIC" => super::run_counter_add(state, &["gainedRelics"], 1),
+        "ACTIVE_TOOL" => super::run_counter_add(state, &["activeTools"], 1),
+        _ => {}
     }
     record(state, pkg, now, &[("Rlv2GainItem", kind, 1)])
 }
@@ -78,14 +76,68 @@ pub(super) fn visit_node(
     Ok(())
 }
 
-pub(super) fn pass_zone(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
-    if super::current_theme(state).as_deref() == Some("rogue_4") {
-        if let Some(zone) = state.get_i64(&["rlv2", "current", "player", "cursor", "zone"]) {
-            let id = state.get(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"]);
-            if id.as_ref().and_then(Value::as_str) == Some("zone_3") {
-                super::run_counter_add(state, &["sarkaz", "passedZone3"], 1);
-            }
+pub(super) fn gain_experience(state: &mut PlayerState, gained: i64, levels: i64, hope: i64) {
+    if gained > 0 {
+        super::run_counter_add(state, &["expEarned"], gained);
+    }
+    if levels > 0 {
+        super::run_counter_add(state, &["levelUps"], levels);
+    }
+    gain_hope(state, hope);
+}
+
+pub(super) fn gain_hope(state: &mut PlayerState, amount: i64) {
+    if amount > 0 {
+        super::run_counter_add(state, &["hopeGained"], amount);
+    }
+}
+
+// 战斗伤害已由战报归档，这里只接收实际扣掉的目标生命。
+pub(super) fn nonbattle_hp_loss(state: &mut PlayerState, theme: &str, lost: i64) {
+    if lost <= 0 {
+        return;
+    }
+    if theme == "rogue_2" {
+        super::rogue_2_archive::lose_hp(state, lost);
+    } else {
+        super::run_counter_add(state, &["nonBattleHpLost"], lost);
+    }
+}
+
+pub(super) fn record_zone3_roster(
+    state: &mut PlayerState, pkg: &Package, current: &Value, zone: i64,
+) -> RuleResult {
+    if current["map"]["zones"][zone.to_string()]["id"] != "zone_3" {
+        return Ok(());
+    }
+    let mut positions = [0; 2];
+    for ch in current["troop"]["chars"].object_values() {
+        if ch["type"].as_str() == Some(super::mercenary::STATE) {
+            continue;
         }
+        let position = super::common::member_form_id(ch)
+            .and_then(|id| pkg.character_or_patch(id))
+            .and_then(|row| row.i64("Position"));
+        match position {
+            Some(1) => positions[0] += 1,
+            Some(2) => positions[1] += 1,
+            _ => {}
+        }
+    }
+    if positions.into_iter().any(|n| n >= 6) {
+        ext_set_i64(state, &["rlv2", "run", "zone3Qualified"], 1)?;
+    }
+    Ok(())
+}
+
+pub(super) fn pass_zone(
+    state: &mut PlayerState, pkg: &crate::Context<'_>, current: &Value, zone: i64, now: i64,
+) -> RuleResult {
+    if matches!(current["game"]["theme"].as_str(), Some("rogue_3" | "rogue_4")) {
+        record_zone3_roster(state, pkg, current, zone)?;
+    }
+    if let Some(id) = current["map"]["zones"][zone.to_string()]["id"].as_str() {
+        super::run_counter_add(state, &["clearedZones", id], 1);
     }
     record(state, pkg, now, &[("Rlv2PassZone", "", 1)])
 }
@@ -105,11 +157,19 @@ pub(super) fn battle_finished(
     let chars: BTreeSet<_> = snapshot["squadChars"].array_items()
         .filter_map(|member| member["charId"].as_str())
         .collect();
-    if victory && super::current_theme(state).as_deref() == Some("rogue_4")
-        && (chars.contains("char_4151_tinman")
-            || outcome.deployments.contains_key("char_4151_tinman"))
-    {
-        super::run_counter_add(state, &["sarkaz", "tinmanWins"], 1);
+    if victory {
+        let theme = super::current_theme(state);
+        let defs = dtnext_rules_core::medal::medal_defs(pkg, now);
+        let with_required_char = defs.rows.iter().any(|def| {
+            def.template == "Rlv2FinishBattleWithSpecChar"
+                && def.params.first() == theme.as_ref()
+                && def.params.iter().skip(1).take(2).any(|id| {
+                    chars.contains(id.as_str()) || outcome.deployments.contains_key(id.as_str())
+                })
+        });
+        if with_required_char {
+            super::run_counter_add(state, &["specCharWins"], 1);
+        }
     }
     let squad: Vec<_> = chars
         .into_iter()

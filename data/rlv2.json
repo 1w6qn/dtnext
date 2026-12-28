@@ -883,7 +883,7 @@
         "fight_9": 1,
         "fight_13": 1,
         "fight_22": 1,
-        "legacy_38_c": 1,
+        "legacy_38": 1,
         "legacy_69": 1,
         "legacy_134": 1,
         "legacy_137": 1,
@@ -892,11 +892,52 @@
         "res_12": 1,
         "res_13": 1
       },
+      "alchemy_pools": {
+        "ordinary": [
+          "legacy_15", "legacy_16", "legacy_21", "legacy_143", "res_4", "res_11",
+          "res_13", "legacy_59", "legacy_62", "legacy_66", "legacy_68", "legacy_71",
+          "legacy_74", "legacy_77", "legacy_80", "legacy_83", "legacy_86", "legacy_89",
+          "legacy_90", "legacy_95", "legacy_96", "legacy_134", "legacy_177", "legacy_178",
+          "fight_17", "legacy_157", "legacy_159", "legacy_166", "fight_6", "fight_12",
+          "fight_14", "fight_18", "res_3", "res_12", "res_14", "res_15",
+          "fight_19", "explore_10"
+        ],
+        "advanced": [
+          "legacy_9", "legacy_10", "legacy_11", "legacy_17", "legacy_18", "legacy_34",
+          "legacy_39", "legacy_176", "legacy_183", "legacy_20", "res_5", "legacy_60",
+          "legacy_63", "legacy_65", "legacy_69", "legacy_72", "legacy_75", "legacy_78",
+          "legacy_81", "legacy_84", "legacy_87", "legacy_88", "legacy_91", "legacy_92",
+          "legacy_128", "legacy_131", "legacy_135", "legacy_137", "legacy_140", "legacy_155",
+          "legacy_158", "legacy_167", "legacy_172", "legacy_179", "legacy_181", "legacy_182",
+          "book_1", "book_2", "book_3", "book_4", "legacy_163", "legacy_174",
+          "fight_1", "fight_11", "fight_15", "res_7", "res_16", "legacy_188",
+          "fight_5", "fight_16", "legacy_152", "fight_30"
+        ],
+        "rare": [
+          "legacy_12", "legacy_13", "legacy_37", "legacy_40", "legacy_22", "legacy_173",
+          "explore_4", "legacy_19", "legacy_24", "legacy_25", "res_8", "res_10",
+          "legacy_61", "legacy_93", "legacy_129", "legacy_132", "legacy_133", "legacy_136",
+          "legacy_138", "legacy_141", "legacy_147", "legacy_151", "legacy_156", "legacy_170",
+          "legacy_180", "legacy_186", "legacy_165", "hand_1", "hand_2", "hand_3",
+          "hand_4", "hand_5", "hand_6", "legacy_53", "legacy_54", "legacy_55",
+          "legacy_154", "legacy_175", "fight_21", "res_6", "legacy_169", "legacy_149",
+          "hand_7", "fight_24", "fight_26", "legacy_190"
+        ],
+        "ssr": [
+          "legacy_14", "legacy_38", "legacy_41", "legacy_23", "legacy_26", "legacy_64",
+          "legacy_67", "legacy_70", "legacy_73", "legacy_76", "legacy_79", "legacy_82",
+          "legacy_85", "legacy_94", "legacy_130", "legacy_142", "legacy_144", "legacy_145",
+          "legacy_148", "legacy_160", "legacy_168", "fight_3", "fight_13", "legacy_146",
+          "fight_4", "fight_9", "fight_10", "fight_22", "fight_2", "fight_20",
+          "explore_1", "legacy_153", "fight_25", "legacy_189", "fight_27"
+        ]
+      },
       "alchemy_relics": {
         "ordinary": {
           "fight_18": 1,
           "legacy_83": 1
         },
+        "advanced": {},
         "rare": {
           "explore_4": 1,
           "fight_26": 1,
@@ -1048,11 +1089,7 @@
       "rogue_4_base_limit": 12,
       "rogue_4_upgraded_limit": 20,
       "rogue_4_fee_cap": 12,
-      "rogue_4_upgraded_fee_cap": 7,
-      "rogue_1_reward_items": {
-        "bank_reward_2": "rogue_1_relic_r13",
-        "bank_reward_4": "rogue_1_relic_q28"
-      }
+      "rogue_4_upgraded_fee_cap": 7
     },
     "rogue_6.localDifficultyWeatherByPhase": {
       "early": [
@@ -7221,6 +7258,36 @@
       "scene_ro3_chest_1": [
         "choice_leave"
       ],
+      "scene_ro3_ent1_enter": [
+        "choice_ro3_ent1_1",
+        "choice_ro3_ent1_2"
+      ],
+      "scene_ro3_ent1_1": [
+        "choice_ro3_ent1_5"
+      ],
+      "scene_ro3_ent1_2": [
+        "choice_ro3_ent1_6"
+      ],
+      "scene_ro3_ent1_3": [
+        "choice_ro3_ent1_7"
+      ],
+      "scene_ro3_ent1_4": [
+        "choice_ro3_ent1_8"
+      ],
+      "scene_ro3_ent1_5": [
+        "choice_ro3_ent1_9",
+        "choice_ro3_ent1_10"
+      ],
+      "scene_ro3_ent1_6": [
+        "choice_ro3_ent1_4",
+        "choice_ro3_ent1_3"
+      ],
+      "scene_ro3_ent1_7": [
+        "choice_leave"
+      ],
+      "scene_ro3_ent1_8": [
+        "choice_ro3_ent1_11"
+      ],
       "scene_ro3_ex1_enter": [
         "choice_ro3_ex1_1",
         "choice_ro3_ex1_2"
@@ -7259,6 +7326,24 @@
       ],
       "scene_ro3_ex3_enter": [
         "choice_ro3_ex3_1"
+      ],
+      "scene_ro3_pick1_enter": [
+        "choice_ro3_pick1_1",
+        "choice_ro3_pick1_3",
+        "choice_ro3_pick1_4",
+        "choice_ro3_pick1_2"
+      ],
+      "scene_ro3_pick1_1": [
+        "choice_leave"
+      ],
+      "scene_ro3_pick1_2": [
+        "choice_leave"
+      ],
+      "scene_ro3_pick1_3": [
+        "choice_leave"
+      ],
+      "scene_ro3_pick1_4": [
+        "choice_leave"
       ],
       "scene_ro3_sacrifice1_1": [
         "choice_ro3_sacrifice1_2",

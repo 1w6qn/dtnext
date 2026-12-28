@@ -67,10 +67,7 @@ pub(crate) fn extra_recruit_slots(slots: &[RoomSlot]) -> i64 {
 }
 
 pub fn extra_recruit_slots_from_state(state: &mut PlayerState) -> i64 {
-    let Some(rows) = state.object_rows(&["building", "roomSlots"]) else { return 0 };
-    rows.filter(|(_, row)| row.get_str("roomId").as_deref() == Some("HIRE"))
-        .filter_map(|(_, row)| row.get_i64("level"))
-        .fold(0, i64::max)
+    crate::construction::highest_level(state, "HIRE")
 }
 
 /// 「每有 N 名…」的步长：N 既可能是富文本标签，也可能是纯数字（官方中枢技能用纯数字）。
@@ -200,7 +197,24 @@ fn for_each_producer<'a>(
         for inst in &slot.members {
             let buffs = some_or!(active.get(inst), continue);
             let ap = read_building_ap(state, &inst.to_string()).unwrap_or(MAX_AP as f64);
-            let points = produce_for_room(buffs, &ctx, Some(ap), dorm);
+            let mut points = produce_for_room(buffs, &ctx, Some(ap), dorm);
+            if let Some(package) = package.filter(|_| {
+                buffs.iter().any(|buff| buff.family().is("control_prod_tra_spd"))
+            }) {
+                let power_staff = slots.iter()
+                    .filter(|slot| slot.room_type == "POWER")
+                    .flat_map(|slot| &slot.members)
+                    .filter_map(|inst| {
+                        let id = state.get_str(&["troop", "chars", &inst.to_string(), "charId"])?;
+                        Some((*inst, id))
+                    })
+                    .collect();
+                let power = crate::room_speed::power_room_count(slots, active, &power_staff, package);
+                let count = |room: &str| slots.iter().filter(|slot| slot.room_type == room).count() as i64;
+                // 两个产出公式只写在 cc.bd_wang_1 和 cc.bd_wang_2 的术语说明中。
+                points.insert("bd_wang_1".to_owned(), count("TRADING") + power);
+                points.insert("bd_wang_2".to_owned(), count("MANUFACTURE"));
+            }
             visit(slot, buffs, points);
         }
     }
@@ -247,8 +261,11 @@ pub(crate) fn production_ceiling<'a>(
         return None;
     }
     crate::accrue::building_clock(state)?;
-    // 缺失 roomId 的槽位在心情投影中仍可能计入设施等级。
-    if slots.len() != state.object_len(&["building", "roomSlots"])? {
+    // 心情投影还会保留缺失 roomId 的已建成槽位。
+    let completed = state.object_rows(&["building", "roomSlots"])?
+        .filter(|(_, row)| crate::construction::completed_level(*row).is_some_and(|level| level > 0))
+        .count();
+    if slots.len() != completed {
         return None;
     }
     let mut original_home = BTreeMap::new();
@@ -322,7 +339,7 @@ pub(crate) fn production_ceiling<'a>(
             } {
                 continue;
             }
-            let buffs = operator.buffs(package, room, false, true);
+            let buffs = operator.buffs(package, room, false);
             if !buffs.is_empty() {
                 let old = original_home.get(&inst).copied();
                 let final_home = assigned_home.get(&inst).copied();
@@ -817,16 +834,16 @@ fn active_from_state(
     package: &Package,
     slots: &[RoomSlot],
 ) -> HashMap<i64, Vec<ActiveBuff>> {
-    let highest_per_slot = crate::accrue::building_clock(state).is_some();
+    let elapsed_clock_active = crate::accrue::building_clock(state).is_some();
     let mut active = HashMap::new();
     for RoomSlot { room_type: room, members, .. } in slots {
         for inst in members {
             let key = inst.to_string();
             let Some(operator) = Operator::read(state, &key) else { continue };
-            let dispersed = highest_per_slot
+            let dispersed = elapsed_clock_active
                 && room != "DORMITORY"
                 && read_building_ap(state, &key).unwrap_or(MAX_AP as f64) <= 0.0;
-            active.insert(*inst, operator.buffs(package, room, dispersed, highest_per_slot));
+            active.insert(*inst, operator.buffs(package, room, dispersed));
         }
     }
     active

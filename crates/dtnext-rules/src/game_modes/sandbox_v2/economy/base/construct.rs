@@ -66,7 +66,7 @@ fn record_achievements(ctx: &mut Context<'_>, stage: &Value, kind: &str) {
     let buildings = || values(&stage["building"]).filter(|building| health(building) > 0);
     if kind == "HOME_OUTPOST" {
         record(ctx, "achieve_2_7", buildings().count() as i64, 20);
-    } else if kind == "HOME_PORTABLE_RIFT" {
+    } else if matches!(kind, "HOME_PORTABLE" | "HOME_PORTABLE_RIFT") {
         record(ctx, "achieve_2_6", buildings().count() as i64, 20);
     } else if kind == "HOME" {
         let mut farms = 0;

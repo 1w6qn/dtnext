@@ -22,7 +22,7 @@ impl Roster {
             let operator = Operator::read(state, &key)?;
             let mut possible = TradeOrderTraits::default();
             let mut roles = 0_u8;
-            for buff in operator.buffs(package, "TRADING", false, true) {
+            for buff in operator.buffs(package, "TRADING", false) {
                 possible.apply_gain_buff(&buff);
                 possible.law |= buff.buff_id.starts_with("trade_ord_law");
                 let b = buff.buff_id.as_str();

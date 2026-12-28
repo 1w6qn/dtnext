@@ -4,9 +4,7 @@ use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::activity::MAIN_ENTRY;
 pub(crate) use dtnext_rules_core::activity::main_entry_cleared as unlocked;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::retro;
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory;
 use crate::act9d0::{detail, refresh_news, TYPE};
 
 pub(crate) use dtnext_rules_core::activity::act13d5::{ORIGINAL, RERUN, edition_at};
@@ -17,22 +15,6 @@ const RETRO: &str = "permanent_sidestory_6_Maria_Nearl";
 
 pub(crate) fn is_edition(id: &str) -> bool {
     matches!(id, ORIGINAL | RERUN)
-}
-
-fn favor_chars(detail: Record<'_>, now: i64) -> RuleResult<Vec<&str>> {
-    if detail
-        .list("FavorUpList")
-        .is_some_and(|entries| !entries.is_empty())
-    {
-        return crate::activities::shared::stages::favor_chars(detail, now);
-    }
-    // 两期客户端表均未列出信赖名单，按当期公告补充加成干员。
-    Ok(vec![
-        "char_265_sophia",
-        "char_423_blemsh",
-        "char_346_aosta",
-        "char_381_bubble",
-    ])
 }
 
 fn refresh_state(
@@ -57,7 +39,7 @@ fn refresh_state(
     }
     state.set_i64(&coin_path, coin)?;
     let active_favor = if edition_at(package, now, false) == Some(id) {
-        favor_chars(detail, now)?
+        crate::activities::shared::favor::roster(id, detail, now)?
     } else {
         Vec::new()
     };
@@ -99,36 +81,9 @@ pub(crate) fn on_stage_clear(
     Ok(())
 }
 
-pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    if !stage.starts_with("act13d5_") {
-        return None;
-    }
-    let stage = package.stage(stage)?;
-    if let Some(id) = edition_at(package, now, false) {
-        let zone = stage.str("ZoneId")?.rsplit_once('_')?.1;
-        let zone = package.zone_valid_info(&format!("{id}_{zone}"))?;
-        return Some((zone.i64("StartTs")?..=zone.i64("EndTs")?).contains(&now));
-    }
-    Some(retro_stage(package, stage.str("StageId")?, now))
-}
-
-pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    stage.starts_with("act13d5_")
-        && edition_at(package, now, false).is_none()
-        && package.retro_stage(stage).is_some()
-        && sidestory::archive_open(package, RETRO, now)
-}
-
-pub(crate) fn player_stage_open(
-    state: &mut PlayerState,
-    package: &Package,
-    stage: &str,
-    now: i64,
-) -> bool {
-    !stage.starts_with("act13d5_")
-        || (unlocked(state)
-            && (!retro_stage(package, stage, now)
-                || retro::block_open(state, RETRO)))
+crate::activities::shared::sidestory::story_stages! {
+    "act13d5_", RETRO;
+    active: |pkg, now| edition_at(pkg, now, false),
 }
 
 crate::activities::shared::currency::edition_shops! {
@@ -144,19 +99,6 @@ pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
     if let Some(token) = crate::act9d0::token(round.package, id) {
         drops.append_coin_drops(round, id, token, "ACTIVITY_ITEM");
     }
-}
-
-pub(crate) fn battle_favor<'a>(
-    package: Option<&'a Package>,
-    now: i64,
-    stage: &str,
-) -> RuleResult<Vec<&'a str>> {
-    if !stage.starts_with("act13d5_") {
-        return Ok(Vec::new());
-    }
-    let package = some_or!(package, return Ok(Vec::new()));
-    let id = some_or!(edition_at(package, now, false), return Ok(Vec::new()));
-    favor_chars(detail(package, id).or_internal("玛莉娅·临光活动配置缺失")?, now)
 }
 
 pub(crate) mod mission_rules {
@@ -200,11 +142,11 @@ pub(crate) mod mission_rules {
         let saved = saved_value(state, meta);
         let value = if meta.template == "EnemyKill" && param_at(meta, 0) == "0" {
             let matching = battle.filter(|ctx| stage_clear::stage_matches(meta, &ctx.stage_id));
-            saved.saturating_add(matching.map_or(0, |ctx| ctx.kills))
+            saved.saturating_add(matching.map_or(0, |ctx| ctx.total_kills()))
         } else {
-            let clear = battle.map(|ctx| (ctx.stage_id.as_str(), ctx.complete_state));
-            some_or!(EditionClears::CountRanked.progress(state, meta, saved, clear), return Ok(false))
+            let clear = battle.map(|ctx| (ctx.stage_id.as_str(), ctx.complete_state, ctx.runs()));
+            some_or!(edition_progress(state, meta, saved, clear), return Ok(false))
         };
-        write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value.max(0))
+        set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)
     }
 }

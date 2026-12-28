@@ -20,11 +20,11 @@ pub(super) fn assess(ctx: &mut Context<'_>, day: i64) -> Result<()> {
     let food = number(&week["food"]);
     let building = building_points(ctx);
     let base = number(&ctx.save["base"]["baseLv"]);
-    let score_factor = ctx.data["baseUpdate"].array_items()
+    let ratio = ctx.data["baseUpdate"].array_items()
         .find(|entry| number(&entry["baseLevel"]) == base)
-        .map(|entry| &entry["scoreFactor"]);
-    let ratio = score_factor.and_then(Value::as_str).unwrap_or("1");
-    let factor = ratio.parse::<f64>().unwrap_or(1.0);
+        .and_then(|entry| entry["scoreFactor"].as_str())
+        .context("缺少驻地等级对应的繁荣分数倍率")?;
+    let factor = ratio.parse::<f64>().context("繁荣分数倍率无效")?;
     let raids = week["enemyRush"].as_object().cloned().unwrap_or_default();
     let raid_points = raids
         .values()
@@ -47,8 +47,7 @@ pub(super) fn assess(ctx: &mut Context<'_>, day: i64) -> Result<()> {
         let threshold = ctx.data["gameConst"].config_positive("techProgressScore")?;
         let bank = number(&ctx.save["tech"]["token"]);
         let spent = ctx.technology_cost(ctx.save["tech"]["unlock"].array_items().filter_map(Value::as_str))?;
-        let nodes = ctx.data["developmentData"].as_object().context("缺少生息演算科技树")?;
-        let total_cost = ctx.technology_cost(nodes.keys().map(String::as_str))?;
+        let total_cost = ctx.data["developmentConst"].config_positive("techPointsTotal")?;
         let room = total_cost.saturating_sub(bank).saturating_sub(spent).max(0);
         let credit = cent
             .saturating_add(score)

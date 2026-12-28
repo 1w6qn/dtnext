@@ -3,7 +3,7 @@
 use crate::{Catalog, End, FPS, Plan, Stage, read_file};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path};
+use std::path::Path;
 
 pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<Value> {
     let obs = &plan.observation;
@@ -37,30 +37,16 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
     let bytes = read_file(path, 20 * 1024 * 1024)?;
     let v: Value =
         dtnext_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))?;
-    let mut entries = BTreeMap::new();
-    for (instance, ch) in v
-        .pointer("/troop/chars")
-        .and_then(Value::as_object)
-        .context("演习需带实例号的本机存档快照")?
-    {
-        ensure!(
-            entries
-                .insert(
-                    ch["charId"].as_str().context("缺少干员标识")?,
-                    (instance, ch)
-                )
-                .is_none(),
-            "干员实例不唯一"
-        );
-    }
+    let entries = crate::roster::owned_operators(&c.pkg, &v)?;
     let mut actions = Vec::new();
     let mut squad = Vec::new();
     for action in plan.deployments() {
         let id = &action.operator;
-        let (instance, ch) = entries
+        let owned = entries
             .get(id.as_str())
             .with_context(|| format!("存档未持有 {id}"))?;
-        let inst_id = instance.parse::<u32>().context("干员实例号无效")?;
+        let ch = owned.character;
+        let inst_id = owned.instance.parse::<u32>().context("干员实例号无效")?;
         let m = &s.operator(id)?.member;
         let potential = m.potential_rank.context("缺少自有潜能，不能向游戏提交")?;
         ensure!(
@@ -70,15 +56,16 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
                 && ch["evolvePhase"] == m.phase,
             "干员 {id} 练度已变化"
         );
-        let points = crate::roster::favor_points(ch)?.context("缺少干员信赖")?;
+        let points = owned.favor_points.context("缺少干员信赖")?;
         ensure!(m.favor_points == Some(points), "干员 {id} 信赖已变化");
         let (percent, phase) = crate::roster::favor(&c.pkg, points)?;
         let (slot, skill, rank) = if let Some(slot) = m.skill {
             let index = usize::from(slot.checked_sub(1).context("技能索引无效")?);
-            let row = &ch["skills"][index];
+            let row = owned.profile.skills().and_then(|rows| rows.get(index))
+                .with_context(|| format!("干员 {id} 缺少技能槽"))?;
             ensure!(
                 (row["unlock"] == 1 || row["unlock"] == true)
-                    && ch["defaultSkillIndex"] == index as u64,
+                    && owned.profile.data.get("defaultSkillIndex").and_then(Value::as_u64) == Some(index as u64),
                 "干员 {id} 未携带计划中选用的技能"
             );
             let skill = row["skillId"]
@@ -87,7 +74,7 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
                 .context("缺少技能标识")?;
             let def = c
                 .pkg
-                .character(id)
+                .character_or_patch(id)
                 .and_then(|entry| entry.records("Skills").nth(index))
                 .and_then(|r| r.str("SkillId"));
             let rank = m.skill_level.context("缺少技能等级")?;
@@ -102,18 +89,15 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
             (index as i64, Some(skill), rank)
         } else {
             ensure!(
-                ch["skills"].as_array().is_some_and(|rows| rows
+                owned.profile.skills().is_some_and(|rows| rows
                     .iter()
                     .all(|row| row["unlock"] == false || row["unlock"] == 0)),
                 "干员 {id} 的已解锁技能未指定，请先在存档中选择"
             );
             (-1, None, 0)
         };
+        ensure!(owned.module()? == m.module, "干员 {id} 模组已变更");
         let (module, level) = if let Some(m) = &m.module {
-            ensure!(
-                ch["currentEquip"] == m.id && ch["equip"][&m.id]["level"] == m.level,
-                "干员 {id} 模组已变更"
-            );
             if m.advanced(&c.pkg)? {
                 (Some(m.id.as_str()), m.level)
             } else {

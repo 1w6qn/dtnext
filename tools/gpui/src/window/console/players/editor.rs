@@ -179,16 +179,16 @@ mod fields {
         ("maxAp", "理智上限"),
         ("gold", "龙门币"),
         ("diamondShard", "合成玉"),
-        ("androidDiamond", "安卓源石"),
-        ("iosDiamond", "iOS 源石"),
+        ("androidDiamond", "安卓至纯源石"),
+        ("iosDiamond", "iOS 至纯源石"),
         ("hggShard", "高级凭证"),
         ("lggShard", "资质凭证"),
         ("classicShard", "通用凭证"),
         ("socialPoint", "信用"),
-        ("gachaTicket", "寻访券"),
-        ("tenGachaTicket", "十连寻访券"),
-        ("classicGachaTicket", "中坚寻访券"),
-        ("classicTenGachaTicket", "中坚十连券"),
+        ("gachaTicket", "寻访凭证"),
+        ("tenGachaTicket", "十连寻访凭证"),
+        ("classicGachaTicket", "中坚寻访凭证"),
+        ("classicTenGachaTicket", "十连中坚寻访凭证"),
         ("recruitLicense", "招聘许可"),
         ("instantFinishTicket", "加急许可"),
         ("practiceTicket", "演习券"),
@@ -205,7 +205,7 @@ mod fields {
         ("startTimes", "作战次数"),
         ("completeTimes", "通关次数"),
         ("practiceTimes", "演习次数"),
-        ("noCostCnt", "免费次数"),
+        ("noCostCnt", "旧版失败保护次数"),
     ];
     const STATES: [&str; 4] = ["已解锁", "已尝试", "已通过", "三星完成"];
 
@@ -292,7 +292,9 @@ mod fields {
                 Section::Inventory => return add(Target::Count, "物品数量".into(), row),
             };
             for &(key, title) in properties {
-                add(Target::Field(key), title.into(), &row[key]);
+                if key != "noCostCnt" || row.get(key).is_some() {
+                    add(Target::Field(key), title.into(), &row[key]);
+                }
             }
             if self.section == Section::Troop {
                 let Some((template, profile)) = dtnext_ops::save_overview::active_profile(row) else {

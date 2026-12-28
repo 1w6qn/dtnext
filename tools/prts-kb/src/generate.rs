@@ -72,8 +72,7 @@ pub(super) struct Options {
 impl Options {
     pub fn run(&self, site: &str) -> Result<()> {
         let mut generation = input::load(self, site)?;
-        let outputs = generation.tables(self.domain, &self.data)?;
-        generation.resolve_facts(self.input.is_some())?;
+        let outputs = generation.tables(self.domain, &self.data, self.input.is_some())?;
         generation.report.print(&outputs, self.details);
         if let Some(path) = &self.export_sources {
             output::export_sources(path, &generation.wiki.data)?;
@@ -99,14 +98,14 @@ struct Output {
 }
 
 impl Generation {
-    fn tables(&mut self, selected: Domain, data: &Path) -> Result<Vec<Output>> {
+    fn tables(&mut self, selected: Domain, data: &Path, offline: bool) -> Result<Vec<Output>> {
         let mut outputs = Vec::new();
-        for (domain, name, pretty) in [
-            (Domain::Crisis, "shop/crisis-season.json", false),
-            (Domain::Skins, "shop/SkinGoodList.json", false),
-            (Domain::Activity, ACTIVITY_SHOP, true),
-            (Domain::Tokens, DROP_TABLE, false),
-            (Domain::Vouchers, "depot/voucher.json", true),
+        for (domain, scope, name, pretty) in [
+            (Domain::Crisis, "crisis", "shop/crisis-season.json", false),
+            (Domain::Skins, "skins", "shop/SkinGoodList.json", false),
+            (Domain::Activity, "activities", ACTIVITY_SHOP, true),
+            (Domain::Tokens, "tokens", DROP_TABLE, false),
+            (Domain::Vouchers, "vouchers", "depot/voucher.json", true),
         ] {
             if !selected.includes(domain) {
                 continue;
@@ -120,6 +119,7 @@ impl Generation {
             }
             let (original, baseline) = input::read_baseline(data, domain, name)?;
             let value = self.generate_table(domain, &baseline)?;
+            self.resolve_facts(scope, offline)?;
             outputs.push(Output {
                 name,
                 original,
@@ -164,17 +164,16 @@ impl Generation {
         }
     }
 
-    fn resolve_facts(&mut self, offline: bool) -> Result<()> {
+    fn resolve_facts(&mut self, scope: &str, offline: bool) -> Result<()> {
         let saved = &mut self.wiki.data.resolved;
-        for (domain, resolved) in &self.report.facts {
-            if offline {
-                ensure!(
-                    saved.get(domain) == Some(resolved),
-                    "离线结构化事实与本次解析不符：{domain}；未改业务表"
-                );
-            } else {
-                saved.insert(domain.clone(), resolved.clone());
-            }
+        let resolved = self.report.facts.get(scope);
+        if offline {
+            ensure!(
+                saved.get(scope) == resolved,
+                "离线结构化事实与本次解析不符：{scope}；未改业务表"
+            );
+        } else if let Some(resolved) = resolved {
+            saved.insert(scope.to_owned(), resolved.clone());
         }
         Ok(())
     }

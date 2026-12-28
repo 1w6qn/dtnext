@@ -8,6 +8,7 @@ mod sqlite;
 pub mod wal;
 
 pub use auxiliary::AuxStore;
+pub use codec::validate_snapshot_extensions;
 pub use config::{ConfigStore, ConfigWrite};
 pub use format::{
     validate_player_store_directory, validate_player_store_root, Backend as PlayerBackend,

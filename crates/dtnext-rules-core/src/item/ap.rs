@@ -8,6 +8,19 @@ const AP: &[&str] = &["status", "ap"];
 const MAX: &[&str] = &["status", "maxAp"];
 const AT: &[&str] = &["status", "lastApAddTime"];
 const PERIOD: &[&str] = &["apClock", "periodSeconds"];
+const EDITED_CAP: &[&str] = &["apClock", "editedCap"];
+
+pub fn record_edited_ap_cap(state: &mut PlayerState, cap: i64) -> RuleResult {
+    ext_set_i64(state, EDITED_CAP, cap)?;
+    Ok(())
+}
+
+// 版本已经在官服导入入口核对，快照中的 lastApAddTime 与当前周期配套。
+pub fn record_imported_ap_period(state: &mut PlayerState, package: &Package) -> RuleResult {
+    let period = configured_period(package).or_internal("官服快照缺少对应的理智恢复周期")?;
+    ext_set_i64(state, PERIOD, period)?;
+    Ok(())
+}
 
 #[derive(Clone, Copy)]
 struct PackagePeriod(Option<i64>);
@@ -123,16 +136,20 @@ impl Reading {
     fn write(&self, state: &mut PlayerState) -> RuleResult {
         let clock = self.effective;
         let balance_changed = clock.balance != self.raw.balance;
+        let cap_changed = clock.cap != self.raw.cap;
         let time_changed = self.content_period.is_some() && clock.at != self.raw.at;
         let period_changed = self
             .content_period
             .filter(|&seconds| Some(seconds) != self.raw.period);
-        if !balance_changed && !time_changed && period_changed.is_none() {
+        if !balance_changed && !cap_changed && !time_changed && period_changed.is_none() {
             return Ok(());
         }
         state.try_update(|candidate| {
             if balance_changed {
                 candidate.wallet_set(WalletCurrency::Ap, clock.balance)?;
+            }
+            if cap_changed {
+                candidate.set_i64(MAX, clock.cap)?;
             }
             if time_changed {
                 candidate.set_i64(AT, clock.at)?;
@@ -159,9 +176,32 @@ pub fn refresh_ap_clock(
         return Ok(());
     }
     let clock = &mut reading.effective;
+    let level = state.get_i64_or_zero(&["status", "level"]);
+    let corrected = package.and_then(|package| {
+        let levels = crate::gamedata::player_levels(package);
+        let curve = levels.as_ref().as_ref()?;
+        if clock.cap > 0 {
+            let before_anniversary = curve.previous_max_ap(level) == Some(clock.cap)
+                && package.activity_info("act4mainss").and_then(|row| row.i64("StartTime"))
+                    .is_some_and(|start| (1..start).contains(&reading.raw.at));
+            if (!before_anniversary && curve.level_up_ap(level) != Some(clock.cap))
+                || ext_get_i64(state, EDITED_CAP) == Some(clock.cap)
+            {
+                return None;
+            }
+        }
+        curve.max_ap(level)
+    });
+    if let Some(cap) = corrected {
+        // 只纠正旧默认值。旧上限已经停表的时间不能按新上限重复结算。
+        if clock.balance >= clock.cap {
+            clock.at = now.max(clock.at);
+        }
+        clock.cap = cap;
+    }
     if clock.at <= 0 && clock.cap > 0 && now > 0 {
         clock.at = now;
-    } else if reading.raw.period == clock.period {
+    } else if reading.raw.period == clock.period && reading.raw.cap == clock.cap {
         // 周期未切换时客户端自行计算自然恢复。
         return Ok(());
     }

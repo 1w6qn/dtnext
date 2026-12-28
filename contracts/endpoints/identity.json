@@ -968,7 +968,6 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "body": {"mode": "optional-object", "fields": ["voice_lan"]},
       "handler": "operators::batch_set_char_voice_lan",
       "response_fields": ["delta"]
@@ -982,7 +981,6 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -1003,7 +1001,6 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "body": {"mode": "optional-object", "fields": ["char_inst_id", "skin_id"]},
       "handler": "operators::change_char_skin",
       "response_fields": ["delta"]
@@ -1017,7 +1014,6 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "body": {"mode": "optional-object", "fields": ["char_inst_id", "template_id"]},
       "handler": "operators::change_char_template",
       "response_fields": ["delta"]
@@ -1062,7 +1058,6 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -1071,8 +1066,7 @@
             "name": "dest_evolve_phase",
             "wire": ["destEvolvePhase", "evolvePhase"],
             "ty": "i64",
-            "required": true,
-            "source": "compat"
+            "required": true
           }
         ]
       },
@@ -1141,7 +1135,6 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "body": {"mode": "optional-object", "fields": ["default_char_inst_ids"]},
       "handler": "operators::sell_char",
       "response_fields": ["delta"]
@@ -1155,7 +1148,6 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "body": {"mode": "optional-object", "fields": ["char_list", "voice_lan"]},
       "handler": "operators::set_char_voice_lan",
       "response_fields": ["delta"]
@@ -1169,7 +1161,6 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -1217,10 +1208,9 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "body": {
         "mode": "optional-object",
-        "fields": ["char_inst_id", {"name": "exp_mats", "wire": ["expMats"], "ty": "json", "source": "compat"}]
+        "fields": ["char_inst_id", {"name": "exp_mats", "wire": ["expMats"], "ty": "json"}]
       },
       "handler": "operators::upgrade_char",
       "response_fields": ["delta"]
@@ -1265,7 +1255,6 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "body": {"mode": "optional-object", "fields": ["char_inst_id", "target_level"]},
       "handler": "operators::upgrade_skill",
       "response_fields": ["delta"]
@@ -1471,14 +1460,13 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "body": {
         "mode": "optional-object",
         "fields": ["mail_id_list", "sys_mail_id_list", "survey_mail_id_list"]
       },
       "handler": "mail::list_mail_box",
       "response_fields": [
-        {"name": "mail_list", "kind": "json", "wire": "mailList", "source": "compat"},
+        {"name": "mail_list", "kind": "json", "wire": "mailList"},
         {"name": "survey_mail_list", "kind": "json", "wire": "surveyMailList"},
         "delta"
       ]
@@ -1546,10 +1534,7 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "body": {
-        "mode": "optional-object",
-        "fields": [{"name": "friend_id", "wire": ["friendId", "id"], "ty": "string"}]
-      },
+      "body": {"mode": "strict-object", "fields": ["friend_id"]},
       "handler": "social::delete_friend",
       "response_fields": ["delta"]
     },
@@ -1582,7 +1567,7 @@
       "handler": "social::get_friend_list",
       "response_fields": [
         {"name": "friends", "kind": "json"},
-        {"name": "friend_alias", "kind": "json", "wire": "friendAlias", "source": "compat"},
+        {"name": "friend_alias", "kind": "json", "wire": "friendAlias"},
         "result_id_list",
         "delta"
       ]
@@ -1599,7 +1584,7 @@
       "body": {"mode": "optional-object", "fields": ["optional_id_list"]},
       "handler": "social::get_friend_request_list",
       "response_fields": [
-        {"name": "request_list", "kind": "json", "wire": "requestList", "source": "compat"},
+        {"name": "request_list", "kind": "json", "wire": "requestList"},
         "result_id_list",
         "delta"
       ]
@@ -1641,7 +1626,7 @@
       "handler": "social::get_sort_list_info",
       "response_fields": [
         "json_result",
-        {"name": "star_friend_list", "kind": "json", "wire": "starFriendList", "source": "compat"},
+        {"name": "star_friend_list", "kind": "json", "wire": "starFriendList"},
         "delta"
       ]
     },
@@ -1687,9 +1672,8 @@
       "handler": "social::search_player",
       "response_fields": [
         {"name": "players", "kind": "json"},
-        {"name": "friend_status_list", "kind": "json", "wire": "friendStatusList", "source": "compat"},
-        "result_id_list",
-        "compat_delta"
+        {"name": "friend_status_list", "kind": "json", "wire": "friendStatusList"},
+        "result_id_list"
       ]
     },
     {
@@ -1701,7 +1685,15 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "body": {"mode": "optional-object", "fields": ["optional_friend_id"]},
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          "friend_id",
+          {"name": "after_battle", "wire": ["afterBattle"], "ty": "i64"},
+          {"name": "origin_type", "wire": ["originType"], "ty": "i64"},
+          {"name": "battle_origin", "wire": ["battleOrigin"], "ty": "string"}
+        ]
+      },
       "handler": "social::send_friend_request",
       "response_fields": ["zero_result", "delta"]
     },
@@ -1753,7 +1745,7 @@
       "source": "client-observed",
       "body": {
         "mode": "optional-object",
-        "fields": ["optional_friend_id", {"name": "alias", "wire": ["alias"], "ty": "string"}]
+        "fields": ["friend_id", {"name": "alias", "wire": ["alias"], "ty": "string"}]
       },
       "handler": "social::set_friend_alias",
       "response_fields": ["zero_json_result", "delta"]
@@ -1770,8 +1762,8 @@
       "body": {"mode": "optional-object", "fields": ["optional_id_list"]},
       "handler": "social::set_star_friend_list",
       "response_fields": [
-        {"name": "result", "kind": "json", "source": "compat", "fixed": 0},
-        {"name": "new_id_list", "kind": "json", "source": "compat", "wire": "newIdList"},
+        "zero_json_result",
+        {"name": "new_id_list", "kind": "json", "wire": "newIdList"},
         "delta"
       ]
     }

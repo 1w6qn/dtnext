@@ -3,7 +3,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::window::mission_reward_open;
 use dtnext_rules_core::ext::{ext_get_i64, ext_set_i64};
 use dtnext_rules_core::mission::{
-    activity_missions, conditions_met, group_unlocked, saved_value, set_node, state_of, GroupDef,
+    activity_missions, conditions_met, group_unlocked, first_progress, set_node, state_of, GroupDef,
     MissionDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
 use super::{content, progression, stage_value, EXT, FAMILY};
@@ -207,7 +207,7 @@ fn update_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
     ) else {
         return Ok(false);
     };
-    let previous = saved_value(state, meta);
+    let previous = first_progress(state, meta).unwrap_or_default().value;
     set_node(state, meta, MISSION_STATE_ACTIVE, target, value.max(previous))
 }
 
@@ -250,10 +250,10 @@ fn progress(
             ext_get_i64(state, &[EXT, id, METRICS, "events", param(1)]).unwrap_or(0),
             target(2)?,
         ),
-        "ActMultiV3CompleteSimpleEvent" => (
-            ext_get_i64(state, &[EXT, id, METRICS, "singleEvent", param(2)]).unwrap_or(0),
-            target(3)?,
-        ),
+        "ActMultiV3CompleteSimpleEvent" => {
+            let best = ext_get_i64(state, &[EXT, id, METRICS, "singleEvent", param(2)]).unwrap_or(0);
+            (i64::from(best >= target(3)?), 1)
+        }
         "ActMultiV3GainLike" => (
             state.get_i64_or_zero(&["activity", FAMILY, id, "collection", "info", "likeCnt"]),
             target(1)?,

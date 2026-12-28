@@ -1,6 +1,7 @@
 mod bonuses;
 
 pub(super) use bonuses::dorm_bonuses;
+pub(crate) use bonuses::lock_dorm_on_entry;
 
 use dtnext_rules_core::some_or;
 use crate::building_timeline::ActivationFlag;
@@ -30,12 +31,11 @@ pub struct DormBuffEntry {
 #[derive(Debug, Clone, PartialEq)]
 enum DormIndividualTarget {
     EveryoneExceptOwner,
-    Named(Vec<String>),
+    Named { partner: String, names: Vec<String> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct DormIndividualEntry {
-    group: String,
     value: f64,
     target: DormIndividualTarget,
 }
@@ -189,7 +189,6 @@ impl DormBuffSplit {
                 self.self_only.push(DormBuffEntry { group, value });
             } else if clause.contains("除自身以外所有干员") {
                 self.individuals.push(DormIndividualEntry {
-                    group,
                     value,
                     target: DormIndividualTarget::EveryoneExceptOwner,
                 });
@@ -260,13 +259,14 @@ fn split_dorm_buffs(
         let values = parse_vup_values(desc);
         let value = values.first().copied().unwrap_or_default();
         if let Some(package) = scope_package.filter(|_| group == "dorm_rec_toone") {
-            if let Some((term, &value)) = group_term_id(desc).zip(values.first()) {
+            if let (Some(term), Some(partner), Some(&value)) =
+                (group_term_id(desc), keyword_text(desc), values.first())
+            {
                 let names = term_member_names(package, &term);
                 if !names.is_empty() {
                     out.individuals.push(DormIndividualEntry {
-                        group,
                         value,
-                        target: DormIndividualTarget::Named(names),
+                        target: DormIndividualTarget::Named { partner: partner.to_owned(), names },
                     });
                 }
             }
@@ -428,18 +428,14 @@ fn lock_dorm_single_target(
 #[derive(Debug, Clone, Default)]
 pub(super) struct DormInfo {
     all_bonus: f64,
-    team_bonus_of: HashMap<i64, f64>,
     individual_bonus_of: HashMap<i64, f64>,
     single_bonus: f64,
     single_target: Option<i64>,
-    shared_per: f64,
     self_of: HashMap<i64, f64>,
     exclude_other: HashSet<i64>,
-    conditionals: Vec<DormConditional>,
 }
 
 /// 官服宿舍 apCost.all 包含中枢加成，不含结构基础。无单体目标时 target 为 null。
-/// 保留 point，不投影 self 和 exclude。
 pub(super) fn write_dorm_projection(
     state: &mut PlayerState,
     slot_id: &str,
@@ -448,6 +444,11 @@ pub(super) fn write_dorm_projection(
 ) -> RuleResult {
     let all = ["building", "rooms", "DORMITORY", slot_id, "buff", "apCost", "all"];
     write_i64_count(state, &all, points_to_scale(dorm.all_bonus + control_global))?;
+    let personal = dorm.self_of.iter()
+        .filter(|(inst, _)| !dorm.exclude_other.contains(*inst))
+        .map(|(&inst, &value)| (inst, points_to_scale(value)))
+        .collect();
+    super::room_cost::write_personal_ap_cost(state, "DORMITORY", slot_id, &personal)?;
 
     let single = |field| ["building", "rooms", "DORMITORY", slot_id, "buff", "apCost", "single", field];
     let target = dorm.single_target.map_or(Value::Null, |inst| Value::String(inst.to_string()));
@@ -469,12 +470,9 @@ pub fn apply_dorm_mood_exchange(
     if ids.len() < 2 {
         return Ok(0);
     }
-    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let mut swaps = 0usize;
     for i in 1..ids.len() {
-        swaps += usize::from(exchange_dorm_pair(
-            state, package, ids[i], ids[i - 1], highest_per_slot,
-        )?);
+        swaps += usize::from(exchange_dorm_pair(state, package, ids[i], ids[i - 1])?);
     }
     Ok(swaps)
 }
@@ -484,7 +482,6 @@ pub fn exchange_dorm_pair(
     package: &Package,
     inst: i64,
     prev: i64,
-    highest_per_slot: bool,
 ) -> RuleResult<bool> {
     if inst <= 0 || prev <= 0 {
         return Ok(false);
@@ -495,7 +492,7 @@ pub fn exchange_dorm_pair(
         return Ok(false);
     }
     let Some(operator) = Operator::read(state, &key) else { return Ok(false) };
-    let active = operator.buffs(package, "DORMITORY", false, highest_per_slot);
+    let active = operator.buffs(package, "DORMITORY", false);
     if !active
         .iter()
         .any(|buff| buff.buff_id.starts_with("dorm_exchangeAp"))
@@ -527,7 +524,7 @@ pub(super) fn dorm_control(
     slots: &[RoomSlot],
     assigned: &HashMap<i64, usize>,
     active: &HashMap<i64, Vec<ActiveBuff>>,
-    highest_per_slot: bool,
+    elapsed_clock_active: bool,
 ) -> DormControl {
     let mut control_best: HashMap<String, f64> = HashMap::new();
     let mut elite_dorm_recovery = 0.0_f64;
@@ -536,7 +533,7 @@ pub(super) fn dorm_control(
             continue;
         }
         for buff in buffs {
-            if highest_per_slot && buff.buff_id.starts_with("control_dorm_rec_tag") {
+            if elapsed_clock_active && buff.buff_id.starts_with("control_dorm_rec_tag") {
                 if let Some(points) = parse_control_dorm_points(&buff.description) {
                     elite_dorm_recovery = elite_dorm_recovery.max(points);
                 }
@@ -544,7 +541,7 @@ pub(super) fn dorm_control(
             }
             if let Some(points) = parse_control_dorm_points(&buff.description) {
                 let family = buff_group_key(&buff.buff_id);
-                let key = if highest_per_slot && family == "control_dorm_rec2" {
+                let key = if elapsed_clock_active && family == "control_dorm_rec2" {
                     "control_dorm_rec"
                 } else {
                     family
@@ -578,9 +575,8 @@ pub(super) struct DormCensus<'a> {
     slots: &'a [RoomSlot],
     char_ids: &'a HashMap<i64, String>,
     active: &'a HashMap<i64, Vec<ActiveBuff>>,
-    highest_per_slot: bool,
+    elapsed_clock_active: bool,
     stationed: Vec<(i64, String)>,
-    room_counts: HashMap<&'static str, i64>,
     entity_counts: HashMap<String, i64>,
     meta_cache: HashMap<String, (Option<String>, Option<String>)>,
 }
@@ -590,7 +586,7 @@ pub(super) fn dorm_census<'a>(
     slots: &'a [RoomSlot],
     char_ids: &'a HashMap<i64, String>,
     active: &'a HashMap<i64, Vec<ActiveBuff>>,
-    highest_per_slot: bool,
+    elapsed_clock_active: bool,
 ) -> DormCensus<'a> {
     let stationed: Vec<(i64, String)> = {
         let mut insts: Vec<i64> = if activity_room_exclusion {
@@ -609,22 +605,12 @@ pub(super) fn dorm_census<'a>(
             .filter_map(|inst| char_ids.get(&inst).map(|id| (inst, id.clone())))
             .collect()
     };
-    let mut room_counts: HashMap<&'static str, i64> =
-        HashMap::new();
-    for info in slots {
-        if info.room_type == "POWER" {
-            *room_counts.entry("POWER").or_insert(0) += 1;
-        } else if info.room_type == "HIRE" {
-            *room_counts.entry("HIRE").or_insert(0) += 1;
-        }
-    }
     DormCensus {
         slots,
         char_ids,
         active,
-        highest_per_slot,
+        elapsed_clock_active,
         stationed,
-        room_counts,
         entity_counts: HashMap::new(),
         meta_cache: HashMap::new(),
     }
@@ -644,8 +630,11 @@ pub(super) fn dorm_scale(
         let self_points = dorm.self_of.get(&inst).copied().unwrap_or(0.0);
         Ok(points_to_scale(self_points))
     } else {
-        let mut points = DORM_BASE_POINTS
-            + DORM_PER_LEVEL_POINTS * info.level as f64
+        let recovery = crate::construction::facility_phase(package, "DormData", info.level)
+            .and_then(|phase| phase.i64("ManpowerRecover"))
+            .filter(|recovery| *recovery > 0)
+            .or_internal("缺少当前等级的宿舍心情恢复速度")?;
+        let mut points = recovery as f64 / 100.0
             + DORM_PER_COMFORT_POINTS * comfort
             + control.global;
         if char_ids
@@ -661,28 +650,9 @@ pub(super) fn dorm_scale(
             points += dorm.all_bonus;
             points +=
                 dorm.individual_bonus_of.get(&inst).copied().unwrap_or(0.0);
-            if let Some(&extra) = dorm.team_bonus_of.get(&inst) {
-                points += extra;
-            }
             points += dorm.self_of.get(&inst).copied().unwrap_or(0.0);
             if dorm.single_target == Some(inst) {
                 points += dorm.single_bonus;
-            }
-            let key = inst.to_string();
-            let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
-            if ap < MAX_AP as f64 {
-                points += dorm.shared_per;
-            }
-            for cond in dorm.conditionals.iter() {
-                if let DormConditionKind::MoodAtMost {
-                    threshold_points,
-                    extra,
-                } = &cond.kind
-                {
-                    if ap <= (threshold_points * MOOD_AP_PER_POINT) as f64 {
-                        points += *extra;
-                    }
-                }
             }
         }
         Ok(points_to_scale(points))

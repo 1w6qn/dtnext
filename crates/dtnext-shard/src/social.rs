@@ -1,4 +1,4 @@
-use crate::player_ops::social::{SocialCommandResult, SocialOutboxEntry, SocialProfileContext};
+use crate::player_ops::social::{SocialCommandResult, SocialOutboxEntry, SocialProfileContext, OUTBOX_BATCH};
 use dtnext_ops::control::{PlayerList, PlayerListEntry};
 use super::*;
 
@@ -67,9 +67,7 @@ pub(super) fn record_battle_assist(
     let Some(battle_id) = pending["battleId"].as_str().filter(|id| !id.is_empty()) else {
         return Ok(false);
     };
-    let provider = pending["providerUid"].as_str().filter(|provider| {
-        pending["providerIsFriend"].as_bool() == Some(true) && !provider.is_empty() && *provider != uid
-    });
+    let provider = pending["providerUid"].as_str().filter(|provider| !provider.is_empty() && *provider != uid);
     dtnext_rules::social_events::apply(
         state, package, uid, now, "assist", &serde_json::json!({ "event": battle_id, "target": provider }),
     )?;
@@ -86,8 +84,11 @@ impl ShardWorker {
         take_delta: bool,
     ) -> ShardResult<SocialCommandResult> {
         use dtnext_store::wal::AppendDurability;
+        if matches!(action, "visit" | "gift" | "startShare" | "shareReward") {
+            crate::execution::Periods::Ordinary.prepare(self, uid, now)?;
+        }
         // 收件变更和防重记录落盘后才能确认。发送端丢失 ack 时按相同事件 ID 重投。
-        let durability = if matches!(action, "receive" | "gift") {
+        let durability = if matches!(action, "receive" | "gift" | "visit" | "shareReward") {
             AppendDurability::Sync
         } else {
             AppendDurability::Flush
@@ -137,8 +138,11 @@ impl ShardWorker {
     }
 
     pub(super) fn social_context(&mut self, uid: &str, now: i64, phase_now: i64) -> ShardResult<SocialProfileContext> {
+        let clue = self.resources.building.clue.clone();
         let player = self.existing_social_player(uid)?;
-        Ok(dtnext_rules::social_profile::social_profile_context(&mut player.player, uid, now, phase_now))
+        Ok(dtnext_rules::social_profile::social_profile_context(
+            &mut player.player, uid, now, phase_now, clue.as_deref(),
+        )?)
     }
 
     pub(super) fn social_ready(&mut self, uid: &str, flag: bool) -> bool {
@@ -149,21 +153,28 @@ impl ShardWorker {
         })
     }
 
-    pub(super) fn social_outbox(&mut self, uid: &str) -> ShardResult<Vec<SocialOutboxEntry>> {
+    pub(super) fn social_outbox(
+        &mut self, uid: &str, blocked: &std::collections::BTreeSet<String>,
+    ) -> ShardResult<Vec<SocialOutboxEntry>> {
         // 首次同步先尝试排空发件箱，角色尚未建立时没有可投递事件。
         let Some(player) = self.find_player_mut(uid)? else {
             return Ok(Vec::new());
         };
         let state = &mut player.player;
         let ids = state.object_keys(&["dnExt", "socialOutbox"]).unwrap_or_default();
-        let mut ordered: Vec<_> = ids.into_iter().map(|id| {
+        let mut ordered: Vec<_> = ids.into_iter().filter_map(|id| {
+            if !blocked.is_empty() && state.get_str(&["dnExt", "socialOutbox", &id, "target"])
+                .is_some_and(|target| blocked.contains(&target))
+            {
+                return None;
+            }
             let ts = state.get_i64(&["dnExt", "socialOutbox", &id, "ts"]).unwrap_or(0);
             let emoji = state.get_str(&["dnExt", "socialOutbox", &id, "kind"]).as_deref() == Some("boardEmoji");
-            (ts, emoji, id)
+            Some((ts, emoji, id))
         }).collect();
         ordered.sort_unstable();
-        let mut batch = Vec::with_capacity(ordered.len().min(32));
-        for (_, _, id) in ordered.into_iter().take(32) {
+        let mut batch = Vec::with_capacity(ordered.len().min(OUTBOX_BATCH));
+        for (_, _, id) in ordered.into_iter().take(OUTBOX_BATCH) {
             let event = state.get(&["dnExt", "socialOutbox", &id])
                 .ok_or_else(|| ShardError::internal("社交发件箱事件缺失"))?;
             batch.push(SocialOutboxEntry { id, event });
@@ -207,7 +218,7 @@ impl ShardWorker {
             }
         }
         let mut profile = match context {
-            Some(context) => dtnext_rules::social_profile::social_profile_for(state, uid, context, package),
+            Some(context) => dtnext_rules::social_profile::social_profile_for(state, uid, context, package)?,
             None => dtnext_rules::social_profile::social_profile_with_package(state, uid, package),
         };
         if let Some(package) = package {

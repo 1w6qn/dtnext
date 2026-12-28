@@ -128,6 +128,7 @@ pub const OP_OPERATOR_BACKUP: u16 = 399;
 pub const OP_PAY_RECEIPT: u16 = 400;
 pub const OP_MAIL_REMOVE: u16 = 401;
 pub const OP_RESTORE_BACKUP: u16 = 402;
+pub const OP_CONSUMABLE_EXPIRY: u16 = 403;
 pub const OP_ARKHUB_EXCHANGE_APPLY: u16 = 392;
 
 pub const OP_CHANGE_PRESET_NAME: u16 = 37;

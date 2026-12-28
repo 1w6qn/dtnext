@@ -3,50 +3,58 @@ use crate::rlv2::{common, mercenary, recruit, rogue_4_mechanics, starting_charac
 use dtnext_rules_core::character::{self, ProfileRef, ProfileRow, CHARACTER_TABLE, CHARS_CONTAINER};
 use std::collections::BTreeSet;
 
-fn recruitable(id: &str, row: &Record<'_>) -> bool {
-    id.starts_with("char_") && row.bool("IsNotObtainable") == Some(false)
+fn mastery_cap(
+    pkg: &Package, base: &str, active: &str, skill_id: &str, grade: (i64, i64),
+) -> Option<i64> {
+    let member = starting_character::Member { id: base, template: Some(active) };
+    let (_, definition) = member.definitions(pkg)?;
+    let skill = definition.records("Skills").find(|s| s.str("SkillId") == Some(skill_id))?;
+    character::unlocked_upgrades(skill.records("SpecializeLevelUpData"), grade)
 }
 
 pub(super) fn catalog(state: &mut PlayerState, pkg: &Package, _theme: &str) -> Value {
     let owned: BTreeSet<_> = state.object_rows(&["troop", "chars"]).into_iter().flatten()
         .filter_map(|(_, op)| op.get_str("charId")).collect();
-    let mut rows = Map::new();
+    let mut recruits = Map::new();
     for (id, row) in pkg.records(CHARACTER_TABLE, CHARS_CONTAINER) {
-        if !recruitable(id, &row) { continue }
-        let Some(phases) = row.list("Phases") else { continue };
-        rows.insert(id.to_owned(), json!({
+        if !row.is_obtainable_operator(id) || row.list("Phases").is_none() { continue }
+        recruits.insert(id.to_owned(), json!({
             "name": row.nonempty_str("Name").unwrap_or(id),
             "owned": owned.contains(id),
-            "phase": phases.len().saturating_sub(1),
         }));
     }
+    // 预备干员只能编辑已有实例。同名队员的等级和当前职业也可能不同。
+    let mut members = Map::new();
     if let Some(chars) = state.object_rows(&["rlv2", "current", "troop", "chars"]) {
-        for (_, op) in chars {
+        for (inst, op) in chars {
             let Some(profile) = ProfileRow::active(op) else { continue };
             let id = profile.base_id.as_ref();
-            let Some(row) = rows.get_mut(id) else { continue };
-            if let Some(definition) = pkg.character(id) {
-                row["skillCap"] = json!(dtnext_rules_core::character::main_skill_cap(
-                    definition, dtnext_rules_core::character::grade(op),
-                ));
-            }
+            let Some(definition) = pkg.character(id) else { continue };
+            let grade = character::grade(op);
+            let mut skills = Map::new();
             for skill in profile.skills().into_iter().flatten() {
                 let Some(key) = skill["skillId"].as_str() else { continue };
-                if let Some(name) = pkg.skill(key)
-                    .and_then(|s| s.list("Levels")?.table(0)?.nonempty_str("Name"))
-                {
-                    row["skills"][key] = json!(name);
-                }
+                let name = pkg.skill(key).and_then(|s| s.list("Levels")?.table(0)?.nonempty_str("Name"));
+                skills.insert(key.to_owned(), json!({
+                    "name": name,
+                    "masteryCap": mastery_cap(pkg, id, profile.id(), key, grade),
+                }));
             }
+            members.insert(inst.to_string(), json!({
+                "name": definition.nonempty_str("Name").unwrap_or(id),
+                "phase": definition.list("Phases").and_then(|phases| phases.len().checked_sub(1)),
+                "skillCap": character::main_skill_cap(definition, grade),
+                "skills": skills,
+            }));
         }
     }
-    Value::Object(rows)
+    json!({"recruits": recruits, "members": members})
 }
 
 fn add(state: &mut PlayerState, pkg: &Package, current: &Value, action: &Value) -> RuleResult {
     let id = action["charId"].as_str().or_bad_request("请选择干员")?;
     let row = pkg.character(id)
-        .filter(|row| recruitable(id, row)).or_bad_request("找不到可招募的干员")?;
+        .filter(|row| row.is_obtainable_operator(id)).or_bad_request("找不到可招募的干员")?;
     RuleError::reject_if(mercenary::in_troop(current, id, false), "该干员已在本局队伍中")?;
     let chars = current["troop"]["chars"].as_object().or_bad_request("本局尚无队伍")?;
     let inst = recruit::next_troop_inst(state, chars)?;
@@ -131,8 +139,8 @@ fn phase(pkg: &Package, row: &Record<'_>, op: &mut Value, target: i64) -> RuleRe
 }
 
 fn skill(pkg: &Package, row: &Record<'_>, op: &mut Value, action: &Value, target: i64) -> RuleResult {
-    let phase = op["evolvePhase"].i64_or_zero();
-    let cap = dtnext_rules_core::character::main_skill_cap(*row, (phase, op["level"].i64_or_zero())).or_internal("技能解锁条件无效")?;
+    let grade = (op["evolvePhase"].i64_or_zero().max(0), op["level"].as_i64().unwrap_or(1));
+    let cap = character::main_skill_cap(*row, grade).or_internal("技能解锁条件无效")?;
     if action["op"] == "level" {
         RuleError::reject_if(!(1..=cap).contains(&target), &format!("当前技能等级须为 1 到 {cap}"))?;
         if target < cap {
@@ -147,16 +155,13 @@ fn skill(pkg: &Package, row: &Record<'_>, op: &mut Value, action: &Value, target
     let profile = op.as_object().and_then(ProfileRef::active)
         .or_bad_request("干员当前形态无效")?;
     let selected = profile.skills().and_then(|rows| rows.get(index))
-        .filter(|s| s["unlock"] == 1 || s["unlock"] == true).or_bad_request("技能尚未解锁")?;
+        .filter(|s| character::skill_unlocked(s)).or_bad_request("技能尚未解锁")?;
     let mastery = action["op"] == "mastery";
     if mastery {
-        let definition = if profile.base_id == profile.id() { *row } else {
-            pkg.character_patch(profile.id()).or_bad_request("缺少升变资料")?
-        };
-        let max = definition.records("Skills").find(|s| s.str("SkillId") == selected["skillId"].as_str())
-            .and_then(|s| s.list("SpecializeLevelUpData")).map_or(0, |list| list.len() as i64);
+        let key = selected["skillId"].as_str().or_bad_request("缺少技能 ID")?;
+        let max = mastery_cap(pkg, profile.base_id, profile.id(), key, grade).or_bad_request("缺少专精解锁条件")?;
         RuleError::reject_if(!(0..=max).contains(&target), "该技能不支持此专精等级")?;
-        RuleError::reject_if(target > 0 && (phase < 2 || op["mainSkillLvl"] != cap), "专精需要精二及满级技能")?;
+        RuleError::reject_if(target > 0 && (grade.0 < 2 || op["mainSkillLvl"] != cap), "专精需要精二及满级技能")?;
     }
     let slot = profile.slot.to_owned_slot();
     let profile = op.as_object_mut().and_then(|op| slot.data_mut(op)).or_bad_request("干员当前形态无效")?;

@@ -19,17 +19,7 @@ static SERVICES: Services = Services {
         dtnext_rules_core::mission::collection::advance_in_activity(state, pkg, now, activity, template, delta, accept)
     },
     weather_clear: medal_progress::record_rlv2_weather_clear,
-    medals: |state, pkg, now, run| {
-        medal_progress::settle_rlv2_action_medals(state, pkg, now, run.theme, run.mode, run.record)?;
-        match run.theme {
-            "rogue_2" => medal_progress::settle_rogue_2_medals(state, pkg, now),
-            "rogue_4" if matches!(run.mode, "NORMAL" | "MONTH_TEAM") => {
-                medal_progress::settle_rogue_4_medals(state, pkg, now, run.record)
-            }
-            "rogue_6" if run.success => medal_progress::settle_rogue_6_ending_medals(state, pkg, now),
-            _ => Ok(()),
-        }
-    },
+    medals: medal_progress::settle_rlv2_action_medals,
     progress: |state, pkg, now, run| {
         mission_progress::sync_special_training(state, pkg)?;
         let info = if owned_at_start(state, run.theme) {

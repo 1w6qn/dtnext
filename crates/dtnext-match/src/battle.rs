@@ -209,7 +209,8 @@ impl Battle {
         true
     }
 
-    fn active_member(&mut self, uid: &str, connection: u64) -> Result<&mut Member> {
+    fn active_member(&mut self, uid: &str, connection: u64, now: i64) -> Result<&mut Member> {
+        self.advance_time(now);
         let player = self
             .players
             .get_mut(uid)
@@ -220,7 +221,7 @@ impl Battle {
     }
 
     pub fn ready(&mut self, uid: &str, connection: u64, now: i64) -> Result<bool> {
-        self.active_member(uid, connection)?.ready = true;
+        self.active_member(uid, connection, now)?.ready = true;
         let starts = self.started_at.is_none()
             && self
                 .players
@@ -233,8 +234,12 @@ impl Battle {
     }
 
     pub fn withdraw(&mut self, uid: &str, connection: u64, now: i64) -> Result<()> {
-        self.active_member(uid, connection)?.withdrawn = true;
-        self.check_settlements(now);
+        self.active_member(uid, connection, now)?.withdrawn = true;
+        if self.started() {
+            self.check_settlements(now);
+        } else {
+            self.finish(3, now);
+        }
         Ok(())
     }
 
@@ -246,7 +251,7 @@ impl Battle {
         now: i64,
     ) -> Result<()> {
         ensure!(self.started(), "inactive Multiplay report");
-        let player = self.active_member(uid, connection)?;
+        let player = self.active_member(uid, connection, now)?;
         ensure!(valid_report(&report), "invalid Multiplay report");
         ensure!(
             player

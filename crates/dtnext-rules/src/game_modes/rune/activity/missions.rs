@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::mission::{
-    write_mission_node, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
+    saved_value_at, state_of, write_mission_node, ACTIVITY_MISSION_TYPE as BUCKET,
+    MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED,
 };
 use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
@@ -10,7 +11,6 @@ use crate::mission::ActivityClaim;
 use crate::reward_claim::Selection;
 use crate::rune::{Rotation, Stage, StageKind, Tables, ACTIVITY_ID, LAST_BATTLE_DAY};
 
-const BUCKET: &str = "ACTIVITY";
 const PERMANENT_GROUP: &str = "archive:beta:missions:season";
 pub(super) const RUNE_MISSION_TEMPLATE: &str = "ArchiveRuneStageWithRunes";
 
@@ -87,8 +87,8 @@ enum Goal {
 impl Goal {
     fn target(&self) -> i64 {
         match self {
-            Self::Risk(target) | Self::Unlock(target) => *target,
-            Self::Attempt | Self::Clear | Self::Runes { .. } => 1,
+            Self::Unlock(target) => *target,
+            Self::Attempt | Self::Clear | Self::Risk(_) | Self::Runes { .. } => 1,
         }
     }
 
@@ -275,35 +275,42 @@ fn add_tiers(
     Ok(())
 }
 
-fn mission_state(state: &mut PlayerState, id: &str) -> i64 {
-    state.get_i64_or_zero(&["mission", "missions", BUCKET, id, "state"])
-}
-
-fn mission_value(state: &mut PlayerState, id: &str) -> i64 {
-    state
-        .get(&["mission", "missions", BUCKET, id, "progress"])
-        .and_then(|progress| progress.get(0)?.get("value")?.as_i64())
-        .unwrap_or(0)
+fn mission_value(state: &mut PlayerState, mission: &Mission) -> i64 {
+    let Goal::Risk(level) = mission.goal else {
+        return saved_value_at(state, BUCKET, &mission.id);
+    };
+    let Some(rows) = state.get(&["mission", "missions", BUCKET, &mission.id, "progress"]) else {
+        return 0;
+    };
+    let value = rows[0].field_i64("value").unwrap_or(0);
+    // 旧自定义目录以危机等级计进度，低于门槛的分数不能当成一次达标。
+    if rows[0].field_i64("target").is_some_and(|target| target > 1) {
+        return i64::from(value >= level);
+    }
+    value
 }
 
 fn available(state: &mut PlayerState, mission: &Mission) -> bool {
     mission
         .previous
         .as_deref()
-        .is_none_or(|id| mission_state(state, id) == MISSION_STATE_CLAIMED)
+        .is_none_or(|id| state_of(state, BUCKET, id) == MISSION_STATE_CLAIMED)
 }
 
 fn write_progress(state: &mut PlayerState, mission: &Mission, value: i64) -> RuleResult {
-    if mission_state(state, &mission.id) == MISSION_STATE_CLAIMED {
+    if state_of(state, BUCKET, &mission.id) == MISSION_STATE_CLAIMED {
+        if matches!(mission.goal, Goal::Risk(_)) {
+            write_mission_node(state, BUCKET, &mission.id, MISSION_STATE_CLAIMED, 1, 1)?;
+        }
         return Ok(());
     }
     let status = if available(state, mission) {
         MISSION_STATE_ACTIVE
     } else {
-        1
+        MISSION_STATE_LOCKED
     };
     let next = value
-        .max(mission_value(state, &mission.id))
+        .max(mission_value(state, mission))
         .min(mission.goal.target());
     write_mission_node(
         state,
@@ -317,13 +324,17 @@ fn write_progress(state: &mut PlayerState, mission: &Mission, value: i64) -> Rul
 }
 
 pub(super) fn refresh(state: &mut PlayerState, tables: &Tables, day: u8) -> RuleResult {
-    for mission in tables
-        .economy
-        .missions
-        .iter()
-        .filter(|mission| mission.active(day))
-    {
+    let missions = &tables.economy.missions;
+    let mut groups = BTreeSet::new();
+    for mission in missions.iter().filter(|mission| mission.active(day)) {
         write_progress(state, mission, 0)?;
+        groups.insert(mission.group.as_str());
+    }
+    for group in groups {
+        // 常驻组含次周才开放的挑战，首周领完当前任务时仍未完成整组。
+        let complete = missions.iter().filter(|mission| mission.group == group)
+            .all(|mission| state_of(state, BUCKET, &mission.id) == MISSION_STATE_CLAIMED);
+        state.set_i64(&["mission", "missionGroups", group], i64::from(complete))?;
     }
     Ok(())
 }
@@ -354,7 +365,7 @@ pub(in crate::game_modes::rune) fn advance_battle(
         let value = match &mission.goal {
             Goal::Attempt => 1,
             Goal::Clear => i64::from(rank_passed(progress.complete_state)),
-            Goal::Risk(_) => progress.score.unwrap_or(0),
+            Goal::Risk(level) => i64::from(progress.score.is_some_and(|score| score >= *level)),
             Goal::Runes { ids, .. } => i64::from(
                 progress.complete_state == 3 && ids.iter().all(|id| progress.runes.contains(id)),
             ),
@@ -411,13 +422,13 @@ pub fn claim(
         .into_iter()
         .filter(|mission| selection.includes(&mission.id))
     {
-        if mission_state(state, &mission.id) != MISSION_STATE_CLAIMED
+        if state_of(state, BUCKET, &mission.id) != MISSION_STATE_CLAIMED
             && (available(state, mission)
                 || mission
                     .previous
                     .as_deref()
                     .is_some_and(|id| receivable.contains(id)))
-            && mission_value(state, &mission.id) >= mission.goal.target()
+            && mission_value(state, mission) >= mission.goal.target()
         {
             totals.coin += mission.reward.coin;
             totals.pt += mission.reward.pt;
@@ -465,7 +476,10 @@ pub(super) fn detail(
         let description = match &mission.goal {
             Goal::Attempt => "在指定行动地点尝试一次行动".to_string(),
             Goal::Clear => "在指定行动地点完成一次行动".to_string(),
-            Goal::Risk(level) => format!("在指定行动地点以至少危机等级 {level} 完成行动"),
+            Goal::Risk(level) => {
+                params[0] = level.to_string();
+                format!("在指定行动地点以至少危机等级 {level} 完成行动")
+            }
             Goal::Unlock(count) => format!("累计解锁 {count} 个常驻合约"),
             Goal::Runes { ids, .. } => {
                 template = RUNE_MISSION_TEMPLATE;

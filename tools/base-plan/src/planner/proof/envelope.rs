@@ -329,22 +329,11 @@ impl Envelope {
         let mut trade = BTreeMap::new();
         let mut stock_limit = 0;
         let rate = model.trading.gold_rate;
-        // 放宽等级条件覆盖已解锁的所有档位。没有零交付技能时，可直接给每根赤金定价。
+        // 没有零交付技能时，可直接给每根赤金定价。
         let mut free_orders = false;
         let mut two_bar_special = false;
         for key in state.object_keys(&["troop", "chars"])? {
-            let id = state.get_str(&["troop", "chars", &key, "charId"])?;
-            let phase = state
-                .get_i64(&["troop", "chars", &key, "evolvePhase"])
-                .unwrap_or(0);
-            for b in rules::building_skills::active_buffs(
-                model.package,
-                &id,
-                i64::MAX,
-                phase,
-                "TRADING",
-                false,
-            ) {
+            for b in model.operator_buffs(state, &key, "TRADING").ok()? {
                 free_orders |= b.buff_id.starts_with("trade_ord_pepe");
                 two_bar_special |= b.buff_id.starts_with("trade_ord_closure");
             }

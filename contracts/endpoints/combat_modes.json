@@ -234,7 +234,7 @@
       "handler": "combat::quest_battle_finish",
       "response_fields": [
         "result", "compat_ap_fail_return", "optional_item_return", "compat_exp_scale", "compat_gold_scale",
-        "rewards", "first_rewards", "unlock_stages", "compat_unusual_rewards", "compat_additional_rewards",
+        "rewards", "first_rewards", "unlock_stages", "compat_unusual_rewards", "override_rewards", "compat_additional_rewards",
         "compat_furniture_rewards", "empty_compat_alert", "false_compat_suggest_friend",
         "empty_compat_pry_result", "optional_push_message", "optional_extra", "delta"
       ]
@@ -889,8 +889,8 @@
       "body": {"mode": "optional-object"},
       "handler": "crisis::v2_get_snapshot",
       "response_fields": [
-        {"name": "simple_data", "wire": "simple", "kind": "json", "source": "compat"},
-        {"name": "detail_data", "wire": "detail", "kind": "json", "source": "compat"},
+        {"name": "simple_data", "wire": "simple", "kind": "json"},
+        {"name": "detail_data", "wire": "detail", "kind": "json"},
         "delta"
       ]
     },

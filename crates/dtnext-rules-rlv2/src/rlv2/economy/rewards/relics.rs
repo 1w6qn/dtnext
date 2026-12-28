@@ -5,7 +5,7 @@ use dtnext_rules_core::prelude::*;
 use super::{Grant, RunRewards};
 use crate::rlv2::{
     content, gain_exploration_relic, rogue_2_story, rogue_4_relics, rogue_5_mechanics,
-    rogue_6_relics, run_counter_add, training_effects, RelicBuff,
+    rogue_6_relics, training_effects, RelicBuff,
 };
 
 pub(in crate::rlv2) fn newest_relic_slot(current: &Value, id: &str) -> Option<String> {
@@ -34,17 +34,10 @@ impl Grant<'_, '_> {
             variant = stored;
             variant.as_str()
         } else {
-            let mut effective = id;
-            if matches!(theme, "rogue_3" | "rogue_4" | "rogue_5") {
-                if let Some(resolved) = content::resolve_relic_family(pkg, self.current, id) {
-                    if content::has_relic_family(pkg, self.current, id) {
-                        return Ok(false);
-                    }
-                    effective = resolved;
-                }
-            }
-            gain_exploration_relic(self.state, pkg, self.current, theme, effective, now)?;
-            effective
+            let Some(stored) = gain_exploration_relic(self.state, pkg, self.current, theme, id, now)? else {
+                return Ok(false);
+            };
+            stored
         };
         self.activate_relic(id)?;
         if theme != "rogue_4" {
@@ -79,12 +72,6 @@ impl Grant<'_, '_> {
         // 限制作用于当前调用链，同一来源的后续行与其他槽位可继续触发。
         self.active_relics.push(base.to_owned());
         match theme {
-            "rogue_1" if self.rogue_1_exploring => {
-                run_counter_add(self.state, &["gainedRelics"], 1)
-            }
-            "rogue_3" if self.player["state"] != "INIT" => {
-                run_counter_add(self.state, &["samiRelics"], 1)
-            }
             "rogue_4" => {
                 rogue_4_relics::prepare_gain(self.state, pkg, self.current, id, &slot, &buffs)?
             }

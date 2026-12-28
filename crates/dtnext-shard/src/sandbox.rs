@@ -27,6 +27,7 @@ impl ShardWorker {
                                 content,
                                 topic,
                                 action == Action::PinTopic,
+                                now,
                             )
                             .map_err(sandbox_error)?;
                             sandbox_response(response, player)

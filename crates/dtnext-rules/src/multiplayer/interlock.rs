@@ -10,7 +10,7 @@ use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
 use self::content::{available_stage, unlocked, Activity, Kind};
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::reward_claim::{append_claimed, claimed_values, Batch, Selection};
+use crate::reward_claim::{append_claimed, claimed, Batch, Selection};
 use dtnext_rules_core::squad;
 
 pub const ID: &str = "act1lock";
@@ -188,7 +188,7 @@ pub fn claim(
 ) -> RuleResult<GrantOutcome> {
     let activity = activity_for_player(state, package, activity_id, now, true)?;
     let balance = state.get_i64_or_zero(POINTS);
-    let claimed = claimed_values(state, CLAIMED);
+    let claimed = claimed(state, CLAIMED)?;
     let selection = Selection::one_or_all(milestone_id);
     let mut milestones = activity.milestones()
         .map(|row| Ok((row.require_i64("OrderId")?, row)))
@@ -199,10 +199,15 @@ pub fn claim(
         if !selection.includes(id) || balance < row.require_i64("TokenNum")? {
             return Ok(None);
         }
-        let bundle = row.table("Item")
+        let mut bundle = row.table("Item")
             .map(|item| RewardBundle::from_record(package, item)).transpose()?
             .filter(|item| !item.id.is_empty() && item.count > 0)
-            .or_bad_request("联锁竞赛里程碑缺少奖励配置")?;
+            .or_internal("联锁竞赛里程碑缺少奖励配置")?;
+        // 官表中技巧概要·卷3和高级作战记录的奖励类型对调，以物品表为准。
+        if matches!(bundle.item_type.as_str(), "MATERIAL" | "CARD_EXP") {
+            bundle.item_type = dtnext_rules_core::item::item_type_name(package, &bundle.id)
+                .or_internal("联锁竞赛里程碑缺少物品定义")?;
+        }
         Ok(Some([bundle]))
     })?;
     if batch.ids.is_empty() {
@@ -315,12 +320,13 @@ pub fn set_squad(
     let mut seen = BTreeSet::new();
     let mut squad = Vec::new();
     for slot in squad::parse_slots(slots)? {
-        let Some(slot) = slot.filter(|slot| slot.char_inst_id != 0) else {
+        let Some(mut slot) = slot.filter(|slot| slot.char_inst_id != 0) else {
             squad.push(Value::Null);
             continue;
         };
         let inst = slot.char_inst_id;
-        RuleError::reject_if(!owned(state, inst) || reserved.contains(&inst) || !seen.insert(inst), "联锁竞赛编队包含不可用干员")?;
+        slot.resolve_owned(state, Some(package))?;
+        RuleError::reject_if(reserved.contains(&inst) || !seen.insert(inst), "联锁竞赛编队包含不可用干员")?;
         squad.push(squad::slot_json(&slot));
     }
     ensure_save(state)?;

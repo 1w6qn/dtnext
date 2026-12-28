@@ -3,7 +3,7 @@
 //! a merely similar rerun, or a stochastic sample for a fixed event coin.
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-use dtnext_rules_core::stage::COMPLETE_STATE;
+use dtnext_rules_core::stage::{StandardBattleStage, COMPLETE_STATE};
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use crate::battle::activity::{DropRound, Drops};
 use crate::battle::drop_patterns;
@@ -53,21 +53,19 @@ struct Check {
 }
 
 fn known(
-    pkg: &Package, stage: &str, started_at: i64, rank: i64, check: Check,
+    pkg: &Package, resolved: &StandardBattleStage, started_at: i64, rank: i64, check: Check,
 ) -> RuleResult<Vec<(Slot, RewardBundle)>> {
+    let stage = resolved.stage_id.as_str();
     let Some(original) = scoped(stage) else { return Ok(vec![]) };
-    let Some(info) = stage_rewards(pkg, stage) else { return Ok(vec![]) };
-    let Some(rows) = info.list("DisplayDetailRewards") else { return Ok(vec![]) };
     let active = if original == crate::act5d0::ORIGINAL {
-        // 喧闹法则复刻改用了 act14d7，常驻别传另有独立的奖励表。
-        let Some(id) = crate::act5d0::edition_at(pkg, started_at, false) else { return Ok(vec![]) };
-        Some(id.to_owned())
+        crate::act5d0::edition_at(pkg, started_at, false).map(str::to_owned)
     } else {
         active_edition(pkg, original, started_at)
     };
-    let edition = active.as_deref().unwrap_or(original);
-    let diamond = pkg.stage(stage)
-        .and_then(|row| row.i64("DiamondOnceDrop")).is_some_and(|count| count > 0);
+    // 常驻关卡的素材表和限时版不同，只校验开战时实际生效的活动。
+    let Some(edition) = active.as_deref() else { return Ok(vec![]) };
+    let Some(info) = stage_rewards(pkg, stage) else { return Ok(vec![]) };
+    let Some(rows) = info.list("DisplayDetailRewards") else { return Ok(vec![]) };
     let mut rows_by_id = std::collections::BTreeMap::new();
     let unavailable = |strict: bool, error: RuleError| -> RuleResult {
         if strict { return Err(error); }
@@ -80,20 +78,20 @@ fn known(
             continue;
         };
         let kind = row.enum_name("DropType", dtnext_data::enums::STAGE_DROP_TYPE);
-        let is_first = matches!(kind, Some("COMPLETE" | "ONCE"));
+        // 首次通过由关卡结算独立处理，活动只能补齐三星奖励中尚缺的数量。
+        if kind == Some("ONCE") { continue; }
+        let is_first = kind == Some("COMPLETE");
         let strict = if is_first { check.strict_first } else { check.strict_repeat };
         if is_first && (!check.include_first || rank != COMPLETE_STATE) { continue; }
         let entry = (|| -> RuleResult<_> {
             let id = row.nonempty_str("Id").or_internal("关卡掉落缺少物品标识")?;
             let ty = row.enum_name("Type", ITEM_TYPE_ENUM).or_internal("关卡掉落缺少物品类型")?;
             let event_item = matches!(ty, "ACTIVITY_COIN" | "ACTIVITY_ITEM");
-            if active.is_none() && event_item { return Ok(None); }
-            if is_first && id == "4002" && ty == "DIAMOND" && diamond {
-                // Standard stage settlement handles the native once-only prime.
+            if is_first && !resolved.first_rewards.iter().any(|reward| reward.id == id && reward.count == 0) {
                 return Ok(None);
             }
             let slot = match kind {
-                Some("COMPLETE" | "ONCE") => Slot::First,
+                Some("COMPLETE") => Slot::First,
                 Some("NONE") => return Ok(None),
                 Some("NORMAL") => Slot::Normal,
                 Some("SPECIAL") => Slot::Special,
@@ -121,9 +119,7 @@ fn known(
             unavailable(strict, RuleError::internal(format!("原包掉落有不同奖励类别，不能合并推断：{stage}/{id}")))?;
             continue;
         };
-        // 干员不在物品表中，首通类型取自关卡展示行。
-        let fallback_type = (is_first && ty == "CHAR").then_some(ty);
-        let reward = drops.item(is_first, id, fallback_type);
+        let reward = drops.item(is_first, id, None);
         if let Some(item) = reward.filter(|r| r.item_type == ty) {
             // An explicit zero is proof of no award, not a synthetic item.
             if item.count > 0 { out.push((slot, item)); }
@@ -140,7 +136,7 @@ fn known(
     Ok(out)
 }
 
-pub(crate) fn require_native_settlement(pkg: &Package, stage: &str, started_at: i64, first: bool) -> RuleResult {
+pub(crate) fn require_native_settlement(pkg: &Package, stage: &StandardBattleStage, started_at: i64, first: bool) -> RuleResult {
     // DisplayDetailRewards 未分评级。二星仅按实际 PassRewards 或二星配置结算。
     known(pkg, stage, started_at, COMPLETE_STATE, Check {
         include_first: first, strict_first: first, strict_repeat: true,
@@ -151,7 +147,7 @@ pub(crate) fn require_native_settlement(pkg: &Package, stage: &str, started_at: 
 pub(crate) fn apply_native_settlement(round: DropRound<'_>, drops: &mut Drops) -> RuleResult {
     if !rank_passed(round.rank) { return Ok(()); }
     let paid = round.stage.ap_cost > 0 && round.ap_charged > 0;
-    for (slot, item) in known(round.package, &round.stage.stage_id, round.started_at, round.rank, Check {
+    for (slot, item) in known(round.package, round.stage, round.started_at, round.rank, Check {
         // Only the final settlement's first-clear gate issues this vector.
         // A repeat must not start failing because its unused first reward is unknown.
         include_first: true, strict_first: false, strict_repeat: paid && round.rank == COMPLETE_STATE,

@@ -153,11 +153,9 @@ impl Collection {
         }
     }
 
-    fn choices(self, theme: &str) -> &'static [(i64, &'static str)] {
+    fn choices(self) -> &'static [(i64, &'static str)] {
         match self {
-            Self::Grade if theme == "rogue_2" => &[(1, "未解锁"), (2, "已解锁")],
-            Self::Grade if theme == "rogue_3" => &[(0, "未解锁"), (2, "已解锁")],
-            Self::Grade => &[(0, "未解锁"), (1, "已解锁"), (2, "已通关")],
+            Self::Grade => &[(0, "未解锁"), (1, "已解锁"), (2, "已使用")],
             Self::Band => &[(0, "未解锁"), (1, "已解锁")],
             Self::Relic => &[(0, "未解锁"), (1, "已解锁"), (2, "已获得")],
         }
@@ -431,7 +429,7 @@ impl Rogue {
                 p.muted,
             ));
         }
-        let choices = self.collection.choices(theme);
+        let choices = self.collection.choices();
         let (page, items) = self.query.page(items);
         for (i, (id, state)) in items {
             let title = if self.collection == Grade { format!("难度 {id}") } else { id.clone() };

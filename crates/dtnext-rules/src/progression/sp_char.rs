@@ -26,9 +26,7 @@ struct CharState {
 }
 
 fn find_char(state: &mut PlayerState, char_id: &str) -> Option<CharState> {
-    let key = state.object_keys(&["troop", "chars"])?.into_iter().find(|key| {
-        state.get_str(&["troop", "chars", key, "charId"]).unwrap_or_default() == char_id
-    })?;
+    let key = state.character_key(char_id)?;
     let row = state.object_row(&["troop", "chars", &key])?;
     Some(CharState {
         evolve_phase: row.get_i64("evolvePhase").unwrap_or(0),
@@ -67,8 +65,14 @@ pub fn get_sp_char_mission_reward(
     }
     let closes_at = dtnext_rules_core::gamedata::root(package)
         .and_then(|row| row.i64("RejectSpCharMission"))
-        .filter(|&ts| ts > 0);
-    RuleError::reject_if(closes_at.is_some_and(|ts| now >= ts), "旧异格干员任务已结束")?;
+        .or_internal("异格干员任务缺少关闭时间")?;
+    RuleError::reject_if(now >= closes_at, "旧异格干员任务已结束")?;
+    // 同组可能含任务关闭后新增的形态，例如陈的第二个异格。旧任务只配对当时有任务的干员。
+    let family = dtnext_rules_core::favor::family(package, char_id).or_internal("异格干员任务缺少关联组")?;
+    let partner = family.iter().find(|id| {
+        id.as_str() != char_id && package.list(CHAR_META_TABLE, "SpCharMissions", id).is_some()
+    }).or_internal("异格干员任务缺少对应干员")?;
+    RuleError::reject_if(!state.owns_character(partner), "需同时持有原型干员和对应异格干员")?;
     let condition = mission.enum_name("CondType", MISSION_COND_ENUM)
         .or_internal("异格干员任务条件类型无效")?;
     if condition == "EVOLVE_PHASE" {
@@ -204,6 +208,5 @@ pub fn addon_story_unlock(
     let collections =
         dtnext_rules_core::medal::settle_collection_medals(state, package, now, &finished)?;
     finished.extend(collections);
-    dtnext_rules_core::medal::mark_pending_finished(state, &finished)?;
     Ok(finished)
 }

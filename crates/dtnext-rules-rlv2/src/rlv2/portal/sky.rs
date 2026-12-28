@@ -918,17 +918,18 @@ pub(in crate::rlv2) fn leave(
     player: &mut Value,
     zone: i64,
 ) -> RuleResult<bool> {
-    if !is_zone(current, zone) {
-        return Ok(false);
-    }
+    let Some(sky) = current.pointer_mut(&zone_path(zone)) else { return Ok(false) };
     let cursor = crate::ext::ext_get(state, ENTRY).or_internal("岁兽残识返回位置缺失")?;
-    let remaining = ap(current, zone);
+    if matches!(sky["id"].as_str(), Some("zone_sky_1" | "zone_sky_3")) {
+        crate::ext::ext_set_i64(state, &["rlv2", "run", "leftFeishi"], 1)?;
+    }
+    let remaining = sky["ap"].i64_or_zero();
+    sky["ap"] = json!(0);
     if remaining > 0 && keeps_candle(pkg, &current["game"]) {
         let item = sky_module(pkg).and_then(|module| sky_ap_item(&module))
             .or_bad_request("原包缺少岁兽残识行动点物品")?;
         consumable_add(current, item, remaining);
     }
-    current["module"]["sky"]["zones"][zone.to_string()]["ap"] = json!(0);
     player["cursor"] = cursor;
     crate::ext::ext_remove(state, ENTRY)?;
     Ok(true)

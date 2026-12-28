@@ -5,8 +5,8 @@ pub(super) struct Operators {
     selected: String,
 }
 
-fn name<'a>(catalog: &'a Value, id: &'a str) -> &'a str {
-    catalog[id]["name"].as_str().unwrap_or(id)
+fn name<'a>(entry: &'a Value, id: &'a str) -> &'a str {
+    entry["name"].as_str().unwrap_or(id)
 }
 
 impl Operators {
@@ -36,7 +36,7 @@ impl Operators {
         }
         let (page, results) = self.query.page(results);
         for (i, (id, entry)) in results {
-            let title = name(catalog, id);
+            let title = name(entry, id);
             let mut line = row().gap(px(6.)).child(
                 label(format!("{title}  ·  {id}"), 13., p.text).truncate().flex_1(),
             );
@@ -64,17 +64,18 @@ impl Operators {
 
     pub(super) fn render(&self, current: &Value, catalog: &Value, p: Palette, cx: &Context<Console>) -> Div {
         let chars = &current["troop"]["chars"];
+        let members = &catalog["members"];
         let mut entries: Vec<_> = chars.as_object().into_iter().flatten().collect();
         entries.sort_by_key(|(inst, _)| inst.parse::<i64>().ok());
         let mut body = col().gap(px(9.))
             .child(label("只调整本局队伍，不增减希望，也不改变账号练度。", 13., p.muted))
-            .child(self.search(chars, catalog, p, cx));
+            .child(self.search(chars, &catalog["recruits"], p, cx));
         let Some(&(inst, op)) = entries.iter().find(|(id, _)| *id == &self.selected).or_else(|| entries.last())
             else { return body.child(label("队伍暂无干员", 14., p.muted)) };
         let mut roster = row().gap(px(6.)).flex_wrap();
         for (i, (key, member)) in entries.into_iter().enumerate() {
             let selected = key == inst;
-            let text = format!("#{key}  {}", name(catalog, string(&member["charId"])));
+            let text = format!("#{key}  {}", name(&members[key], string(&member["charId"])));
             let key = key.clone();
             roster = roster.child(click(
                 ("run-member", i),
@@ -88,7 +89,8 @@ impl Operators {
             ));
         }
         let id = string(&op["charId"]);
-        let title = name(catalog, id);
+        let member = &members[inst];
+        let title = name(member, id);
         let button = |key: &'static str, index: usize, text: &'static str, active: bool,
                       operation: &'static str, value: i64, detail: String| {
             let action = json!({"kind":"operators","op":operation,"inst":inst,"index":index,"value":value});
@@ -100,7 +102,9 @@ impl Operators {
             .child(button("operator-remove", 0, "移出队伍", false, "remove", 0, "移出队伍".into()));
         body = body.child(roster).child(heading);
         let mut phase = row().gap(px(6.)).flex_wrap();
-        let max_phase = catalog[id]["phase"].as_u64().unwrap_or_default();
+        let Some(max_phase) = member["phase"].as_u64() else {
+            return body.child(label("缺少本局干员的职业或精英阶段资料", 13., p.muted));
+        };
         for (i, text) in ["未精英化", "精一", "精二"].into_iter().enumerate() {
             if i as u64 <= max_phase {
                 phase = phase.child(button("operator-phase", i, text, op["evolvePhase"] == i as i64,
@@ -115,8 +119,10 @@ impl Operators {
             return body.child(label("该干员没有技能", 13., p.muted));
         };
         let mut levels = row().gap(px(5.)).flex_wrap().child(label("技能等级", 13., p.muted));
-        let cap = catalog[id]["skillCap"].as_u64().unwrap_or(7) as usize;
-        for (i, text) in ["1", "2", "3", "4", "5", "6", "7"].into_iter().take(cap).enumerate() {
+        let Some(cap) = member["skillCap"].as_i64() else {
+            return body.child(label("缺少当前阶段的技能解锁条件", 13., p.muted));
+        };
+        for (i, text) in ["1", "2", "3", "4", "5", "6", "7"].into_iter().take(cap as usize).enumerate() {
             let level = i as i64 + 1;
             levels = levels.child(button("operator-level", i, text, op["mainSkillLvl"] == level,
                 "level", level, format!("技能等级 {level}")));
@@ -124,7 +130,8 @@ impl Operators {
         body = body.child(levels);
         for (index, skill) in skills.iter().enumerate() {
             let key = string(&skill["skillId"]);
-            let name = catalog[id]["skills"][key].as_str().unwrap_or(key);
+            let definition = &member["skills"][key];
+            let name = name(definition, key);
             let mut line = row().gap(px(6.)).child(
                 label(format!("{}  ·  {name}", index + 1), 13., p.text).truncate().flex_1(),
             );
@@ -134,12 +141,19 @@ impl Operators {
                     selected, "skill", index as i64, format!("默认技能改为 {name}")));
                 if op["evolvePhase"] == 2 {
                     let mastery = skill["specializeLevel"].as_i64().unwrap_or_default();
-                    if mastery > 0 {
-                        line = line.child(button("operator-less", index, "−", false, "mastery", mastery - 1,
-                            format!("{name} 专精 {}", mastery - 1)));
+                    let limit = definition["masteryCap"].as_i64();
+                    if mastery > 0 && let Some(max) = limit {
+                        let target = if op["mainSkillLvl"] == cap { (mastery - 1).min(max) } else { 0 };
+                        line = line.child(button("operator-less", index, "−", false, "mastery", target,
+                            format!("{name} 专精 {target}")));
                     }
-                    line = line.child(label(format!("专精 {mastery}"), 13., p.muted));
-                    if mastery < 3 && op["mainSkillLvl"] == cap as i64 {
+                    let detail = match limit {
+                        Some(0) if mastery == 0 => "当前不可专精".to_owned(),
+                        Some(max) => format!("专精 {mastery} / {max}"),
+                        None => format!("专精 {mastery} · 缺少解锁条件"),
+                    };
+                    line = line.child(label(detail, 13., p.muted));
+                    if limit.is_some_and(|max| mastery < max) && op["mainSkillLvl"] == cap {
                         line = line.child(button("operator-more", index, "＋", false, "mastery", mastery + 1,
                             format!("{name} 专精 {}", mastery + 1)));
                     }

@@ -1,7 +1,6 @@
 //! changeScale 以 raw AP/秒计，1 点/时对应 100。官服三人制造站实测为 -55，扣除人数减免 +10 后基础值为 -65。
 //! 基建时钟启用后，中枢全员恢复按持有者求和，不能重复计入 global 的最大单份值。
 use super::skill_text::{character_name, room_has_name, stat_values, term_member_names};
-pub use crate::building_skills::active_buffs_with_slot_selection;
 pub use crate::building_skills::{active_buffs, buff_group_key, ActiveBuff};
 use crate::building_skills::{Operator, BUFFS_CONTAINER, BUILDING_TABLE};
 use crate::building_timeline::ActivationFlag;
@@ -28,6 +27,7 @@ pub use control::{
     CONTROL_TRADE_THRESHOLD,
 };
 pub use dorm::exchange_dorm_pair;
+pub(crate) use dorm::lock_dorm_on_entry;
 use dorm::keyword_text;
 pub use dorm::{
     apply_dorm_mood_exchange, classify_dorm_scope, dorm_lock_enabled, enable_dorm_lock,
@@ -65,8 +65,6 @@ pub fn read_building_ap(state: &mut PlayerState, key: &str) -> Option<f64> {
 }
 pub const WORK_BASE_SCALE: i64 = -65;
 const STANDARD_WORK_COST: i64 = 100;
-pub const DORM_BASE_POINTS: f64 = 1.5;
-pub const DORM_PER_LEVEL_POINTS: f64 = 0.1;
 pub const DORM_PER_COMFORT_POINTS: f64 = 0.0004;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -190,10 +188,17 @@ struct MoodProjection {
     pub outcome: MoodOutcome,
     pub active: HashMap<i64, Vec<ActiveBuff>>,
     pub slots: Vec<RoomSlot>,
-    pub highest_per_slot: bool,
+    pub elapsed_clock_active: bool,
 }
 
 fn skill_mood_cost<'a>(active: impl IntoIterator<Item = &'a ActiveBuff>) -> f64 {
+    skill_mood_cost_by(active, |_| 1)
+}
+
+fn skill_mood_cost_by<'a>(
+    active: impl IntoIterator<Item = &'a ActiveBuff>,
+    units: impl Fn(&ActiveBuff) -> i64,
+) -> f64 {
     let mut best: BTreeMap<&str, (f64, i64, i64)> = BTreeMap::new();
     for buff in active {
         let Some(points) = parse_mood_cost_points(&buff.description) else {
@@ -211,7 +216,7 @@ fn skill_mood_cost<'a>(active: impl IntoIterator<Item = &'a ActiveBuff>) -> f64 
             }
         };
         if higher {
-            best.insert(key, (points, buff.cond_phase, buff.cond_level));
+            best.insert(key, (points * units(buff) as f64, buff.cond_phase, buff.cond_level));
         }
     }
     best.values().map(|(points, _, _)| *points).sum()
@@ -227,24 +232,6 @@ pub fn recompute_char_scales_at(
     package: Option<&Package>,
     now: i64,
 ) -> RuleResult<MoodOutcome> {
-    recompute_char_scales_inner(state, package, now, true)
-}
-
-/// 贸易方案手动设置的库存上限不能被自动房间投影覆盖。
-pub fn refresh_trade_solution_mood(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> RuleResult<MoodOutcome> {
-    recompute_char_scales_inner(state, Some(package), now, false)
-}
-
-fn recompute_char_scales_inner(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    project_room_outputs: bool,
-) -> RuleResult<MoodOutcome> {
     let Some(package) = package else {
         return Ok(MoodOutcome::default());
     };
@@ -253,12 +240,12 @@ fn recompute_char_scales_inner(
         outcome,
         active,
         slots,
-        highest_per_slot,
-    }) = project_mood(state, package, now, project_room_outputs)?
+        elapsed_clock_active,
+    }) = project_mood(state, package, now)?
     else {
         return Ok(MoodOutcome::default());
     };
-    if highest_per_slot {
+    if elapsed_clock_active {
         crate::accrue::project_labor_speed(state)?;
         if now > 0 {
             crate::accrue::refresh_hire_timeline(state, package, now)?;

@@ -164,14 +164,23 @@ impl Economy {
         if protect_shared_cells {
             self.check_occupancy(&tokens)?;
         }
+        let deployed = self.deployed_character_count();
         if let Some((max_deployed, max_bench)) = legacy_limits {
-            let deployed = self.deployed_character_count();
             if self.reserve_count(shop.season) > max_bench
                 || deployed > max_deployed
                 || i32::try_from(deployed).ok() != Some(argument(args, "deployCount")?)
             {
                 return Err(RuleError::bad_request("卫戍协议部署数量不符或超限"));
             }
+        } else {
+            // 规程召唤物的占位由客户端计入 deployCount，本地阵容编辑只提供站位。
+            let occupied = args["deployCount"]
+                .as_u64()
+                .map_or(deployed + tokens.len(), |count| deployed.max(count as usize));
+            RuleError::reject_if(
+                occupied > self.max_deployment(shop.season),
+                "卫戍协议部署数量超限",
+            )?;
         }
         tokens.sort_unstable_by_key(|token| token.position);
         self.token_positions = tokens;

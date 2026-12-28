@@ -2,40 +2,9 @@ use std::collections::HashSet;
 
 use crate::{persist, ShardWorker};
 use dtnext_ops::squad::{EditError, EditResult, EditSquad};
+use dtnext_rules::save_edit::new_squad_slot;
 use dtnext_state::STANDARD_SQUAD_SLOTS;
-use serde_json::{json, Map, Value};
-
-fn form_settings(source: &Value) -> Value {
-    json!({
-        "skillIndex": source["defaultSkillIndex"].as_i64()
-            .filter(|i| i32::try_from(*i).is_ok()).unwrap_or(0),
-        "currentEquip": source["currentEquip"].as_str(),
-    })
-}
-
-fn new_slot(id: i32, operator: &Value) -> Value {
-    let mut slot = form_settings(operator);
-    slot["charInstId"] = json!(id);
-    let forms: Map<String, Value> = operator["tmpl"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(key, form)| !key.is_empty() && form.is_object())
-        .map(|(key, form)| (key.clone(), form_settings(form)))
-        .collect();
-    if !forms.is_empty() {
-        if let Some(active) = operator["currentTmpl"]
-            .as_str()
-            .filter(|key| forms.contains_key(*key))
-        {
-            slot["currentTmpl"] = json!(active);
-            slot["skillIndex"] = forms[active]["skillIndex"].clone();
-            slot["currentEquip"] = forms[active]["currentEquip"].clone();
-        }
-        slot["tmpl"] = Value::Object(forms);
-    }
-    slot
-}
+use serde_json::{json, Value};
 
 fn same_members(left: &[Option<i32>], right: &[Option<i32>]) -> bool {
     (0..left.len().max(right.len()))
@@ -133,7 +102,7 @@ impl ShardWorker {
                     .filter(|value| matches(value))
                     .or_else(|| previous_slots.iter().find(|value| matches(value)))
                     .cloned()
-                    .unwrap_or_else(|| new_slot(id, &operator)),
+                    .unwrap_or_else(|| new_squad_slot(id, &operator)),
             );
         }
         // Avoid writing a new WAL record or advancing the formation mission for retries with unchanged slots.

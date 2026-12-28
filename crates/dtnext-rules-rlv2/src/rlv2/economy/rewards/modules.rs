@@ -110,7 +110,7 @@ impl Grant<'_, '_> {
     fn vision(&mut self, count: i64) -> RuleResult {
         let pkg = self.run.pkg;
         crate::rlv2::runtime::with_player(self.current, self.player, |current| {
-            rogue_3_chaos::change_vision(current, pkg, count);
+            rogue_3_chaos::grant_vision(self.state, current, pkg, count);
             rogue_3_modes::record_vision(self.state, current)
         })
     }

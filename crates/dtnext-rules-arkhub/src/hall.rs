@@ -1,6 +1,8 @@
 use super::*;
 use dtnext_rules_core::activity::main_entry_cleared;
 
+const PRIVATE_ROOM_COOLDOWN: i64 = 5 * 60;
+
 pub(super) fn check_entry(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -37,14 +39,14 @@ fn scene_spawn(package: &Package, map: i64) -> Option<[f32; 3]> {
 pub(super) fn reserve(state: &mut PlayerState, now: i64) -> RuleResult<Value> {
     if state
         .get_i64(&hub("protectTs"))
-        .is_some_and(|until| now < until)
+        .is_some_and(|until| now <= until)
     {
         return Ok(json!({"reserved": false}));
     }
-    // InvitationSendCd 限制邀请频率，不能推断会场预订冷却时间。
-    Err(RuleError::bad_request(
-        "当前原包未提供个人会场预订冷却，不能新建会场",
-    ))
+    // 客户端在 protectTs < 当前秒时才允许再次建房，记录冷却的最后一秒。
+    state.set_i64(&hub("protectTs"), now + PRIVATE_ROOM_COOLDOWN - 1)?;
+    state.set_i64(&["dnExt", "arkhub", "guideFlags", "arkhub_login"], 1)?;
+    Ok(json!({"reserved": true}))
 }
 
 pub(super) fn profile(
@@ -53,7 +55,15 @@ pub(super) fn profile(
     now: i64,
     args: &Value,
 ) -> RuleResult<Value> {
+    let channel_limit = package
+        .and_then(configuration)
+        .and_then(|activity| activity.table("ConstData"))
+        .and_then(|constants| constants.i64("MaxChannelPlayerLimit"))
+        .filter(|&limit| limit > 0)
+        .or_internal("奇象巡展缺少有效会场人数上限")?;
     Ok(json!({
+        "channelLimit": channel_limit,
+        "updateGuideOpen": now >= PHASE_TWO,
         "nickname": state.get(&["status", "nickName"]).unwrap_or(json!("")),
         "nickNumber": state.get(&["status", "nickNumber"]).unwrap_or(json!("")),
         "level": state.get_i64(&["status", "level"]).unwrap_or(1),
@@ -89,9 +99,10 @@ pub(super) fn set_squad(
 ) -> RuleResult<Value> {
     let content = dex::Content::load(package)?;
     let max_slots = content.limit("OperatorTeamSize")?;
+    let squad_count = content.limit("TotalSquadCnt")?;
     let index = args["index"]
         .as_u64()
-        .filter(|n| *n < 4)
+        .filter(|n| *n < squad_count as u64)
         .ok_or_else(invalid)? as usize;
     let slots = dtnext_rules_core::squad::parse_slots(&args["slots"])?;
     if slots.len() > max_slots {

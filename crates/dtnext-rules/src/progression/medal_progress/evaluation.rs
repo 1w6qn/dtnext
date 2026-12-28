@@ -29,9 +29,9 @@ pub(super) mod conditions {
         ctx: &mut Ctx,
         state: &mut PlayerState,
         def: &MedalDef,
-        param: &[String],
         now: i64,
     ) -> Option<Derived> {
+        let param = &def.params;
         if let Some((rule, _)) = def.roster {
             return super::progress::roster_progress(pkg, ctx, state, rule, param)
                 .map(|(progress, target)| Derived::Progress { progress, target });
@@ -42,29 +42,36 @@ pub(super) mod conditions {
                 // 商店按活动期汇总，装置激活只在战报事件内结算。
                 "ActivityCoinCost" | "PassStageWithActiveTotal" => return None,
                 "ActivityHoldTaichi" if !activity::act9d0::rewarding(pkg, param.first()?, now) => return None,
-                "Rlv2PassNode" => {
-                    let row = ctx.rlv2_theme(state, param.first()?)?;
-                    return Some(Derived::Progress {
-                        progress: row.stage_sum.max(counter.total(&ctx.baselines, state)),
-                        target: counter.target?,
-                    });
-                }
                 _ => return def.counter_progress(&ctx.baselines, state),
             }
         }
         match template {
-            "PassStageSome" => stages::pass_stages(pkg, ctx, state, def, param),
+            "PassStageSome" => stages::pass_stages(ctx, state, def),
             "PassStoryStageSome" => stages::pass_story_stages(ctx, state, param),
+            activity_medals::MILESTONE_POINT => {
+                let id = required_param(param, 0)?;
+                if id == crate::multiplay_verify2::ID
+                    && !crate::multiplay_verify2::missions::available(state, pkg, now)
+                {
+                    return None;
+                }
+                let target = positive_param(param, 1)?;
+                let linked = ctx.defs.groups.activities.get(&def.id)?;
+                let progress = linked.iter().filter_map(|id| {
+                    let activity = pkg.activity_info(id)?;
+                    if activity.i64("StartTime")? > now {
+                        return None;
+                    }
+                    let family = activity.enum_name("Type", dtnext_data::enums::ACTIVITY_TYPE)?;
+                    state.get_i64(&["activity", family, id, "milestone", "point"])
+                }).max()?;
+                Some(Derived::Progress { progress, target })
+            }
             "CampaignsComplete" => {
-                let camp_id = required_param(param, 0)?;
-                let kills = ctx
-                    .campaign_kills
-                    .get_or_insert_with(|| load_campaign_kills(state));
-                Some(Derived::Flag(
-                    kills
-                        .get(camp_id)
-                        .is_some_and(|&count| count >= CAMPAIGN_FULL_KILLS),
-                ))
+                let id = required_param(param, 0)?;
+                let done = state.get(&["campaignsV2", "instances", id])
+                    .is_some_and(|row| crate::campaign::fully_rewarded(pkg, id, &row));
+                Some(Derived::Flag(done))
             }
             "CharStoryUnlock" => {
                 let char_id = required_param(param, 0)?;
@@ -92,7 +99,7 @@ pub(super) mod conditions {
                     .item_times
                     .get_or_insert_with(|| load_item_times(state))
                     .get(item_id);
-                Some(binary_progress(ts.is_some_and(|&ts| ts <= deadline)))
+                Some(binary_progress(ts.is_some_and(|&ts| ts > 0 && ts <= deadline)))
             }
             "CrisisStageScoreSome" => {
                 crisis::reached_stage_score(ctx, state, param).map(binary_progress)
@@ -213,13 +220,6 @@ pub(super) mod progress {
             template if template.starts_with("ActMultiV3") => {
                 crate::multiplay_v3::missions::medal_progress(state, pkg, now, template, param)
             }
-            activity::act44side::MEDAL_TEMPLATE
-                if param
-                    .first()
-                    .is_some_and(|id| id == crate::multiplay_verify2::ID) =>
-            {
-                crate::multiplay_verify2::missions::medal_progress(state, pkg, now, template, param)
-            }
             "ActMultiplayVerify2StageTotalScore" | "ActMultiplayVerify2PassStageWithScore" => {
                 crate::multiplay_verify2::missions::medal_progress(state, pkg, now, template, param)
             }
@@ -239,27 +239,11 @@ pub(super) mod progress {
                 let point = state.get_i64(&["dungeon", "sixStar", "groups", group, "point"])?;
                 Some((point, target))
             }
-            "Rlv2PassNode" | "Rlv2EndingCollect" | "Rlv2CollectRelic" | "Rlv2GetTeamReward"
-            | "Rlv2BpLevel" => roguelike::theme_progress(pkg, ctx, state, template, param),
-            "Rlv2EndingWithModeGrade"
-                if matches!(
-                    param.first().map(String::as_str),
-                    Some("rogue_2" | "rogue_4" | "rogue_6")
-                ) =>
-            {
-                roguelike::ending_grade(ctx, state, param)
+            "Rlv2EndingCollect" | "Rlv2CollectRelic" | "Rlv2GetTeamReward" | "Rlv2BpLevel" => {
+                roguelike::theme_progress(pkg, ctx, state, template, param)
             }
-            "Rlv2PassZone"
-            | "Rlv2CompleteNodeMission"
-            | "Rlv2Recruit"
-            | "Rlv2FinishBattleWithSpecChar"
-                if param.first().is_some_and(|theme| theme == "rogue_2") =>
-            {
-                roguelike::rogue_2_action(state, template, param)
-            }
-            "Rlv2UnlockBand" if param.first().is_some_and(|theme| theme == "rogue_2") => {
-                roguelike::rogue_2_bands(state, param)
-            }
+            "Rlv2EndingWithModeGrade" => roguelike::ending_grade(ctx, state, param),
+            "Rlv2UnlockBand" => roguelike::unlocked_bands(pkg, state, param),
             name if name.starts_with("Sbv2") || name.starts_with("Sbv3") => {
                 sandbox_progress(ctx, state, template, param)
             }
@@ -267,8 +251,9 @@ pub(super) mod progress {
                 // 任务列表允许任选，只有未指定数量时才要求完成整份列表。
                 let raw = param.first().map(String::as_str).unwrap_or("");
                 if raw.contains(';') {
-                    let (hits, total) = ctx.editions.mission_list(raw, &ctx.claimed);
-                    let target = param_num(param, 1, total);
+                    let ids = raw.split(';').filter(|id| !id.is_empty());
+                    let target = param_num(param, 1, ids.clone().count() as i64);
+                    let hits = ids.filter(|&id| ctx.claimed.contains(id)).count() as i64;
                     Some((hits, target))
                 } else {
                     Some((ctx.claimed.len() as i64, param_num(param, 0, 0)))
@@ -346,11 +331,6 @@ pub(super) mod snapshot {
             .map(|(id, row)| (Arc::clone(id), row.get_i64("state").unwrap_or(0))).collect()
     }
 
-    pub(in super::super) fn load_campaign_kills(state: &mut PlayerState) -> HashMap<String, i64> {
-        entries(state, &["campaignsV2", "instances"]).into_iter()
-            .map(|(id, entry)| (id, entry["maxKills"].i64_or_zero())).collect()
-    }
-
     pub(in super::super) fn load_char_stories(state: &mut PlayerState) -> HashMap<String, HashSet<Arc<str>>> {
         let mut out = HashMap::new();
         for char_id in state.object_keys(&["troop", "addon"]).unwrap_or_default() {
@@ -400,10 +380,9 @@ pub(super) mod snapshot {
 
     #[derive(Default)]
     pub(in super::super) struct Rlv2Theme {
-        pub(in super::super) stage_sum: i64,
         pub(in super::super) ending_modes: HashSet<String>,
         pub(in super::super) ending_grade: HashMap<String, i64>,
-        pub(in super::super) relics_owned: i64,
+        pub(in super::super) relics_owned: OnceLock<Option<i64>>,
         pub(in super::super) team_rewards: i64,
         pub(in super::super) bp_point: i64,
     }
@@ -415,25 +394,26 @@ pub(super) mod snapshot {
         };
         for theme in themes {
             let mut row = Rlv2Theme::default();
-            if let Some(counts) = state.object_rows(&["rlv2", "outer", &theme, "record", "stageCnt"]) {
-                row.stage_sum = counts.filter_map(|(_, value)| value.as_i64()).sum();
-            }
+            let counts = rlv2::ExplorationCounts::load(state, &theme);
             for mode in ["NORMAL", "MONTH_TEAM"] {
-                if let Some(ids) = state.object_keys(&["rlv2", "outer", &theme, "record", "endingCnt", mode]) {
-                    row.ending_modes.extend(ids);
-                }
+                row.ending_modes.extend(counts.endings(mode).map(str::to_owned));
             }
             let mut entry = Value::Null;
-            if matches!(theme.as_str(), "rogue_2" | "rogue_4" | "rogue_6") {
-                entry["record"] = state.get(&["rlv2", "outer", &theme, "record"]).unwrap_or_default();
-            }
-            if theme == "rogue_4" {
-                if let Some(grade) = rlv2::rogue_4_best_normal_grade(&entry) {
-                    row.ending_grade.insert("NORMAL".into(), grade);
-                }
-            }
-            if theme == "rogue_2" {
-                if let Some(grade) = rlv2::rogue_2_best_normal_grade(&entry) {
+            entry["record"] = state.get(&["rlv2", "outer", &theme, "record"]).unwrap_or_default();
+            if let Some(prefix) = match theme.as_str() {
+                "rogue_1" => Some("ro_ending_"),
+                "rogue_2" => Some("ro2_ending_"),
+                "rogue_3" => Some("ro3_ending_"),
+                "rogue_4" => Some("ro4_ending_"),
+                "rogue_5" => Some("ro5_ending_"),
+                _ => None,
+            } {
+                let cleared = entry["record"]["bandCnt"].object_values()
+                    .flat_map(|band| band.object_entries())
+                    .filter(|(id, n)| id.starts_with(prefix) && *id != "ro3_ending_c" && n.i64_or_zero() > 0)
+                    .map(|(id, _)| id.clone());
+                row.ending_modes.extend(cleared);
+                if let Some(grade) = rlv2::completed_grade(&entry, prefix, &counts) {
                     row.ending_grade.insert("NORMAL".into(), grade);
                 }
             }
@@ -445,11 +425,6 @@ pub(super) mod snapshot {
                     }
                     row.ending_modes.extend(endings.into_keys());
                 }
-            }
-            if let Some(relics) = state.object_rows(&["rlv2", "outer", &theme, "collect", "relic"]) {
-                row.relics_owned = relics
-                    .filter(|(_, item)| item.get_i64("state").or_else(|| item.as_i64()) == Some(2))
-                    .count() as i64;
             }
             row.team_rewards = state.object_len(&["rlv2", "outer", &theme, "monthTeam", "reward"])
                 .unwrap_or(0) as i64;

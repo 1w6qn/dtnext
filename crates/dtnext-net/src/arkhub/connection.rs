@@ -48,6 +48,10 @@ pub(super) async fn run(stream: TcpStream, context: &Context) -> io::Result<()> 
                 let frame = frame?;
                 let room = session.scene.room.clone();
                 let map = session.map_id;
+                // 选房后仍可能等待分片写入首次引导或建房冷却。名额保留到会场状态发布。
+                let _entry = (frame.main_id == GAMEPLAY_MAIN_ID
+                    && matches!(frame.sub_id, ENTER_SCENE_REQ | CHANGE_SCENE_REQ))
+                    .then(|| context.state.arkhub.room_entry(&session.uid));
                 let output = receive(&mut session, context, &frame).await?;
                 if !session.uid.is_empty() && !context.state.arkhub.publish(&session, &sender) {
                     return Ok(());

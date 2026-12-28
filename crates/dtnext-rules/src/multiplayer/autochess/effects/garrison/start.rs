@@ -1,5 +1,5 @@
 use super::*;
-use rand::{rngs::StdRng, Rng, SeedableRng};
+use rand::{rngs::StdRng, Rng};
 
 pub(in super::super) fn start_round(
     context: &EffectContext<'_>,
@@ -10,10 +10,14 @@ pub(in super::super) fn start_round(
     let units: Vec<_> = economy.deployed().cloned().collect();
     let pool = round_equipment_pool(season, economy.shop_level);
     for unit in units {
+        let mut equipment_rng = None;
         for effect in garrison_effects(season, &unit, "SERVER_PREP_START") {
             match effect.key {
                 "SERVER_GAIN_RANDOM_EQUIP" if !pool.is_empty() => {
-                    grant_random_equipment(context, economy, effects, unit.inst_id, &pool)?;
+                    // 同一干员的多次随机配发共用一个随机序列，每件都按更新后的库存抽取。
+                    let rng = equipment_rng
+                        .get_or_insert_with(|| effects.reward_rng(context.round, unit.inst_id));
+                    grant_random_equipment(season, economy, effects, rng, &pool)?;
                 }
                 "SERVER_UPGRADE_SELF_EQUIP" => promote_equipped(season, economy, &unit)?,
                 "SERVER_MOST_BOND" if start_condition(economy, &unit, &effect)? => {
@@ -87,13 +91,12 @@ fn round_equipment_pool(season: &Value, shop_level: i32) -> Vec<&str> {
 }
 
 fn grant_random_equipment(
-    context: &EffectContext<'_>,
+    season: &Value,
     economy: &mut Economy,
     effects: &mut EffectState,
-    inst_id: i32,
+    rng: &mut StdRng,
     pool: &[&str],
 ) -> RuleResult {
-    let season = context.season;
     let stock = economy.equipment_stock();
     let available: Vec<_> = pool
         .iter()
@@ -107,10 +110,7 @@ fn grant_random_equipment(
     if available.is_empty() {
         return Ok(());
     }
-    let seed = (u64::from(effects.seed as u32) << 32)
-        | (u64::from(context.round) << 24)
-        | u64::from(inst_id as u32);
-    let index = StdRng::seed_from_u64(seed).gen_range(0..available.len());
+    let index = rng.gen_range(0..available.len());
     effects.grant_selected_equipment(season, economy, available[index])
 }
 

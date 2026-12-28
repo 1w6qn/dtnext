@@ -66,7 +66,7 @@ fn seed_mode_grade(
         // Native admission may still insist on a real run/ending or
         // previous successful challenge; those gates are unchanged.
         let mut trial = projected.clone();
-        grant_entry(&mut trial, theme, mode, grade);
+        grant_entry(&mut trial, mode, grade);
         checked.set_value(&path, trial)?;
         if native_entry(&mut checked, pkg, detail, &args, now) {
             accepted.push(predefined.unwrap_or_default());
@@ -78,7 +78,7 @@ fn seed_mode_grade(
     if accepted.is_empty() { return Ok(()); }
     accepted.sort_unstable();
     accepted.dedup();
-    grant_entry(&mut projected, theme, mode, grade);
+    grant_entry(&mut projected, mode, grade);
     // Only rows in an admitted, released INIT are eligible. Development and
     // account-mastery substitutions remain owned by their native handlers.
     // Levelled variants use the same saved ownership flag as base squads;
@@ -107,7 +107,7 @@ fn seed_mode_grade(
     Ok(())
 }
 
-fn grant_entry(outer: &mut Value, theme: &str, mode: &str, grade: i64) {
+fn grant_entry(outer: &mut Value, mode: &str, grade: i64) {
     let mode_entry = &mut outer["collect"]["mode"][mode];
     if mode_entry["state"].i64_or_zero() < 1 {
         *mode_entry = if mode == "NORMAL" {
@@ -116,11 +116,5 @@ fn grant_entry(outer: &mut Value, theme: &str, mode: &str, grade: i64) {
             json!({"state":1,"progress":[1,1]})
         };
     }
-    let level = &mut outer["collect"]["modeGrade"][mode][grade.to_string()];
-    // Caerula's normal admission requires the native value 2 for nonzero
-    // difficulties. Elsewhere state >= 1 means available, not completed.
-    let unlocked = if mode == "EASY" || (theme == "rogue_2" && mode == "NORMAL") || theme == "rogue_3" { 2 } else { 1 };
-    if level["state"].i64_or_zero() < unlocked {
-        *level = json!({"state":unlocked,"progress":null});
-    }
+    common::sync_grade(outer, mode, grade, 1);
 }

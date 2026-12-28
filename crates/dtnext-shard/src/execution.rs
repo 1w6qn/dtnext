@@ -48,7 +48,7 @@ impl ShardWorker {
 
 pub(crate) enum Periods {
     Ordinary,
-    SocialOnly,
+    DeferMissions,
     Skip,
 }
 
@@ -62,6 +62,15 @@ impl Periods {
             command,
             now,
         };
+        worker.in_request(period("ConsumableExpiry"), |worker| {
+            let Some(package) = worker.resources.package.clone() else { return Ok(()) };
+            let player = worker.player_mut(uid).map_err(crate::anyhow_to_shard)?;
+            let due = player.sync_cache.expiring_items(&mut player.player, &package, now)?;
+            worker.request(uid, now, crate::persist::OP_CONSUMABLE_EXPIRY).commit_refresh(
+                "item::ExpiredConsumables::apply", due,
+                |player, batch| batch.apply(&mut player.player, &package).map_err(Into::into),
+            )
+        })?;
         worker.in_request(period("SocialPeriod"), |worker| {
             refresh::SOCIAL_PERIOD.commit(worker, uid, now)
         })?;

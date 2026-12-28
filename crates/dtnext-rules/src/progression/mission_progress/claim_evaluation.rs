@@ -329,7 +329,7 @@ pub(super) mod evaluation {
         }
         match meta.template.as_str() {
             "HasChar" | "UpgradeChar" | "EvolveChar" => growth_count(state, pkg, meta),
-            "UpgradeSpecialization" if param_at(meta, 0) == "1" => mastery_attained(state, meta),
+            "UpgradeSkill" | "UpgradeSpecialization" if param_at(meta, 0) == "1" => skill_attained(state, meta),
             "HasRoom" => has_room_value(state, meta),
             "SetAssistCharList" if param_at(meta, 0) == "1" => {
                 configured_assist_count(state, pkg).min(target_of(meta))
@@ -339,7 +339,7 @@ pub(super) mod evaluation {
             "HasEquipment" => has_equipment_value(state, pkg, meta),
             "UpgradePlayer" if meta.param.len() >= 2 => state.get_i64_or_zero(&["status", "level"])
                 .clamp(0, target_of(meta)),
-            "GainTeamChar" => completed_power_count(state, pkg),
+            "GainTeamChar" => completed_power_count(state, pkg).min(target_of(meta)),
             _ => -1,
         }
     }
@@ -362,14 +362,18 @@ pub(super) mod evaluation {
     }
 
     /// 专精等级链可能在训练结束后才解锁，切换职业也不应丢失其他模板上的专精。
-    fn mastery_attained(state: &mut PlayerState, meta: &MissionDef) -> i64 {
+    fn skill_attained(state: &mut PlayerState, meta: &MissionDef) -> i64 {
         let Ok(need) = param_at(meta, 1).parse::<i64>() else { return -1 };
-        if need <= 0 || saved_value(state, meta) > 0 {
+        if need <= 0 || first_progress(state, meta).is_some_and(|progress| progress.value > 0) {
             return -1;
         }
         let Some(mut chars) = state.object_rows(&["troop", "chars"]) else { return 0 };
         i64::from(chars.any(|(_, row)| {
-            row.get_i64_or_zero("evolvePhase") >= 2 && has_specialization(row, need)
+            if meta.template == "UpgradeSkill" {
+                row.get_i64_or_zero("mainSkillLvl") >= need
+            } else {
+                row.get_i64_or_zero("evolvePhase") >= 2 && has_specialization(row, need)
+            }
         }))
     }
 }

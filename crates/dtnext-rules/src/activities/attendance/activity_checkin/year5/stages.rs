@@ -1,7 +1,7 @@
 use dtnext_data::{Package, Record};
 
-use dtnext_rules_core::stage::{COMPLETE_STATE, STAGE_TABLE};
-use crate::activities::shared::sidestory::battle::{first_item, fixed_item};
+use dtnext_rules_core::activity::tables::timely_token;
+use dtnext_rules_core::stage::{NativeDropGroups, StandardBattleStage, STAGE_TABLE};
 use super::{active, COIN_ID, ZONE_ID};
 
 const DROP_GROUP: &str = "reDrop_act1mainss";
@@ -35,14 +35,20 @@ pub(crate) fn temporary_drops<'a>(
     drops.dict_record("DropInfo", stage_id)
 }
 
-pub(crate) fn token_rewards(package: &Package, drop_info: Record<'_>) -> (i64, i64) {
-    // 展示栏中的代币没有数量；只使用原包实际标出的奖励。
-    let count = |item: Option<dtnext_rules_core::reward::RewardBundle>| {
-        item.filter(|reward| reward.item_type == "ACTIVITY_ITEM")
-            .map_or(0, |reward| reward.count)
+pub(crate) fn configure_tokens(stage: &mut StandardBattleStage, record: Record<'_>) {
+    // PRTS「慈悲灯塔」首通合计 2560。各环境独立领取，绝境作战没有常规代币。
+    let first = match record.enum_name("StageType", dtnext_data::enums::STAGE_TYPE) {
+        Some("MAIN") => 60,
+        Some("SUB") => 100,
+        _ => return,
     };
-    (
-        count(first_item(package, drop_info, COIN_ID)),
-        count(fixed_item(package, drop_info, COMPLETE_STATE, COIN_ID)),
-    )
+    for reward in stage.first_rewards.iter_mut().filter(|item| item.id == COIN_ID && item.count == 0) {
+        reward.count = first;
+    }
+    stage.drop_entries.retain(|entry| entry.item_id != COIN_ID);
+}
+
+pub(crate) fn repeat_tokens(package: &Package, stage: &StandardBattleStage) -> bool {
+    matches!(stage.complete_drops, NativeDropGroups::Absent)
+        && timely_token(package, DROP_GROUP, &stage.stage_id, COIN_ID)
 }

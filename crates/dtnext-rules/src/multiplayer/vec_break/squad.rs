@@ -124,29 +124,19 @@ pub(super) fn assist_snapshot(
 }
 
 fn skill_record(skills: Option<&[Value]>, index: i64) -> RuleResult<Value> {
-    if index == -1 || (index == 0 && skills.is_none_or(<[Value]>::is_empty)) {
-        return Ok(json!({ "skillIndex": -1, "specializeLevel": 0 }));
-    }
-    let skill = usize::try_from(index)
-        .ok()
-        .and_then(|index| skills?.get(index))
-        .filter(|skill| skill.is_object())
-        .filter(|skill| {
-            !matches!(skill.get("unlock"), Some(flag) if flag.as_i64() == Some(0) || flag.as_bool() == Some(false))
-        }).or_bad_request("矢量突破所选技能未解锁")?;
-    Ok(json!({
-        "skillIndex": index,
-        "specializeLevel": skill.get("specializeLevel").and_then(Value::as_i64).unwrap_or(0),
-    }))
+    let skills = skills.unwrap_or_default();
+    let index = squad::selected_skill(skills, index).or_bad_request("矢量突破所选技能未解锁")?;
+    let mastery = usize::try_from(index).ok()
+        .and_then(|i| skills.get(i))
+        .and_then(|skill| skill.field_i64("specializeLevel"))
+        .unwrap_or(0);
+    Ok(json!({ "skillIndex": index, "specializeLevel": mastery }))
 }
 
 fn equip_record(id: Option<&str>, data: Option<&Value>) -> RuleResult<Value> {
     let id = some_or!(id, return Ok(Value::Null));
     let data = data
-        .filter(|entry| entry.is_object())
-        .filter(|entry| {
-            !matches!(entry.get("locked"), Some(flag) if flag.as_i64().is_some_and(|n| n != 0) || flag.as_bool() == Some(true))
-        }).or_bad_request("矢量突破所选模组未解锁")?;
+        .filter(|entry| dtnext_rules_core::equipment::selectable(entry)).or_bad_request("矢量突破所选模组未解锁")?;
     Ok(json!({ "id": id, "level": data.get("level").and_then(Value::as_i64).unwrap_or(1) }))
 }
 

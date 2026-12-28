@@ -5,7 +5,7 @@ use catalog::EquipInfo;
 use dtnext_data::record::strings;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
-    char_row, cost_items, costs_affordable, pay_costs, ProfileRow, template_unlocked,
+    char_row, cost_items, costs_affordable, pay_costs, ProfileRow, template_available,
 };
 use dtnext_rules_core::special_operator::is_special_operator;
 use crate::char_ops::{merge_costs, UpgradeTarget};
@@ -102,8 +102,7 @@ impl Equipment {
     }
 
     fn meets(&self, def: &EquipDef<'_>, level: i64) -> bool {
-        self.phase >= def.info.unlock_phase
-            && self.level >= def.info.unlock_level
+        def.info.available_at(self.phase, self.level)
             && def.favors.get(&level).is_none_or(|need| self.favor >= *need as f64)
     }
 }
@@ -115,15 +114,6 @@ fn missions_completed(state: &mut PlayerState, missions: &[&str]) -> bool {
                 .is_some_and(|value| value >= target)
         })
     })
-}
-
-fn template_available(state: &mut PlayerState, package: &Package, base: &str, target: &str) -> bool {
-    if target == base {
-        return true;
-    }
-    let templates = package.patch_info(base)
-        .and_then(|patch| patch.list("TmplIds"));
-    strings(templates).any(|id| id == target) && template_unlocked(state, package, target)
 }
 
 fn merge_level_costs(def: &EquipDef<'_>, from_level: i64, target_level: i64) -> Vec<RewardBundle> {
@@ -158,6 +148,9 @@ fn apply_equipment(
     let Some(operator) = char_row(state, char_inst_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
+    if operator.get_i64_or_zero("evolvePhase") < info.show_phase {
+        return Ok(EquipOutcome::empty(char_inst_id));
+    }
     let Some(profile) = ProfileRow::for_selection(operator, target).filter(|p| p.base_id == info.char_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
@@ -166,12 +159,12 @@ fn apply_equipment(
         EquipAction::Unlock { now } => (now, None),
         EquipAction::Upgrade { now, level } => (now, Some(level)),
         EquipAction::Select => {
-            let locked = profile.data.member("equip").and_then(|m| m.member(equip_id))
-                .and_then(|entry| entry.get_i64("locked"));
-            if locked != Some(0) || profile.data.get_str("currentEquip").as_deref() == Some(equip_id) {
+            let selectable = profile.data.member("equip").and_then(|m| m.get_value(equip_id))
+                .as_ref().is_some_and(catalog::selectable);
+            if !selectable || profile.data.get_str("currentEquip").as_deref() == Some(equip_id) {
                 return Ok(EquipOutcome::empty(char_inst_id));
             }
-            slot.select_equip(state, char_inst_id, equip_id)?;
+            slot.select_equip(state, char_inst_id, Some(equip_id))?;
             return Ok(EquipOutcome::done(char_inst_id));
         }
     };
@@ -181,7 +174,7 @@ fn apply_equipment(
     let mut equipment = Equipment::read(operator, &profile);
     let mut def = equip_def(package, info, record)?;
     let entry = equipment.entries.field_object(equip_id);
-    let unlocked = entry.and_then(|row| row.field_i64("locked")) == Some(0);
+    let unlocked = entry.is_some_and(catalog::unlocked);
     let costs = if let Some(level) = target_level {
         let current = entry.and_then(|row| row.field_i64("level")).unwrap_or(1);
         if !unlocked || level < 1 || level < current || level > def.max_level {
@@ -289,7 +282,7 @@ pub(crate) fn upgrade_targets(
     let mut out = Vec::new();
     for (info, record) in catalog::equip_records(package, base).filter(|(info, _)| info.template_id == active) {
         let entry = equipment.entries.field_object(&info.id);
-        let locked = entry.and_then(|entry| entry.field_i64("locked")) != Some(0);
+        let locked = !entry.is_some_and(catalog::unlocked);
         let current = if locked {
             0
         } else {

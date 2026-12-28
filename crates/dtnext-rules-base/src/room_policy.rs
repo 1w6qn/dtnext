@@ -28,6 +28,12 @@ pub mod construction {
         Some(completed_slot_level(slot.get_i64("state")?, slot.get_i64("level")?))
     }
 
+    pub fn completed_room_level(state: &mut PlayerState, slot: &str, room_id: &str) -> Option<i64> {
+        state.object_row(&["building", "roomSlots", slot])
+            .filter(|row| row.get_str("roomId").as_deref() == Some(room_id))
+            .and_then(completed_level)
+    }
+
     fn levels<'a>(state: &'a mut PlayerState, kind: &'a str) -> impl Iterator<Item = i64> + 'a {
         state.object_rows(&["building", "roomSlots"]).into_iter().flatten()
             .filter(move |(_, slot)| slot.get_str("roomId").as_deref() == Some(kind))
@@ -55,19 +61,18 @@ pub mod construction {
 }
 
 pub mod diy {
+    use std::collections::BTreeMap;
+
     use dtnext_state::PlayerState;
     use dtnext_rules_core::{RuleOptionExt, RuleResult};
 
     pub fn completed_dorm_level(state: &mut PlayerState, slot: &str) -> Option<i64> {
-        let room = state.object_row(&["building", "roomSlots", slot])?;
-        if room.get_str("roomId").as_deref() != Some(crate::room::DORMITORY_ROOM) {
-            return None;
-        }
-        crate::construction::completed_level(room)
+        crate::construction::completed_room_level(state, slot, crate::room::DORMITORY_ROOM)
     }
 
-    pub fn clamp_dorm_comfort(
+    pub fn clamp_room_comfort(
         package: Option<&dtnext_data::Package>,
+        room: &str,
         level: Option<i64>,
         raw: i64,
     ) -> RuleResult<i64> {
@@ -78,10 +83,15 @@ pub mod diy {
         if level == 0 {
             return Ok(0);
         }
-        let limit = crate::construction::facility_phase(package, "DormData", level)
+        let field = match room {
+            "DORMITORY" => "DormData",
+            "PRIVATE" => "PrivateRoomData",
+            _ => return Ok(raw),
+        };
+        let limit = crate::construction::facility_phase(package, field, level)
             .and_then(|phase| phase.i64("DecorationLimit"))
             .filter(|limit| *limit > 0)
-            .or_internal("缺少当前等级的宿舍氛围上限")?;
+            .or_internal("缺少当前房间等级的氛围上限")?;
         Ok(raw.min(limit))
     }
 
@@ -93,7 +103,19 @@ pub mod diy {
         slot: &str,
     ) -> RuleResult<i64> {
         let stored = state.get_i64_or_zero(&["building", "rooms", "DORMITORY", slot, "comfort"]);
-        clamp_dorm_comfort(package, completed_dorm_level(state, slot), stored)
+        clamp_room_comfort(package, "DORMITORY", completed_dorm_level(state, slot), stored)
+    }
+
+    pub(crate) fn dorm_comforts(
+        state: &mut PlayerState,
+        package: &dtnext_data::Package,
+    ) -> RuleResult<BTreeMap<String, i64>> {
+        crate::room::slot_ids(state, crate::room::DORMITORY_ROOM).into_iter()
+            .map(|slot| {
+                let comfort = effective_dorm_comfort(state, Some(package), &slot)?;
+                Ok((slot, comfort))
+            })
+            .collect()
     }
 }
 

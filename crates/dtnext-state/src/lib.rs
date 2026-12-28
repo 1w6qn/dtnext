@@ -15,6 +15,7 @@ mod changes;
 pub use changes::{ChangedPartition, ChangedPartitions, PartitionEncodeCache};
 mod slots;
 mod snapshot;
+pub use snapshot::MEDAL_BOARD_FIELDS;
 mod transaction;
 pub use transaction::{ObjectStamp, PartitionStamp};
 

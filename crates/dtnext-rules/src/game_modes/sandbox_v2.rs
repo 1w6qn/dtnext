@@ -79,7 +79,9 @@ use dtnext_rules_core::prelude::*;
 pub use content::Content;
 
 use super::progress::array_mut;
-use super::sandbox::{flag, list, number, opens_new_topics, required_text, root_defaults, PARTITION};
+use super::sandbox::{
+    flag, list, number, opens_new_topics, require_entry, required_text, root_defaults, topic_started, PARTITION,
+};
 
 const NODE_TYPE: &str = "enum__Torappu_SandboxV2NodeType";
 const TEMPLATE: &str = "SANDBOX_V2";
@@ -250,7 +252,7 @@ pub fn refresh(
     }
     root_defaults(player)?;
     for (topic, _) in content.topics.object_entries() {
-        if !player.contains(&[PARTITION, "template", TEMPLATE, topic]) {
+        if topic_started(&content.basic, topic, now)? && !player.contains(&[PARTITION, "template", TEMPLATE, topic]) {
             let mut ctx = context(player, package, content, None, uid, topic, now);
             ctx.publish_topic()?;
         }
@@ -269,12 +271,17 @@ pub fn apply(
     request: &Value,
 ) -> Result<Value> {
     let topic = request["topicId"].as_str().context("缺少生息演算主题")?;
-    if !opens_new_topics(package) && !(topic.is_empty() && action == Action::PinTopic) {
-        let saved = player.object_row(&[PARTITION, "template", TEMPLATE, topic]).is_some();
-        anyhow::ensure!(
-            saved && !matches!(action, Action::CreateGame | Action::GuideLoad | Action::EnterChallenge),
-            "生息演算当前不开放新主题或挑战"
-        );
+    let unpin = topic.is_empty() && action == Action::PinTopic;
+    if !unpin {
+        anyhow::ensure!(content.topics.get(topic).is_some(), "未知的沙洲遗闻主题");
+        require_entry(player, &content.basic, topic, now)?;
+        if !opens_new_topics(package) {
+            let saved = player.object_row(&[PARTITION, "template", TEMPLATE, topic]).is_some();
+            anyhow::ensure!(
+                saved && !matches!(action, Action::CreateGame | Action::GuideLoad | Action::EnterChallenge),
+                "生息演算当前不开放新主题或挑战"
+            );
+        }
     }
     root_defaults(player)?;
     if matches!(action, Action::ChangeTopic | Action::PinTopic) {
@@ -283,11 +290,7 @@ pub fn apply(
         } else {
             "pin"
         };
-        anyhow::ensure!(
-            (topic.is_empty() && action == Action::PinTopic) || content.basic.get(topic).is_some(),
-            "未知的生息演算主题"
-        );
-        if content.topics.get(topic).is_some() {
+        if !unpin {
             let path = [PARTITION, "template", TEMPLATE, topic];
             if player.object_row(&path).is_none_or(|save| save.is_null()) {
                 context(player, package, content, template_shop, uid, topic, now).publish_topic()?;
@@ -303,7 +306,6 @@ pub fn apply(
         });
     }
 
-    anyhow::ensure!(content.topics.get(topic).is_some(), "未知的沙洲遗闻主题");
     let mut ctx = context(player, package, content, template_shop, uid, topic, now);
     let previous = ctx.save.clone();
     let previous_private = ctx.private.clone();
@@ -349,12 +351,12 @@ pub fn apply(
     if save_changed {
         write_summary(ctx.player, topic)?;
     }
-    if save_changed
-        || (ctx.private != previous_private && matches!(action, BattleFinish | RiftSettle))
-    {
-        crate::medal_progress::settle_sandbox_v2_medals(ctx.player, package, now, topic)?;
-    }
+    let settle_medals = save_changed
+        || (ctx.private != previous_private && matches!(action, BattleFinish | RiftSettle));
     ctx.finish_private("sandboxV2", previous_private)?;
+    if settle_medals {
+        crate::medal_progress::settle_sandbox_medals(player, package, now, topic)?;
+    }
     Ok(response)
 }
 

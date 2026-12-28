@@ -1,6 +1,7 @@
 use dtnext_rules_core::prelude::*;
 pub(crate) use dtnext_rules_core::medal::push::{enqueue, enqueue_medals, enqueue_messages};
 use dtnext_rules_core::medal::push::PENDING;
+pub use dtnext_rules_core::medal::push::medal_finish;
 use crate::ext;
 
 pub(crate) fn settle_activity_medals(
@@ -87,17 +88,27 @@ fn wire_messages(mut messages: Vec<Value>) -> Vec<Value> {
 pub(crate) fn attach_scene(
     state: &mut PlayerState, activity: &str, scene: &str, response: &mut Value,
 ) -> RuleResult {
-    let queue = some_or!(ext::ext_read::<Vec<Value>>(state, PENDING)?, return Ok(()));
     let key = json!([activity, scene]);
-    let (messages, remaining): (Vec<_>, Vec<_>) =
-        queue.into_iter().partition(|event| event[SCENE] == key);
+    let messages = take_matching(state, |event| event[SCENE] == key)?;
+    if !messages.is_empty() {
+        response["pushMessage"] = Value::Array(messages);
+    }
+    Ok(())
+}
+
+pub fn take_status(state: &mut PlayerState) -> RuleResult<Vec<Value>> {
+    take_matching(state, |event| matches!(event["path"].as_str(), Some("medalFinish" | "apSupplyAutoUse")) && event.get(SCENE).is_none())
+}
+
+fn take_matching(state: &mut PlayerState, select: impl Fn(&Value) -> bool) -> RuleResult<Vec<Value>> {
+    let queue = some_or!(ext::ext_read::<Vec<Value>>(state, PENDING)?, return Ok(Vec::new()));
+    let (messages, remaining): (Vec<_>, Vec<_>) = queue.into_iter().partition(select);
     if !messages.is_empty() {
         if remaining.is_empty() {
             ext::ext_remove(state, PENDING)?;
         } else {
             ext::ext_set(state, PENDING, Value::Array(remaining))?;
         }
-        response["pushMessage"] = Value::Array(wire_messages(messages));
     }
-    Ok(())
+    Ok(wire_messages(messages))
 }

@@ -42,21 +42,12 @@ fn squad_size(
     package: &Package,
     squad: &Value,
     assist: Option<&str>,
-    [unowned, duplicate, locked]: [&str; 3],
 ) -> RuleResult<usize> {
     let mut chars = std::collections::BTreeSet::new();
     chars.extend(assist.map(str::to_owned));
-    for slot in dtnext_rules_core::squad::parse_slots(&squad["slots"])?
-        .into_iter()
-        .flatten()
-    {
-        let inst = slot.char_inst_id.to_string();
-        let char_id = state
-            .get_str(&["troop", "chars", &inst, "charId"])
-            .filter(|id| slot.char_inst_id > 0 && !id.is_empty())
-            .or_bad_request(unowned)?;
-        RuleError::reject_if(!chars.insert(char_id), duplicate)?;
-        RuleError::reject_if(!slot.template_unlocked(state, package), locked)?;
+    for mut slot in dtnext_rules_core::squad::parse_slots(&squad["slots"])?.into_iter().flatten() {
+        let char_id = slot.resolve_owned(state, Some(package))?;
+        RuleError::reject_if(!chars.insert(char_id), "编队包含重复干员")?;
     }
     Ok(chars.len())
 }

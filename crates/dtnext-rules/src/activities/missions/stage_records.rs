@@ -24,8 +24,9 @@ pub(crate) fn record_clear(
     started_at: i64,
     stage: &str,
     rank: i64,
+    runs: i64,
 ) -> RuleResult {
-    if !matches!(rank, 2 | 3) {
+    if !rank_passed(rank) {
         return Ok(());
     }
     let id = if act32side::stage_belongs(stage) && act32side::playing(pkg, started_at) && act32side::unlocked(state) {
@@ -35,10 +36,10 @@ pub(crate) fn record_clear(
     } else {
         return Ok(());
     };
-    cumulative_group(state, pkg, id, Some(stage))
+    cumulative_group(state, pkg, id, Some((stage, runs)))
 }
 
-fn cumulative_group(state: &mut PlayerState, pkg: &Package, id: &str, cleared: Option<&str>) -> RuleResult {
+fn cumulative_group(state: &mut PlayerState, pkg: &Package, id: &str, cleared: Option<(&str, i64)>) -> RuleResult {
     refresh_group(state, pkg, id, |state, pkg, meta| update_cumulative(state, pkg, meta, cleared))
 }
 
@@ -110,7 +111,7 @@ pub(crate) fn update_cumulative(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-    cleared: Option<&str>,
+    cleared: Option<(&str, i64)>,
 ) -> RuleResult<bool> {
     if !mission_active(state, pkg, meta) {
         return Ok(false);
@@ -120,10 +121,11 @@ pub(crate) fn update_cumulative(
         return Ok(false);
     };
     // 导入档可能只有任务累计或只有逐关通关次数，保留能恢复出的较高进度。
-    let increment = meta.template == "CompleteStageAct"
-        && cleared.is_some_and(|stage| stage_clear::stage_matches(meta, stage));
-    let value = saved.saturating_add(i64::from(increment)).max(recorded);
-    write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)
+    let increment = cleared
+        .filter(|(stage, _)| meta.template == "CompleteStageAct" && stage_clear::stage_matches(meta, stage))
+        .map_or(0, |(_, runs)| runs);
+    let value = saved.saturating_add(increment).max(recorded);
+    set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)
 }
 
 pub(crate) fn refresh_capped(
@@ -140,31 +142,21 @@ pub(crate) fn refresh_capped(
 }
 
 // 复刻继承关卡星级，CompleteStageAct 只使用本期战报。
-pub(in crate::activities) enum EditionClears {
-    RankOnce,
-    CountRanked,
-    CountAll,
-}
-
-impl EditionClears {
-    pub fn progress(
-        self,
-        state: &mut PlayerState,
-        meta: &MissionDef,
-        saved: i64,
-        battle: Option<(&str, i64)>,
-    ) -> Option<i64> {
-        let battle = battle.filter(|(stage, _)| stage_clear::stage_matches(meta, stage));
-        let passed = |fallback| battle.is_some_and(|(_, rank)| stage_clear::meets_rank(meta, rank, fallback));
-        match (meta.template.as_str(), param_at(meta, 0), self) {
-            ("CompleteAnyStage", "0", _) => Some(saved.max(stage_progress(state, meta))),
-            ("CompleteStageAct", "0", Self::RankOnce) => Some(saved.saturating_add(i64::from(battle.is_some()))),
-            ("CompleteStageAct", "1", Self::RankOnce) => Some(saved.max(i64::from(passed(None)))),
-            ("CompleteStageAct", "1", _) | ("CompleteStageAct", "0", Self::CountAll) => {
-                Some(saved.saturating_add(i64::from(passed(Some(2)))))
-            }
-            _ => None,
+pub(in crate::activities) fn edition_progress(
+    state: &mut PlayerState,
+    meta: &MissionDef,
+    saved: i64,
+    battle: Option<(&str, i64, i64)>,
+) -> Option<i64> {
+    match (meta.template.as_str(), param_at(meta, 0)) {
+        ("CompleteAnyStage", "0") => Some(saved.max(stage_progress(state, meta)).min(1)),
+        ("CompleteStageAct", "0" | "1") => {
+            let increment = battle
+                .filter(|(stage, rank, _)| stage_clear::matches_clear(meta, stage, *rank))
+                .map_or(0, |(_, _, runs)| runs);
+            Some(saved.max(0).saturating_add(increment).min(target_of(meta)))
         }
+        _ => None,
     }
 }
 

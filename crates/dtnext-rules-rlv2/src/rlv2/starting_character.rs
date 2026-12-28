@@ -66,15 +66,11 @@ fn selected_module<'a>(pkg: &'a Package, member: Member<'_>) -> Option<EquipInfo
     (equip.char_id == member.id && equip.template_id == member.form()).then_some(equip)
 }
 
-fn unlocked(equip: &EquipInfo<'_>, phase: i64, level: i64) -> bool {
-    phase >= equip.show_phase && (phase, level) >= (equip.unlock_phase, equip.unlock_level)
-}
-
 fn module_state(equip: &EquipInfo<'_>, phase: i64, level: i64) -> Value {
     json!({
         "hide": i64::from(phase < equip.show_phase),
-        "locked": i64::from(!unlocked(equip, phase, level)),
-        "level": if unlocked(equip, phase, level) && !equip.free_unlock() { 3 } else { 1 },
+        "locked": i64::from(!equip.available_at(phase, level)),
+        "level": if equip.available_at(phase, level) && !equip.free_unlock() { 3 } else { 1 },
     })
 }
 
@@ -103,7 +99,7 @@ pub(super) fn apply(
         character["exp"] = json!(0);
     }
     let level = character["level"].i64_or_zero().max(1);
-    let selected = selected_module(pkg, member).filter(|equip| unlocked(equip, phase, level));
+    let selected = selected_module(pkg, member).filter(|equip| equip.available_at(phase, level));
     let module_rows: Map<String, Value> = if list_modules && phase >= 2 {
         char_equips(pkg, member.id)
             .into_iter()

@@ -1,7 +1,7 @@
 //! 黑流树海收藏品编目。资格只限制抽取候选，不决定收藏品的来源或难度形态。
 use dtnext_data::record::key_values;
 use super::progress::{self, EndingClear};
-use super::super::common;
+use super::super::{common, content};
 use dtnext_rules_core::prelude::*;
 use crate::ext::{ext_get, ext_set, ext_set_i64};
 use dtnext_state::ObjectRow;
@@ -37,7 +37,7 @@ pub(super) struct Archive<'a> {
 // 同步和开局可直接借用槽树；结算必须读取尚未提交的局末候选态。
 enum Relics<'a> {
     Saved(Option<ObjectRow<'a>>),
-    Candidate { entries: &'a Value, seen: &'a Value },
+    Candidate { entries: &'a Value, seen: &'a Value, before: &'a Facts<'a> },
 }
 
 impl Relics<'_> {
@@ -81,13 +81,15 @@ impl<'a> Archive<'a> {
     fn rules(&self) -> std::sync::Arc<Vec<RelicRule>> {
         self.pkg.cached_projection(|| {
             let items: BTreeMap<_, _> = key_values(self.detail.list("Items")).collect();
-            key_values(self.entries.list("Relic")).filter_map(|(id, entry)| {
+            let variants = self.variants().filter_map(|(id, base)| {
+                Some((id, self.entries.dict_record("Relic", base)?))
+            });
+            key_values(self.entries.list("Relic")).chain(variants).filter_map(|(id, entry)| {
+                let item = items.get(id).filter(|item| content::item_type_name(item) == Some("RELIC"))?;
                 Some(RelicRule {
                     id: id.to_owned(),
                     start: self.start(entry)?,
-                    unconditional: items.get(id).is_some_and(|item| {
-                        item.str("UnlockCondDesc").is_none_or(|desc| desc.trim().is_empty())
-                    }),
+                    unconditional: item.str("UnlockCondDesc").is_none_or(|desc| desc.trim().is_empty()),
                 })
             }).collect()
         })
@@ -106,11 +108,7 @@ impl<'a> Archive<'a> {
     }
 
     fn can_record(&self, game: &Value) -> bool {
-        game["theme"].as_str() == Some(THEME)
-            && game["mode"].as_str() == Some("NORMAL")
-            && game["modeGrade"].as_i64()
-                .and_then(|grade| common::difficulty(&self.detail, "NORMAL", grade))
-                .is_some_and(|row| row.bool("CanUnlockItem") == Some(true))
+        game["theme"].as_str() == Some(THEME) && common::can_unlock_item(&self.detail, game)
     }
 
     pub(super) fn sync_outer(
@@ -140,7 +138,7 @@ impl<'a> Archive<'a> {
             let id = rule.id.as_str();
             let saved;
             let (old, attained) = match &previous {
-                Relics::Candidate { entries, seen } => (&entries[id], count(seen, id) > 0),
+                Relics::Candidate { entries, seen, .. } => (&entries[id], count(seen, id) > 0),
                 Relics::Saved(rows) => {
                     let row = rows.as_ref().and_then(|rows| rows.member(id));
                     if matches!(row.as_ref().and_then(|r| r.get_i64("state")), Some(UNATTAINED | ATTAINED)) {
@@ -160,9 +158,18 @@ impl<'a> Archive<'a> {
                 None
             } else if rule.unconditional {
                 Some(json!({"state": UNATTAINED, "progress": null}))
-            } else if let Some((value, target)) = facts.condition(id) {
-                let value = value.max(count(&old["progress"], 0)).min(target);
-                Some(if value == target {
+            } else if let Some((mut value, target)) = facts.condition(id) {
+                let saved = count(&old["progress"], 0);
+                if target > 1 && saved > 0 && count(&old["progress"], 1) == target {
+                    let prior = match &previous {
+                        Relics::Candidate { before, .. } => before.condition(id),
+                        Relics::Saved(_) => Some((value, target)),
+                    };
+                    if let Some((before, _)) = prior {
+                        value = value.saturating_add(saved.saturating_sub(before).max(0));
+                    }
+                }
+                Some(if value >= target {
                     json!({"state": UNATTAINED, "progress": null})
                 } else {
                     json!({"state": LOCKED, "progress": [value, target]})
@@ -191,6 +198,7 @@ struct Facts<'a> {
     outer: &'a Value,
     totals: &'a Totals,
     endings: &'a BTreeMap<String, EndingClear>,
+    clears: i64,
     clear_after_expansion: bool,
 }
 
@@ -206,6 +214,7 @@ impl<'a> Facts<'a> {
             outer,
             totals,
             endings,
+            clears: endings.values().map(|row| row.count).fold(0, i64::saturating_add),
             clear_after_expansion: enroll_time(archive.detail, EXPANSION).is_some_and(|time| {
                 now >= time && progress::completed_since(endings, time)
             }),
@@ -214,19 +223,12 @@ impl<'a> Facts<'a> {
 
     fn condition(&self, id: &str) -> Option<(i64, i64)> {
         let once = |met: bool| (i64::from(met), 1);
-        let clears = |target| {
-            let count = self
-                .endings
-                .values()
-                .map(|row| row.count)
-                .fold(0, i64::saturating_add);
-            (count, target)
-        };
+        let clears = |target| (self.clears, target);
         let ending = |ending: &str| once(self.endings.contains_key(ending));
-        let band = |id: &str| once(sum_counts(&self.outer["record"]["bandCnt"][id]) > 0);
+        let band = |id: &str| once(common::sum_counts(&self.outer["record"]["bandCnt"][id]) > 0);
         let kills = |enemy: &str| (self.totals.boss_kills.get(enemy).copied().unwrap_or(0), 2);
         let profession = |id: &str| once(self.totals.professions.contains(id));
-        let wins = |target| (sum_counts(&self.outer["record"]["stageCnt"]), target);
+        let wins = |target| (self.totals.wins, target);
         let t = self.totals;
         Some(match id.strip_prefix("rogue_6_relic_")? {
             "legacy_4" => kills("enemy_2143_shwksc"),
@@ -246,7 +248,7 @@ impl<'a> Facts<'a> {
             "legacy_55" => profession("SUPPORT"),
             "legacy_56" => band("rogue_6_band_11"),
             "legacy_59" => once(t.clear_with_gold),
-            "legacy_60" => (count(&self.outer["bank"], "record"), 250),
+            "legacy_60" => once(count(&self.outer["bank"], "record") >= 250),
             "legacy_62" => once(t.low_loss_wins.contains("ro6_t_1")),
             "legacy_63" => once(t.clear_with_deployments),
             "legacy_82" | "legacy_90" => clears(6),
@@ -288,16 +290,10 @@ fn count(value: &Value, key: impl serde_json::value::Index) -> i64 {
     value.get(key).and_then(Value::as_i64).unwrap_or(0).max(0)
 }
 
-fn sum_counts(value: &Value) -> i64 {
-    value.object_values()
-        .filter_map(Value::as_i64)
-        .filter(|n| *n > 0)
-        .fold(0, i64::saturating_add)
-}
-
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Totals {
+    wins: i64,
     recruits: i64,
     hope_gained: i64,
     hp_lost: i64,
@@ -327,17 +323,14 @@ impl Totals {
         record: &Value,
         success: bool,
     ) {
+        self.wins = self.wins.saturating_add(common::sum_counts(&run["wonStages"]));
         self.recruits = self
             .recruits
             .saturating_add(count(record, "cntRecruitChar"));
         self.hope_gained = self.hope_gained.saturating_add(count(run, "hopeGained"));
-        self.hp_lost = self.hp_lost.saturating_add(count(run, "battleHpLost"));
-        let seen = run["relicsSeen"].object_values()
-            .filter(|value| value.as_i64().is_some_and(|n| n > 0))
-            .count() as i64;
-        self.relics_gained = self
-            .relics_gained
-            .saturating_add(count(run, "gainedRelics").max(seen));
+        self.hp_lost = self.hp_lost.saturating_add(count(run, "battleHpLost"))
+            .saturating_add(count(run, "nonBattleHpLost"));
+        self.relics_gained = self.relics_gained.saturating_add(count(run, "gainedRelics"));
         self.zone3_qualified = self
             .zone3_qualified
             .saturating_add(i64::from(count(run, "zone3Qualified") > 0));
@@ -367,12 +360,7 @@ impl Totals {
                 self.low_loss_wins.insert(id.to_owned());
             }
         }
-        self.passed_zone1 |= count(&run["training"]["zones"], "zone_1") > 0
-            || current["map"]["zones"].as_object().is_some_and(|zones| {
-                zones
-                    .values()
-                    .any(|zone| zone["id"].as_str() == Some("zone_2"))
-            });
+        self.passed_zone1 |= count(&run["clearedZones"], "zone_1") > 0;
         if success {
             self.clear_with_hope |= count(&brief["endProperty"], "populationMax") >= 60;
             self.clear_with_gold |= count(&brief["endProperty"], "gold") >= 30;
@@ -405,15 +393,10 @@ pub(in crate::rlv2) fn unlock_snapshot(
     let mut open = BTreeSet::new();
     let previous = Relics::Saved(state.object_row(RELICS));
     archive.project(&facts, previous, now, Some(&mut open));
-    for (id, base) in archive.variants() {
-        if open.contains(base) {
-            open.insert(id.to_owned());
-        }
-    }
     Ok(open)
 }
 
-/// 真实入手时登记基础 id 和即时图鉴状态；不改变开局抽取快照，不计入手次数。
+/// 同组低难度条目同步点亮，入手次数仍由发放入口按实际物品计数。
 pub(in crate::rlv2) fn mark_attained(
     state: &mut PlayerState,
     pkg: &Package,
@@ -425,26 +408,24 @@ pub(in crate::rlv2) fn mark_attained(
     if !archive.can_record(&current["game"]) {
         return Ok(());
     }
-    let base = archive
-        .variants()
-        .find(|(variant, _)| *variant == id)
-        .map_or(id, |(_, base)| base);
+    let base = content::base_relic_id(pkg, THEME, id);
     let entry = some_or!(archive.entries.dict_record("Relic", base), return Ok(()));
-    if archive.start(entry).is_none_or(|start| now < start) {
+    if archive.start(entry).is_none_or(|start| now < start)
+        || content::roguelike_item_type(&archive.detail, id) != Some("RELIC")
+    {
         return Ok(());
     }
-    ext_set_i64(state, &[SEEN, &[base]].concat(), 1)?;
-    let entry_path = &[RELICS, &[base]].concat();
-    if !state
-        .get(entry_path)
-        .is_some_and(|entry| entry["state"].as_i64() == Some(ATTAINED))
-    {
-        state.set_value(entry_path, json!({"state": ATTAINED, "progress": null}))?;
+    for attained in content::attained_relic_ids(pkg, THEME, id) {
+        ext_set_i64(state, &[SEEN, &[attained]].concat(), 1)?;
+        let entry_path = &[RELICS, &[attained]].concat();
+        if !state.get(entry_path).is_some_and(|entry| entry["state"].as_i64() == Some(ATTAINED)) {
+            state.set_value(entry_path, json!({"state": ATTAINED, "progress": null}))?;
+        }
     }
     Ok(())
 }
 
-/// 在局末候选态且仍有 GAME_SETTLE 时调用一次；须晚于同局 stageCnt/bandCnt 和投资记录入账。
+/// 须在同局分队和投资记录入账后调用。
 pub(crate) fn settle(
     state: &mut PlayerState,
     pkg: &Package,
@@ -460,60 +441,26 @@ pub(crate) fn settle(
         return Ok(());
     }
     let run = ext_get(state, &["rlv2", "run"]).unwrap_or(Value::Null);
-    let mut totals = Totals::read(state)?;
+    let before = Totals::read(state)?;
+    let mut totals = before.clone();
     totals.add_run(&run, current, brief, record, success);
     let endings = progress::ending_clears(state, outer, "NORMAL");
-    // 局末 outer 是候选态，扩展开放后的通关资格仍取已提交的记录。
-    let facts = Facts {
-        outer,
-        totals: &totals,
-        endings: &endings,
-        clear_after_expansion: enroll_time(archive.detail, EXPANSION).is_some_and(|time| {
-            now >= time && progress::has_clear_since(state, time)
-        }),
+    let facts = Facts::from_saved(&archive, outer, &totals, &endings, now);
+    // 分队、结局记录已包含当前局，导入图鉴的进度只能再加这一局的增量。
+    let previous_facts = Facts {
+        totals: &before,
+        clears: facts.clears.saturating_sub(i64::from(success)).max(0),
+        ..facts
     };
-    let previous = Relics::Candidate { entries: &outer["collect"]["relic"], seen: &run["relicsSeen"] };
+    let previous = Relics::Candidate {
+        entries: &outer["collect"]["relic"], seen: &run["relicsSeen"], before: &previous_facts,
+    };
     let projection = archive.project(&facts, previous, now, None);
     ext_set(state, TOTALS, json!(totals))?;
     if let Some(projection) = projection {
         outer["collect"]["relic"] = Value::Object(projection);
     }
     Ok(())
-}
-
-pub(in crate::rlv2) fn record_floor_clear(
-    state: &mut PlayerState,
-    pkg: &Package,
-    current: &Value,
-    zone: i64,
-) {
-    if zone != 1002 {
-        return;
-    }
-    let mut positions = [0; 2];
-    for (_, ch) in current["troop"]["chars"].object_entries() {
-        if ch["type"].as_str() == Some(super::super::mercenary::STATE) {
-            continue;
-        }
-        let position = ch["charId"]
-            .as_str()
-            .and_then(|id| {
-                pkg.record(
-                    dtnext_rules_core::character::CHARACTER_TABLE,
-                    dtnext_rules_core::character::CHARS_CONTAINER,
-                    id,
-                )
-            })
-            .and_then(|row| row.i64("Position"));
-        match position {
-            Some(1) => positions[0] += 1,
-            Some(2) => positions[1] += 1,
-            _ => {}
-        }
-    }
-    if positions.into_iter().any(|n| n >= 6) {
-        super::super::run_counter_add(state, &["zone3Qualified"], 1);
-    }
 }
 
 pub(in crate::rlv2) fn record_battle(
@@ -527,35 +474,24 @@ pub(in crate::rlv2) fn record_battle(
 ) -> RuleResult {
     if let Some(loss) = hp_lost {
         super::super::run_counter_add(state, &["battleHpLost"], loss);
-        record_max(state, "battleHpLostMax", loss)?;
+        common::record_max(state, "battleHpLostMax", loss)?;
         if victory && loss <= 3 && matches!(stage, "ro6_t_1" | "ro6_t_4" | "ro6_e_t_4") {
             super::super::run_counter_add(state, &["lowLossWins", stage], 1);
         }
     }
-    if victory {
-        let mut counts = BTreeMap::<String, i64>::new();
-        for inst in snapshot["relicSquad"].array_items()
-            .filter_map(Value::as_str)
-        {
-            if let Some(role) = common::member_profession(pkg, &current["troop"]["chars"][inst]) {
-                *counts.entry(role).or_default() += 1;
-            }
-        }
-        for (role, value) in counts {
-            let path = ["rlv2", "run", "battleProfessionMax", &role];
-            let old = crate::ext::ext_get_i64(state, &path).unwrap_or(0);
-            if value > old {
-                ext_set_i64(state, &path, value)?;
-            }
+    // 原包这四件要求完成一场战斗，调用方已排除中断与放弃。
+    let mut counts = BTreeMap::<String, i64>::new();
+    for inst in snapshot["relicSquad"].array_items().filter_map(Value::as_str) {
+        if let Some(role) = common::member_profession(pkg, &current["troop"]["chars"][inst]) {
+            *counts.entry(role).or_default() += 1;
         }
     }
-    Ok(())
-}
-
-pub(in crate::rlv2) fn record_max(state: &mut PlayerState, key: &str, amount: i64) -> RuleResult {
-    let path = ["rlv2", "run", key];
-    if amount > crate::ext::ext_get_i64(state, &path).unwrap_or(0) {
-        ext_set_i64(state, &path, amount)?;
+    for (role, value) in counts {
+        let path = ["rlv2", "run", "battleProfessionMax", &role];
+        let old = crate::ext::ext_get_i64(state, &path).unwrap_or(0);
+        if value > old {
+            ext_set_i64(state, &path, value)?;
+        }
     }
     Ok(())
 }

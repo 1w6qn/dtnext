@@ -12,10 +12,7 @@ pub(super) fn create(run: &mut Run<'_>, mode: &str, uuid: &str, last_passed_zone
     let mode_data = &run.content["modes"][mode];
     RuleError::reject_if(!mode_data.is_object(), "未知的灰蕈迷境难度")?;
     let prerequisite = mode_data["unlockMode"].as_str().or_internal("灰蕈迷境难度缺少解锁条件")?;
-    if !run.meta.full_unlock
-        && !prerequisite.is_empty()
-        && number(&run.stable["mode"][mode]["uts"]) <= 0
-    {
+    if !prerequisite.is_empty() && number(&run.stable["mode"][mode]["uts"]) <= 0 {
         return Err(RuleError::bad_request("该探索难度尚未解锁"));
     }
     let full_unlock = run.meta.full_unlock;
@@ -45,7 +42,7 @@ pub(super) fn create(run: &mut Run<'_>, mode: &str, uuid: &str, last_passed_zone
         .map(|id| item(&id, 1))
         .collect();
     run.current["initialRewards"]["relic"] = initial_reward_options("initial_relic", teams);
-    let tickets = ordinary_tickets(run);
+    let tickets = recruit_tickets(run, &[1]);
     let mut initial: Vec<_> = run
         .choose(tickets, 3)
         .into_iter()
@@ -257,13 +254,13 @@ fn on_enter(run: &mut Run<'_>, battle: bool) -> RuleResult {
     Ok(())
 }
 
-pub(super) fn ordinary_tickets(run: &Run<'_>) -> Vec<String> {
+fn recruit_tickets(run: &Run<'_>, profession_counts: &[usize]) -> Vec<String> {
     run.content["itemTable"]["recruitTickets"].object_entries()
         .filter(|(id, data)| {
             !id.ends_with("_sp")
                 && data["professionList"]
                     .as_array()
-                    .is_some_and(|v| v.len() == 1)
+                    .is_some_and(|v| profession_counts.contains(&v.len()))
         })
         .map(|(id, _)| id.clone())
         .collect()
@@ -358,7 +355,6 @@ fn pick_stage(run: &mut Run<'_>, floor: i64, kind: &str) -> RuleResult<String> {
     let pool = if kind == BOSS {
         match floor {
             2 => vec!["ro_b_1", "ro_b_2", "ro_b_3"],
-            4 if owns(run, "relic_161") && !owns(run, "relic_168") => vec!["ro_b_5"],
             4 => vec!["ro_b_4"],
             5 => vec!["ro_b_6"],
             _ => vec![],
@@ -374,7 +370,13 @@ fn pick_stage(run: &mut Run<'_>, floor: i64, kind: &str) -> RuleResult<String> {
             .map(|(id, _)| id.clone())
             .collect()
     };
-    run.choose(pool, 1).pop().or_internal("灰蕈迷境楼层缺少作战关卡")
+    let stage = run.choose(pool, 1).pop().or_internal("灰蕈迷境楼层缺少作战关卡")?;
+    let replacement = relic_buffs(run)
+        .find(|buff| buff["key"] == "change_stage" && value_text(buff, "from") == stage);
+    let Some(buff) = replacement else { return Ok(stage) };
+    let target = value_text(buff, "to");
+    RuleError::internal_if(!run.content["stages"][target].is_object(), "灰蕈迷境收藏品替换关卡无效")?;
+    Ok(target.to_owned())
 }
 
 fn generate_floor(run: &mut Run<'_>, floor: i64) -> RuleResult {
@@ -643,7 +645,7 @@ fn apply_choice(run: &mut Run<'_>, id: &str) -> RuleResult<Vec<Value>> {
         return Ok(vec![]);
     }
     let actual = if reward.starts_with("pool_recruit_") {
-        let tickets = ordinary_tickets(run);
+        let tickets = recruit_tickets(run, &[1]);
         run.choose(tickets, 1).pop()
     } else if reward.starts_with("pool_") {
         pick_relic(run, None)
@@ -754,20 +756,15 @@ fn shop(run: &mut Run<'_>) -> Vec<Value> {
     let mut items: Vec<_> = (0..4).filter_map(|_| pick_relic(run, None)).collect();
     items.sort_unstable();
     items.dedup();
-    let tickets = ordinary_tickets(run);
+    let tickets = recruit_tickets(run, &[1, 2, 4]);
     items.extend(run.choose(tickets, 3));
-    items.extend(["hp".to_owned(), "population".to_owned()]);
     let factor = 1.0
         + relic_buffs(run)
             .filter(|buff| buff["key"] == "shop_discount" && value_text(buff, "id") == "gold")
             .map(factor)
             .sum::<f64>();
     items.into_iter().enumerate().map(|(i, id)| {
-        let base = match id.as_str() {
-            "hp" => 2,
-            "population" => 3,
-            _ => number(&run.content["itemTable"]["items"][&id]["value"]),
-        };
+        let base = number(&run.content["itemTable"]["items"][&id]["value"]);
         let price = (base as f64 * factor.max(0.0)).ceil() as i64;
         let id = reward_item(run, id, "shop");
         json!({"index":(i + 1).to_string(),"itemId":id,"count":1,"priceId":"gold","priceCount":price})
@@ -799,7 +796,7 @@ pub(super) fn buy(run: &mut Run<'_>, select: &[String]) -> RuleResult<Items> {
 }
 
 fn battle_ticket(run: &mut Run<'_>, index: &str) -> Option<Value> {
-    let ticket = run.choose(ordinary_tickets(run), 1).pop()?;
+    let ticket = run.choose(recruit_tickets(run, &[1]), 1).pop()?;
     let id = reward_item(run, ticket, "battle");
     Some(reward(index, vec![item(&id, 1)]))
 }

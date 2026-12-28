@@ -5,8 +5,9 @@ use super::super::*;
 pub(in crate::rlv2) const THEME: &str = "rogue_5";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
 
-fn highest_clear(outer: &Value) -> Option<i64> {
-    common::completed_grade(outer, "ro5_ending_").filter(|grade| *grade >= 0)
+fn highest_clear(state: &mut PlayerState, outer: &Value) -> Option<i64> {
+    common::completed_grade(outer, "ro5_ending_", &ExplorationCounts::load(state, THEME))
+        .filter(|grade| *grade >= 0)
 }
 
 fn played_normal(outer: &Value) -> bool {
@@ -51,7 +52,7 @@ pub(in crate::rlv2) fn check_entry(
     match mode {
         "NORMAL" if predefined.is_empty() => {
             if grade > 0 && saved(mode, grade) == 0
-                && common::normal_grade_state(grade, highest_clear(&outer)) == 0
+                && common::normal_grade_state(grade, highest_clear(state, &outer)) == 0
             {
                 return Err(RuleError::bad_request("请先通关上一级请君入园难度"));
             }
@@ -63,7 +64,7 @@ pub(in crate::rlv2) fn check_entry(
             return monthly::build_character(pkg, THEME, member).map(Some);
         }
         "CHALLENGE" if grade == 0 => {
-            if highest_clear(&outer).is_none() && saved(mode, grade) == 0
+            if highest_clear(state, &outer).is_none() && saved(mode, grade) == 0
                 && !super::super::rogue_5_mechanics::ended(state, "any")
             {
                 return Err(RuleError::bad_request("请先在常规行动完成一次结局"));
@@ -145,7 +146,6 @@ pub(crate) fn settle_normal(
     now: i64,
 ) -> RuleResult {
     let detail = common::theme_detail(pkg, THEME)?;
-    common::record_won_stages(state, outer);
     let band = brief["band"].str_or_empty();
     let ending = brief["ending"].str_or_empty();
     let grade = brief["modeGrade"].i64_or_zero();
@@ -154,22 +154,6 @@ pub(crate) fn settle_normal(
         common::record_band(outer, root, ending, grade, grade);
     }
     common::record_history(outer, &detail, THEME, brief, success, now);
-    let wrath_archive = detail.table("ArchiveComp").and_then(|archive| archive.table("Wrath"));
-    for kind in ["copper", "relic", "wrath"] {
-        if let Some(Value::Object(entries)) =
-            crate::ext::ext_get(state, &["rlv2", "run", "archive", kind])
-        {
-            for (id, attained) in entries {
-                if attained.as_i64().is_none_or(|count| count <= 0) { continue; }
-                if kind == "wrath" {
-                    let Some(row) = wrath_archive.as_ref().and_then(|archive| archive.dict_record("Wraths", &id))
-                        .filter(|row| row.str("WrathId") == Some(id.as_str())) else { continue; };
-                    if !common::enrollment_open(&detail, row.str("EnrollId"), now) { continue; }
-                }
-                outer["collect"][kind][id] = json!({"state":2,"progress":null});
-            }
-        }
-    }
     if success {
         let mut bonus = native_growth::run(state, pkg, THEME, Growth::EndingInvestment);
         if let Some(current) = state.get(&["rlv2", "current"]) {
@@ -194,7 +178,7 @@ pub(crate) fn settle_normal(
         }
         trader::credit_bank_bonus(outer, &detail, bonus)?;
     }
-    sync_modes(outer, &detail, now)?;
+    sync_modes(state, outer, &detail, now)?;
     Ok(())
 }
 
@@ -209,7 +193,7 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
         }
         return Ok(());
     }
-    sync_modes(&mut outer, &detail, now)?;
+    sync_modes(state, &mut outer, &detail, now)?;
     super::super::growth_bands::for_package(pkg).sync_outer(THEME, &detail, &mut outer, now);
     if outer != before {
         state.set_value(OUTER, outer)?;
@@ -220,19 +204,16 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     Ok(())
 }
 
-fn sync_modes(outer: &mut Value, detail: &Record<'_>, now: i64) -> RuleResult {
-    let cleared = highest_clear(outer);
+fn sync_modes(state: &mut PlayerState, outer: &mut Value, detail: &Record<'_>, now: i64) -> RuleResult {
+    let cleared = highest_clear(state, outer);
+    common::sync_random_group(outer, true);
     for ((mode, grade), row) in common::difficulty_rows(*detail) {
         if !common::enrollment_open(detail, row.str("EnrollId"), now) { continue; }
         match mode {
-            2 => {
-                let slot = &mut outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"];
-                let status = common::normal_grade_state(grade, cleared);
-                *slot = json!(slot.as_i64().unwrap_or(0).max(status));
-            }
-            5 => outer["collect"]["modeGrade"]["MONTH_TEAM"][grade.to_string()]["state"] = json!(1),
+            2 => common::sync_grade(outer, "NORMAL", grade, common::normal_grade_state(grade, cleared)),
+            5 => common::sync_grade(outer, "MONTH_TEAM", grade, 1),
             6 if cleared.is_some() => {
-                outer["collect"]["modeGrade"]["CHALLENGE"][grade.to_string()]["state"] = json!(1);
+                common::sync_grade(outer, "CHALLENGE", grade, 1);
                 sync_challenges(detail, outer)?;
             }
             _ => {}

@@ -138,6 +138,7 @@ impl Trace {
             ("首次奖励", &out.first_rewards),
             ("常规掉落", &out.drop_rewards),
             ("特殊掉落", &out.unusual_rewards),
+            ("后勤急派", &out.override_rewards),
             ("额外掉落", &out.additional_rewards),
             ("家具奖励", &out.furniture_rewards),
             ("狩猎常规", &out.act24side.regular),

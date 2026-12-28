@@ -6,9 +6,9 @@ use dtnext_rules_core::mission::{
 use dtnext_rules_core::reward::merge_items;
 use serde::Deserialize;
 use super::{Catalog, Constants, EXT, ID, PATH, RUN, TRAINING};
-use super::super::autochess::progression::{self as shared, claim_missions, mission_path, write_mission};
+use super::super::autochess::progression as shared;
 pub use crate::reward_claim::Claim as MilestoneClaim;
-use crate::reward_claim::{claimed_values, Medals, Request, Requirement};
+use crate::reward_claim::{claimed, Medals, Request, Requirement};
 use crate::grant::grant_rewards_with_chars;
 
 const FUNNY: &str = "mode_funny";
@@ -41,46 +41,6 @@ pub(super) struct Milestone {
     milestone_id: String,
     token_num: i64,
     item: RewardBundle,
-}
-
-#[derive(Deserialize)]
-pub(super) struct Mission {
-    id: String,
-    template: MissionTemplate,
-    param: MissionGoal,
-    rewards: Vec<RewardBundle>,
-}
-
-#[derive(Deserialize)]
-enum MissionTemplate {
-    ActAutoChessForceDamage,
-    ActAutoChessForceKill,
-}
-
-#[derive(Deserialize)]
-#[serde(try_from = "Vec<String>")]
-struct MissionGoal {
-    modes: String,
-    target: i64,
-}
-
-impl TryFrom<Vec<String>> for MissionGoal {
-    type Error = &'static str;
-
-    fn try_from(params: Vec<String>) -> Result<Self, Self::Error> {
-        let [_, _, modes, target, ..] = params.as_slice() else {
-            return Err("卫戍协议关键目标配置不完整");
-        };
-        let target = target
-            .parse()
-            .ok()
-            .filter(|n| *n > 0)
-            .ok_or("卫戍协议关键目标数值无效")?;
-        Ok(Self {
-            modes: modes.clone(),
-            target,
-        })
-    }
 }
 
 pub(super) struct Outcome<'a> {
@@ -225,12 +185,7 @@ pub(super) fn refresh(state: &mut PlayerState, catalog: &Catalog, now: i64) -> R
         }
         state.set_i64(&DAILY_DAY, day)?;
     }
-    for mission in &catalog.missions {
-        if !state.contains(&mission_path(&mission.id)) {
-            write_mission(state, &mission.id, mission.param.target, 0)?;
-        }
-    }
-    Ok(())
+    update_missions(state, catalog, None)
 }
 
 pub(super) fn check_mode(state: &mut PlayerState, mode: &str) -> RuleResult {
@@ -257,7 +212,7 @@ pub(super) fn settle(
     now: i64,
     outcome: &Outcome<'_>,
 ) -> RuleResult<ProgressDelta> {
-    advance_missions(state, catalog, outcome)?;
+    update_missions(state, catalog, Some(outcome))?;
 
     let mut progress = ProgressDelta {
         unlocked_bands: advance_unlocks(state, catalog, outcome)?,
@@ -401,26 +356,17 @@ pub(crate) fn grant_points(
     }))
 }
 
-fn advance_missions(state: &mut PlayerState, catalog: &Catalog, result: &Outcome<'_>) -> RuleResult {
-    for row in &catalog.missions {
-        if !row.param.modes.split(';').any(|mode| mode == result.mode) {
-            continue;
-        }
-        let id = &row.id;
-        let current = state.get(&mission_path(id)).unwrap_or(Value::Null);
-        if current["state"] == MISSION_STATE_CLAIMED {
-            continue;
-        }
-        let old = current["progress"][0]["value"].i64_or_zero();
-        let value = match row.template {
-            MissionTemplate::ActAutoChessForceDamage => old.max(result.damage),
-            MissionTemplate::ActAutoChessForceKill => old.saturating_add(result.defeated),
+fn update_missions(state: &mut PlayerState, catalog: &Catalog, run: Option<&Outcome<'_>>) -> RuleResult {
+    shared::update_objectives(state, &catalog.missions, ID, |row| {
+        let Some(run) = run.filter(|run| row.param[2].split(';').any(|mode| mode == run.mode)) else {
+            return 0;
         };
-        if value > old {
-            write_mission(state, id, row.param.target, value)?;
+        match row.template.as_str() {
+            "ActAutoChessForceDamage" => run.damage,
+            "ActAutoChessForceKill" => run.defeated,
+            _ => 0,
         }
-    }
-    Ok(())
+    })
 }
 
 pub(crate) fn confirm_missions(
@@ -433,9 +379,7 @@ pub(crate) fn confirm_missions(
     if !catalog.rewarding(package, now) || !state.contains(PATH) {
         return Ok(MissionOutcome::default());
     }
-    let missions = catalog.missions.iter()
-        .map(|row| (row.id.as_str(), row.param.target, row.rewards.as_slice()));
-    let out = claim_missions(state, ID, claim, missions, |state, out, rewards| {
+    let out = shared::claim_missions(state, ID, claim, &catalog.missions, |state, out, rewards| {
         let granted = grant_rewards_with_chars(state, package, now, rewards)?;
         merge_items(&mut out.items, granted.items);
         out.reward_items.extend(granted.reward_items);
@@ -462,7 +406,7 @@ pub fn claim_milestones(
     let catalog = &*Catalog::get(package)?;
     RuleError::reject_if(!catalog.rewarding(package, now) || !state.contains(PATH), "卫戍协议功勋兑换处未开放")?;
     let point = state.get_i64_or_zero(&MILESTONE_POINT);
-    let got = claimed_values(state, &MILESTONE_GOT);
+    let got = claimed(state, &MILESTONE_GOT)?;
     let rows = catalog.activity.mile_stone_list.iter()
         .map(|row| (row.milestone_id.as_str(), Requirement::Points(row.token_num), &row.item));
     Request::one_or_all(milestone_id, point, now)
@@ -474,8 +418,8 @@ pub fn claim_milestones(
 pub(super) mod medals {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::activity::window::event_open;
-    use dtnext_rules_core::medal::{param_num, saved_progress, saved_target};
-    use crate::medal_progress::settle_capped_medals;
+    use dtnext_rules_core::medal::{param_num, saved_progress};
+    use crate::medal_progress::settle_activity_progress;
     use super::super::ID;
 
     pub(in super::super) fn record(
@@ -492,7 +436,7 @@ pub(super) mod medals {
             return Ok(Vec::new());
         }
 
-        settle_capped_medals(state, pkg, now, ID, |state, def| {
+        settle_activity_progress(state, pkg, now, ID, |state, def| {
             let delta = match def.template.as_str() {
                 "ActivityAutoChessCharChessUpgrade" => promotions,
                 "ActivityAutoChessPassGame" => {
@@ -503,7 +447,7 @@ pub(super) mod medals {
             if delta <= 0 {
                 return None;
             }
-            let target = saved_target(state, &def.id).unwrap_or_else(|| param_num(&def.params, 1, 0));
+            let target = param_num(&def.params, 1, 0);
             let current = saved_progress(state, &def.id).saturating_add(delta);
             Some((current, target))
         })

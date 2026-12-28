@@ -161,12 +161,13 @@ impl ShardWorker {
     }
 
     fn mail_ensure_row(&mut self, uid: &str, now: i64) -> Result<Vec<MailItem>, ShardError> {
-        let list = match self.mail_row(uid)? {
+        let mut list = match self.mail_deliver_rewards(uid, now)? {
             Some(list) => list,
-            None => self.mail_seed_row(uid, now)?,
+            None => match self.mail_row(uid)? {
+                Some(list) => list,
+                None => self.mail_seed_row(uid, now)?,
+            },
         };
-        crate::activities::refresh::COLLECTION.commit(self, uid, now)?;
-        let mut list = self.mail_deliver_collection_refunds(uid, now, list)?;
         self.resolve_mail_archive(uid, &mut list)?;
         Ok(list)
     }
@@ -281,52 +282,36 @@ impl ShardWorker {
         }
     }
 
-    fn mail_deliver_collection_refunds(
+    fn mail_deliver_rewards(
         &mut self,
         uid: &str,
         now: i64,
-        mut list: Vec<MailItem>,
-    ) -> Result<Vec<MailItem>, ShardError> {
-        use dtnext_rules::mission::collection;
-
+    ) -> Result<Option<Vec<MailItem>>, ShardError> {
+        crate::activities::refresh::COLLECTION.commit(self, uid, now)?;
+        let package = self.resources.package.clone();
+        let gacha = self.resources.gacha.clone();
         let live = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
-        if !collection::has_pending_refunds(live) {
-            return Ok(list);
+        let Some((prepared, deliveries)) = mail::prepare_reward_mail(
+            live, package.as_deref(), gacha.as_deref(), now,
+        )? else {
+            return Ok(None);
+        };
+        let mut next = self.mail_sequence()?;
+        let mut list = match self.mail_row(uid)? {
+            Some(list) => list,
+            None => self.mail_prepare_seed(uid, now, &mut next)?,
+        };
+        next = next.max(list.iter().map(|mail| mail.mail_id).max().unwrap_or(0));
+        for (created_at, template) in deliveries {
+            list.push(MailItem::from_template(uid, next_mail_id(&mut next)?, &template, created_at));
         }
-        let mut prepared = live.fork();
-        let refunds = collection::take_refunds(&mut prepared)?;
-        let mut next = self
-            .mail_sequence()?
-            .max(list.iter().map(|mail| mail.mail_id).max().unwrap_or(0));
-        for refund in refunds {
-            let id = next_mail_id(&mut next)?;
-            let template = dtnext_rules::mail::MailTemplate {
-                mail_type: dtnext_rules::mail::TYPE_FROM_SYSTEM.to_owned(),
-                from: dtnext_rules::mail::RHODES_ISLAND_SENDER_ID.to_owned(),
-                subject: format!("{}积分折返", refund.name),
-                content: "活动超出上限的积分已按 1:20 兑换为龙门币。".to_owned(),
-                items: vec![dtnext_rules::mail::MailReward::new(
-                    "4001",
-                    refund.count,
-                    "GOLD",
-                )],
-                ..Default::default()
-            };
-            list.push(MailItem::from_template(
-                uid,
-                id,
-                &template,
-                refund.created_at,
-            ));
-        }
-
         let mut rows = inbox_rows(uid, &list)?;
         rows.push((MAIL_SEQ_KEY.to_owned(), encode_mail(&next)?));
         self.request(uid, now, crate::persist::OP_MAIL_DELIVERY)
             .with_rows(rows, "邮件存储需要分片持久化")
             .commit_state(prepared)?;
         self.invalidate_mail_meta(uid);
-        Ok(list)
+        Ok(Some(list))
     }
 
     pub(super) fn mail_meta(&mut self, uid: &str, now: i64) -> ShardResult {
@@ -337,13 +322,10 @@ impl ShardWorker {
             .filter(|cache| cache.from <= now && cache.until.is_none_or(|until| now < until))
             .map(|cache| cache.bytes.clone());
         let list = if let Some(bytes) = cached {
-            crate::activities::refresh::COLLECTION.commit(self, uid, now)?;
-            let live = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
-            if !dtnext_rules::mission::collection::has_pending_refunds(live) {
+            let Some(list) = self.mail_deliver_rewards(uid, now)? else {
                 return Ok(ShardReply::plain(bytes));
-            }
-            let list = self.mail_row(uid)?.unwrap_or_default();
-            self.mail_deliver_collection_refunds(uid, now, list)?
+            };
+            list
         } else {
             self.mail_ensure_row(uid, now)?
         };

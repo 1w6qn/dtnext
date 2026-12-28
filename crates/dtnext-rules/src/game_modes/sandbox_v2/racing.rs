@@ -83,82 +83,26 @@ pub(super) fn require_unlocked(ctx: &Context<'_>) -> Result<()> {
 
 pub(super) fn refresh_unlock(ctx: &mut Context<'_>) {
     if ctx.data["basicConst"]["isRacingOpen"].as_bool() != Some(true)
-        || ctx.save["racing"]["unlock"].as_bool() == Some(true)
+        || !ctx.ordinary_main(ctx.active_dungeon())
+        || ctx.save["status"]["state"] != 1
+        || ctx.save["main"]["map"]["zone"]["z_1_5"]["state"] != 1
     {
         return;
     }
-    let level = ctx.save["base"]["baseLv"].i64_or_zero();
-    // Native previews say which upgrade mentions the boxes, but do not specify capacities.
-    // Only reconcile accounts that already have both persisted capacities.
-    if ["bag", "bagTmp"].iter().any(|bag| {
-        !ctx.save["racing"][bag]["cap"].as_i64().is_some_and(|limit| limit > 0)
-    }) {
-        return;
-    }
-    let preview_expanded = ctx.data["baseUpdate"].array_items()
-        .filter(|row| row["baseLevel"].as_i64().is_some_and(|required| level >= required))
-        .flat_map(|row| row["previewDatas"].array_items())
-        .any(|row| row["detailData"]["unlockType"].as_i64() == Some(8));
-    if !racing_zone_is_open(ctx) && !preview_expanded {
-        return;
-    }
-    if ["bag", "bagTmp"].iter().any(|bag| {
-        let racers = &ctx.save["racing"][bag]["racer"];
-        !racers.is_null() && !racers.is_object()
-    }) {
-        return;
-    }
-    // 不覆盖导入存档中已经确认的正容量、虫实例。
-    for bag in ["bag", "bagTmp"] {
-        if ctx.save["racing"][bag]["racer"].is_null() {
-            ctx.save["racing"][bag]["racer"] = json!({});
+    // 修验环廊开放即有两只箱子。国服四级驻地读档均为 100，六、七级只扩充饲养箱。
+    let rearing = match ctx.save["base"]["baseLv"].i64_or_zero() {
+        7.. => 200,
+        6 => 150,
+        _ => 100,
+    };
+    for (key, capacity) in [("bag", rearing), ("bagTmp", 100)] {
+        let bag = &mut ctx.save["racing"][key];
+        bag["cap"] = json!(capacity);
+        if bag["racer"].is_null() {
+            bag["racer"] = json!({});
         }
     }
     ctx.save["racing"]["unlock"] = json!(true);
-}
-
-fn racing_zone_is_open(ctx: &Context<'_>) -> bool {
-    let game = &ctx.data["gameConst"];
-    let map_id = some_or!(game["mainMapId"].as_str().filter(|id| !id.is_empty()), return false);
-    let door_id = some_or!(game["doorTrapId"].as_str().filter(|id| !id.is_empty()), return false);
-    if !ctx.ordinary_main(ctx.active_dungeon())
-        || ctx.save["status"]["state"] != 1
-        || ctx.save["main"]["game"]["mapId"] != map_id
-    {
-        return false;
-    }
-    let layout = &ctx.data["mapData"][map_id];
-    let map = &ctx.save["main"]["map"];
-    let stages = &ctx.data["stageData"];
-    let valid_stage = |node: &Value| {
-        node["stageId"].as_str().is_some_and(|id| stages[id]["stageId"] == id)
-    };
-    map["node"].object_entries().any(|(gate_id, gate)| {
-        let gate_stage = &ctx.save["main"]["stage"]["node"][gate_id];
-        layout["nodes"][gate_id].is_object()
-            && valid_stage(gate)
-            && gate["state"] == 2
-            && gate_stage["id"] == gate["stageId"]
-            && gate_stage["state"] == 2
-            && gate_stage["gate"].as_array().is_some_and(|doors| {
-                doors.iter().any(|door| {
-                    door["key"] == door_id && super::flag(&door["isDead"]) && door["hpRatio"] == 0
-                })
-            })
-            && gate["relate"]["adj"].array_items()
-                .filter_map(Value::as_str)
-                .any(|capture_id| {
-                    let capture = &map["node"][capture_id];
-                    layout["nodes"][capture_id].is_object()
-                        && valid_stage(capture)
-                        && ctx.node_type(capture) == Some("SELECTION")
-                        && matches!(capture["state"].as_i64(), Some(1 | 2))
-                        && capture["zone"].as_str().is_some_and(|zone| {
-                            layout["zones"][zone]["zoneId"] == zone
-                                && map["zone"][zone]["state"] == 1
-                        })
-                })
-    })
 }
 
 pub(super) fn capture(ctx: &mut Context<'_>, id: &str) -> Result<Option<String>> {

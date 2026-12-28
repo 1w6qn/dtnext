@@ -23,17 +23,6 @@ crate::bindings::forward_commands! {
             room_slot_id: req.room_slot_id,
             costs,
         };
-        receive_clue_to_stock(req) prepare {
-            // 旧客户端可能用单个 id 代替 clues 列表。
-            let mut clue_ids = req.clues.unwrap_or_default();
-            if clue_ids.is_empty() {
-                if let Some(id) = req.id {
-                    clue_ids.push(id);
-                }
-            }
-        } => player_ops::building::Clue {
-            op: ClueOp::Receive { clue_ids },
-        };
         change_preset_name(req) prepare {
             let slot_id = req
                 .slot_id
@@ -65,7 +54,7 @@ crate::bindings::forward_commands! {
         settle_manufacture, settle_recycle_room, settle_sale, change_sale_solution,
     }
     [Clue { op: ClueOp }] {
-        get_daily_clue as Daily, put_clue_to_the_board as PutBoard,
+        get_daily_clue as Daily, receive_clue_to_stock as Receive, put_clue_to_the_board as PutBoard,
         put_clue_to_the_board_auto as PutBoardAuto, take_clue_from_board as TakeBoard,
         delete_own_clue as DeleteOwn, delete_receive_clue as DeleteReceive,
         get_clue_box as Box, get_meetingroom_reward as MeetingReward,

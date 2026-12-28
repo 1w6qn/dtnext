@@ -133,7 +133,9 @@ pub(super) fn change_item(ctx: &mut Context<'_>, id: &str, amount: i64) -> Resul
         }
         ItemSlot::Food if amount > 0 => {
             kitchen::add_food(ctx, id, &[], amount)?;
-            if !ctx.save["cook"]["book"][id].is_number() {
+            if values(&ctx.data["foodData"][id]["recipes"]).next().is_some()
+                && !ctx.save["cook"]["book"][id].is_number()
+            {
                 ctx.save["cook"]["book"][id] = json!(0);
             }
         }

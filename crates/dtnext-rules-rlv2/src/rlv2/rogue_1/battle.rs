@@ -99,7 +99,9 @@ pub(in crate::rlv2) fn move_resources(
         }
         let count = (buff.num("count").unwrap_or(0.) as i64).max(0);
         match buff.text("id").as_deref() {
-            Some("rogue_1_hp") => lose_hp(player, count),
+            Some("rogue_1_hp") => {
+                inventory::spend_hp_keep_one(state, THEME, player, count);
+            }
             Some("rogue_1_gold") => {
                 let cost = count.min(player["property"]["gold"].i64_or_zero().max(0));
                 add_property_i64(player, "gold", -cost);
@@ -117,7 +119,7 @@ pub(in crate::rlv2) fn move_resources(
         gold += 1;
     }
     if battle && zone_has(current, &zone, "variation_19") {
-        lose_hp(player, 1);
+        inventory::spend_hp_keep_one(state, THEME, player, 1);
         gold += 2;
     }
     if gold > 0 {
@@ -243,8 +245,7 @@ pub(in crate::rlv2) fn start(
     if active {
         current["buff"]["capsule"]["active"] = json!(true);
         if capsule == 14 {
-            let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(1);
-            add_hp(player, "current", -(hp - 1).clamp(0, 5));
+            inventory::spend_hp_keep_one(state, THEME, player, 5);
         }
         if capsule == 7 {
             let inst = current["troop"]["chars"]
@@ -512,12 +513,12 @@ pub(in crate::rlv2) fn battle_rewards(
         for _ in 0..(i64::from(elite || node_type == 4)
             + i64::from(p.result.capsule == 20 || (p.result.capsule == 16 && p.result.damage.hp > 0)))
         {
-            let pool = relic_candidates(state, detail, current, false);
-            if let Some(&id) = pool.get(rng_below(&mut rng, pool.len())) {
+            let pool = crate::rlv2::archive::relics::pool(state, detail, current, THEME);
+            if let Some(id) = pool.get(rng_below(&mut rng, pool.len())) {
                 let index = rewards.len();
                 let mut items = vec![json!({"id":id,"count":1,"sub":0})];
                 let mut extras = SeededRng::new(random::keyed(state, current, "battle", &format!("clover|{battle_id}|{index}")));
-                crate::rlv2::battle::extend_collectible_choices(pkg, current, &mut items, pool, None, &mut extras);
+                crate::rlv2::battle::extend_collectible_choices(pkg, current, &mut items, pool.iter().map(String::as_str), None, &mut extras);
                 rewards.push(json!({"index":index,"done":0,"items":items}));
             }
         }
@@ -581,53 +582,11 @@ pub(in crate::rlv2) fn random_relic(
     rng: &mut SeededRng,
     rare: bool,
 ) -> Option<String> {
-    draw(rng, relic_candidates(state, detail, current, rare)).map(str::to_owned)
-}
-
-fn relic_candidates<'a>(
-    state: &mut PlayerState, detail: &Record<'a>, current: &Value, rare: bool,
-) -> Vec<&'a str> {
-    let mut pool = Vec::new();
-    for (id, item) in key_values(detail.list("Items")) {
-        if item.i64("Type") != Some(9)
-            || !item.enum_value("Rarity").is_some_and(|tier| (2..=4).contains(&tier) && (!rare || tier == 4))
-            || id.contains("_boss_")
-            || super::super::rogue_1_endings::route_item(id)
-            || has_relic(current, id)
-        {
-            continue;
-        }
-        let path = ["rlv2", "outer", THEME, "collect", "relic", id, "state"];
-        if !relic_unlocked(state.get_i64(&path), item.str("UnlockCondDesc")) {
-            continue;
-        }
-        pool.push(id);
+    let mut pool = crate::rlv2::archive::relics::pool(state, detail, current, THEME);
+    if rare {
+        pool.retain(|id| detail.dict_record("Items", id).and_then(|item| item.i64("Rarity")) == Some(4));
     }
-    pool
-}
-
-pub(in crate::rlv2) fn relic_unlocked(state: Option<i64>, unlock_desc: Option<&str>) -> bool {
-    state.map_or_else(|| unlock_desc.is_none_or(str::is_empty), |state| state >= 1)
-}
-
-pub(in crate::rlv2) fn record_collection(
-    state: &mut PlayerState,
-    branch: &str,
-    list: &str,
-    id: &str,
-) -> RuleResult<usize> {
-    state.set_value(
-        &["rlv2", "outer", THEME, "collect", branch, id],
-        json!({"state": 2, "progress": null}),
-    )?;
-    let path = ["rlv2", "run", list];
-    let mut ids = crate::ext::ext_get(state, &path)
-        .and_then(|value| value.as_array().cloned())
-        .unwrap_or_default();
-    ids.push(json!(id));
-    let len = ids.len();
-    crate::ext::ext_set(state, &path, Value::Array(ids))?;
-    Ok(len)
+    draw(rng, pool)
 }
 
 const SHOP_DRAMA: &[&str] = &["rlv2", "run", "shopDrama"];
@@ -775,7 +734,7 @@ pub(in crate::rlv2) fn node_enter(
                     more.push((GOLD.to_owned(), 10));
                 }
             } else {
-                lose_hp(&mut player, 1);
+                inventory::spend_hp_keep_one(state, THEME, &mut player, 1);
                 retain = true;
             }
         }
@@ -784,13 +743,13 @@ pub(in crate::rlv2) fn node_enter(
             return Ok(());
         }
         (16, 18) => {
-            lose_hp(&mut player, 2);
+            inventory::spend_hp_keep_one(state, THEME, &mut player, 2);
             retain = true;
         }
         (16, 25) => {
             let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(1);
             let gold = player["property"]["gold"].i64_or_zero();
-            lose_hp(&mut player, hp / 2);
+            inventory::spend_hp_keep_one(state, THEME, &mut player, hp / 2);
             add_property_i64(&mut player, "gold", -gold / 2);
             retain = true;
         }
@@ -814,11 +773,6 @@ pub(in crate::rlv2) fn node_enter(
         current["buff"]["capsule"]["active"] = json!(true);
     }
     Ok(())
-}
-
-fn lose_hp(player: &mut Value, amount: i64) {
-    let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(1);
-    add_hp(player, "current", -amount.min(hp.saturating_sub(1).max(0)));
 }
 
 fn scarlet_rest_tickets(detail: &Record<'_>) -> Vec<String> {

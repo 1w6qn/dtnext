@@ -3,7 +3,7 @@
 use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::building_skills::{buff_group_key, ActiveBuff, Operator};
 use crate::room::room_members;
@@ -19,10 +19,12 @@ pub use dtnext_rules_core::tables::CLUE_TABLE;
 pub struct ClueConstants {
     pub inventory_limit: i64,
     pub output_basic_bonus: i64,
+    pub output_operators_bonus: i64,
     pub transfer_bonus: i64,
     pub recycle_bonus: i64,
     pub expired_days: i64,
     pub factions: Vec<String>,
+    numbers: BTreeMap<String, Vec<i64>>,
     clue_point_limit: i64,
     receive_bonuses: BTreeMap<i64, i64>,
 }
@@ -30,6 +32,12 @@ pub struct ClueConstants {
 impl ClueConstants {
     pub fn expiry_seconds(&self) -> i64 {
         self.expired_days * 86_400
+    }
+
+    pub fn gift_expiry(&self, sent: i64) -> i64 {
+        // 收件箱与接收库沿用同一截止时间，抓包均落在到期日的国服 03:59:59。
+        crate::reset::latest_game_day_start(sent)
+            .saturating_add(self.expiry_seconds()).saturating_add(86_399)
     }
 
     pub fn receive_bonus(&self, nth: i64) -> i64 {
@@ -70,28 +78,43 @@ fn parse_clue_constants(package: &Package) -> RuleResult<ClueConstants> {
             .or_internal("内容包线索阵营缺失或重复")?;
         factions.push(faction.to_owned());
     }
+    let mut numbers: BTreeMap<_, Vec<i64>> = factions.iter().cloned()
+        .map(|faction| (faction, Vec::new())).collect();
+    for clue in root.records("Clues") {
+        let variants = clue.nonempty_str("ClueType")
+            .and_then(|faction| numbers.get_mut(faction))
+            .or_internal("线索编号未关联已知阵营")?;
+        let number = clue.i64("Number")
+            .filter(|n| *n > 0 && !variants.contains(n))
+            .or_internal("线索编号缺失或重复")?;
+        variants.push(number);
+    }
+    if numbers.values().any(Vec::is_empty) {
+        return Err(RuleError::internal("线索阵营缺少可生成的编号"));
+    }
     let expired_days = nonnegative("ExpiredDays", 1)?;
     expired_days.checked_mul(86_400).or_internal("线索过期时间溢出")?;
     Ok(ClueConstants {
         inventory_limit: nonnegative("InventoryLimit", 1)?,
         output_basic_bonus: nonnegative("OutputBasicBonus", 0)?,
+        output_operators_bonus: nonnegative("OutputOperatorsBonus", 0)?,
         transfer_bonus: nonnegative("TransferBonus", 0)?,
         recycle_bonus: nonnegative("RecycleBonus", 0)?,
         expired_days,
         factions,
+        numbers,
         clue_point_limit: nonnegative("CluePointLimit", 1)?,
         receive_bonuses: receive_bonuses(root).or_internal("内容包线索接收奖励表缺失或档位无效")?,
     })
 }
 
-const ROOM_FIELDS: [&str; 11] = [
+const ROOM_FIELDS: [&str; 10] = [
     "ownStock",
     "receiveStock",
     "board",
     "dailyReward",
     "socialReward",
     "infoShare",
-    "expiredReward",
     "received",
     "speed",
     "processPoint",
@@ -124,9 +147,26 @@ fn commit_room(state: &mut PlayerState, slot_id: &str, old: &Value, new: &Value)
     Ok(())
 }
 
-fn refresh_clue_flag(state: &mut PlayerState, room: &Value) -> RuleResult {
-    let pending = stocks(room).any(|clue| clue.field_i64("inUse").unwrap_or(0) == 0);
-    let target = i64::from(pending);
+const WAITING_CLUES: &[&str] = &["clue", "waiting"];
+
+fn waiting_clues(state: &mut PlayerState, now: i64) -> RuleResult<ClueBoxOutcome> {
+    let mut boxed: Vec<Value> = ext_read(state, WAITING_CLUES)?.unwrap_or_default();
+    let before = boxed.len();
+    boxed.retain(|clue| clue.field_i64("ts").is_some_and(|ts| ts > now));
+    Ok(ClueBoxOutcome { purged: before - boxed.len(), boxed })
+}
+
+fn store_waiting_clues(state: &mut PlayerState, waiting: &[Value]) -> RuleResult {
+    if waiting.is_empty() {
+        ext_remove(state, WAITING_CLUES)?;
+    } else {
+        ext_write(state, WAITING_CLUES, &waiting)?;
+    }
+    refresh_clue_flag(state, !waiting.is_empty())
+}
+
+fn refresh_clue_flag(state: &mut PlayerState, has_waiting: bool) -> RuleResult {
+    let target = i64::from(has_waiting);
     if state.get_i64(&["pushFlags", "hasClues"]) != Some(target) {
         if state.get(&["pushFlags"]).is_none() {
             state.set_value(&["pushFlags"], json!({ "hasClues": target }))?;
@@ -137,21 +177,17 @@ fn refresh_clue_flag(state: &mut PlayerState, room: &Value) -> RuleResult {
     Ok(())
 }
 
+fn queue_clue(state: &mut PlayerState, gift: Value, now: i64) -> RuleResult {
+    let mut waiting = waiting_clues(state, now)?.boxed;
+    waiting.push(gift);
+    store_waiting_clues(state, &waiting)
+}
+
 fn add_social_point(state: &mut PlayerState, amount: i64) -> RuleResult<i64> {
     if amount == 0 {
         return Ok(state.get_i64_or_zero(&["status", "socialPoint"]));
     }
     crate::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint).credit(state, amount)
-}
-
-/// 会客室是否有进驻干员（空会客室不发放每日线索）。
-fn meeting_staffed(state: &mut PlayerState) -> bool {
-    let slots = some_or!(state.get(&["building", "roomSlots"]), return false);
-    let map = some_or!(slots.as_object(), return false);
-    map.values().any(|slot| {
-        slot.field_str("roomId") == Some("MEETING")
-            && slot.field_array("charInstIds").is_some_and(|list| !list.is_empty())
-    })
 }
 
 fn roll(uid: &str, now: i64, salt: u64) -> f64 {
@@ -190,11 +226,6 @@ pub struct MeetingAccrual {
     pub changed: bool,
 }
 
-fn local_day(now: i64) -> i64 {
-    now.saturating_add(crate::reset::GAME_RESET_UTC_OFFSET_SECONDS)
-        .div_euclid(86_400)
-}
-
 /// 干员稀有度索引（character_table.Rarity 枚举：TIER_1 = 0 … TIER_6 = 5）。
 fn char_rarity_index(package: &Package, char_id: &str) -> RuleResult<i64> {
     package
@@ -215,7 +246,7 @@ fn comfort_clue_bonus(total_comfort: i64) -> f64 {
     }
 }
 
-fn char_clue_bonus(rarity_index: i64, evolve_phase: i64, dispersed: bool) -> f64 {
+fn char_clue_bonus(rarity_index: i64, evolve_phase: i64) -> f64 {
     let mut bonus = if rarity_index >= 5 {
         0.05
     } else if rarity_index == 4 {
@@ -229,9 +260,6 @@ fn char_clue_bonus(rarity_index: i64, evolve_phase: i64, dispersed: bool) -> f64
         bonus += 0.16;
     } else if evolve_phase == 1 {
         bonus += 0.08;
-    }
-    if !dispersed {
-        bonus += 0.05;
     }
     bonus
 }
@@ -456,14 +484,13 @@ fn meeting_special_speed(
 
 /// hire_spd&clue 的每招募位加成作用于会客室。
 fn hire_clue_bonus(state: &mut PlayerState, package: &Package, extra_recruit_slots: i64) -> f64 {
-    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let mut best = BTreeMap::<String, f64>::new();
     for slot_id in crate::room::slot_ids(state, "HIRE") {
         for inst in room_members(state, &slot_id) {
             let key = inst.to_string();
             let Some(operator) = Operator::read(state, &key) else { continue };
             let ap = read_building_ap(state, &key).unwrap_or(1.0);
-            for buff in operator.buffs(package, "HIRE", ap <= 0.0, highest_per_slot) {
+            for buff in operator.buffs(package, "HIRE", ap <= 0.0) {
                 let description = buff.description.as_str();
                 if !description.contains("每个招募位") {
                     continue;
@@ -484,17 +511,12 @@ fn hire_clue_bonus(state: &mut PlayerState, package: &Package, extra_recruit_slo
 fn control_meeting_speed_up(state: &mut PlayerState) -> f64 {
     let slots = some_or!(state.object_keys(&["building", "rooms", "CONTROL"]), return 0.0);
     let slot_id = some_or!(slots.first(), return 0.0);
-    state
-        .get_f64(&[
-            "building",
-            "rooms",
-            "CONTROL",
-            slot_id.as_str(),
-            "buff",
-            "meeting",
-            "speedUp",
-        ])
-        .unwrap_or(0.0)
+    ["speedUp", "sSpeed"]
+        .into_iter()
+        .filter_map(|field| {
+            state.get_f64(&["building", "rooms", "CONTROL", slot_id, "buff", "meeting", field])
+        })
+        .sum()
 }
 
 fn phase_efficiency(level: i64) -> f64 {
@@ -567,7 +589,7 @@ impl SoloConsumption {
         let inst = sole?;
         let key = inst.to_string();
         let operator = Operator::read(state, &key)?;
-        let buffs = operator.buffs(package, "MEETING", false, true);
+        let buffs = operator.buffs(package, "MEETING", false);
         let mut rules = buffs.iter().filter(|buff| buff.family().is("meet_spd&condChar_mustget"));
         let (faction, threshold_ap) = solo_clue_rule(package, rules.next()?)?;
         if !rules.all(|buff| solo_clue_rule(package, buff) == Some((faction, threshold_ap))) {
@@ -716,6 +738,14 @@ fn completion_delay(remaining: i64, speed: i64) -> i64 {
     remaining / speed + i64::from(remaining % speed != 0)
 }
 
+/// 自有库满后还能搜集一份，完成并滞留时才停止消耗心情。
+pub(crate) fn collection_blocked(state: &mut PlayerState, package: &Package, slot: &str) -> RuleResult<bool> {
+    let constants = load_clue_constants(package)?;
+    Ok(state.get_i64_or_zero(&["building", "rooms", "MEETING", slot, "processPoint"]) >= constants.clue_point_limit
+        && state.array_len(&["building", "rooms", "MEETING", slot, "ownStock"])
+            .is_some_and(|len| len as i64 >= constants.inventory_limit))
+}
+
 /// 当前速率下下一个完成秒。满库时只推进到首条滞留；已有滞留则等空位。
 pub fn next_clue_completion(
     state: &mut PlayerState,
@@ -765,18 +795,35 @@ pub(crate) fn next_clue_completion_at(
     Ok(next)
 }
 
-fn refresh_daily_boundary(state: &mut PlayerState, room: &mut Value, now: i64) -> RuleResult<bool> {
-    let today = local_day(now);
-    if ext_get_i64(state, &DAILY_CLUE_DAY) == Some(today) {
+fn refresh_daily_boundary(
+    state: &mut PlayerState,
+    slot: &str,
+    room: &mut Value,
+    constants: &ClueConstants,
+    now: i64,
+) -> RuleResult<bool> {
+    let today = crate::reset::game_day_key(now);
+    let previous = ext_get_i64(state, &DAILY_CLUE_DAY);
+    if previous.is_some_and(|day| day >= today) {
         return Ok(false);
     }
-    let had_reward = room
-        .get("dailyReward").is_some_and(|value| !value.is_null());
-    if had_reward {
+    ext_set_i64(state, &DAILY_CLUE_DAY, today)?;
+    // 导入时当日尚未领取的线索保留原 ID，不能重抽或再次发放此前已领的信用。
+    if previous.is_none() && room["dailyReward"].is_object()
+        && room.field_i64("lastUpdateTime").is_some_and(|ts| crate::reset::game_day_key(ts) == today)
+    {
+        return Ok(false);
+    }
+    let staffed = crate::construction::completed_room_level(state, slot, "MEETING").is_some_and(|level| level > 0)
+        && room_members(state, slot).next().is_some();
+    if staffed {
+        let (clue, _, _) = make_clue(state, constants, now, (now, [1, 2, 3]), None, None)?;
+        room["dailyReward"] = clue;
+        room["socialReward"]["daily"] = json!(constants.output_basic_bonus);
+    } else {
         room["dailyReward"] = Value::Null;
     }
-    ext_set_i64(state, &DAILY_CLUE_DAY, today)?;
-    Ok(had_reward)
+    Ok(true)
 }
 
 /// 快进跨请求沿用账号的完成序号，满库滞留时保留该次抽取。
@@ -807,29 +854,31 @@ fn make_clue(
     (seed_time, [faction_salt, number_salt, serial_salt]): (i64, [u64; 3]),
     stable_serial: Option<i64>,
     guaranteed: Option<&str>,
-) -> (Value, String, String) {
+) -> RuleResult<(Value, String, String)> {
     let uid = state.uid()
         .unwrap_or_else(|| "0".to_string());
     let nick_name = state.get_str(&["status", "nickName"]).unwrap_or_default();
     let nick_number = state.get_str(&["status", "nickNumber"]).unwrap_or_default();
     let faction =
         guaranteed.map_or_else(|| pick_faction(constants, &uid, seed_time, faction_salt), str::to_owned);
-    let number = 1 + (roll(&uid, seed_time, number_salt) * 3.0) as i64;
+    let variants = constants.numbers.get(&faction).or_internal("线索阵营未配置")?;
+    let number = variants[(roll(&uid, seed_time, number_salt) * variants.len() as f64) as usize];
     let serial = stable_serial.map(|serial| 10_000_u64 + serial as u64)
         .unwrap_or_else(|| 1000 + (roll(&uid, seed_time, serial_salt) * 9000.0) as u64);
     let clue_id = format!("{uid}#{serial}#{now}");
+    // 原生线索的 uid 为 int，本地非数字账号仍保留自己的标识。
+    let sender = uid.parse::<i32>().map(Value::from).unwrap_or_else(|_| Value::String(uid));
     let clue = json!({
         "id": clue_id,
         "type": faction,
         "number": number,
-        "uid": uid,
+        "uid": sender,
         "name": nick_name,
         "nickNum": nick_number,
         "chars": [],
         "inUse": 0,
-        "ts": now.saturating_add(constants.expiry_seconds()),
     });
-    (clue, clue_id, faction)
+    Ok((clue, clue_id, faction))
 }
 
 pub fn accrue_meeting(
@@ -861,7 +910,8 @@ pub(crate) fn accrue_meeting_interval(
     for slot_id in slot_keys {
         let old = some_or!(state.get(&["building", "rooms", "MEETING", slot_id.as_str()]), continue);
         let mut room = old.clone();
-        if refresh_daily_boundary(state, &mut room, calendar)? {
+        outcome.changed |= purge_expired(&mut room, calendar) > 0;
+        if refresh_daily_boundary(state, &slot_id, &mut room, constants, calendar)? {
             outcome.changed = true;
         }
         let last = room.field_i64("lastUpdateTime")
@@ -882,13 +932,13 @@ pub(crate) fn accrue_meeting_interval(
             }
             if room != old {
                 commit_room(state, &slot_id, &old, &room)?;
-                refresh_clue_flag(state, &room)?;
             }
             continue;
         }
         let rate = speed.unwrap_or(0);
         outcome.speed = rate;
         if now < last && crate::accrue::building_clock(state).is_some() {
+            commit_room(state, &slot_id, &old, &room)?;
             continue;
         }
         let mut guarantee = enabled_at
@@ -941,7 +991,7 @@ pub(crate) fn accrue_meeting_interval(
             let (clue, _, _) = make_clue(
                 state, constants, calendar, (seed_time, [salt, salt ^ 0xF0, salt ^ 0x0F]),
                 stable_serial, weighted.as_deref().or(faction.as_deref()),
-            );
+            )?;
             own.push(clue);
             produced += 1;
         }
@@ -952,14 +1002,15 @@ pub(crate) fn accrue_meeting_interval(
             room["speed"] = json!(rate);
         }
         if produced > 0 {
-            let credit = constants.output_basic_bonus.saturating_mul(produced as i64);
-            add_social_point(state, credit)?;
+            let credit = constants.output_operators_bonus.saturating_mul(produced as i64);
+            let pending = room["socialReward"]["search"].i64_or_zero().saturating_add(credit);
+            room["socialReward"]["search"] = json!(pending);
+            outcome.social_point = outcome.social_point.saturating_add(credit);
             outcome.clues += produced;
             outcome.changed = true;
         }
         if room != old {
             commit_room(state, &slot_id, &old, &room)?;
-            refresh_clue_flag(state, &room)?;
             outcome.changed = true;
         }
         if let Some(mut guarantee) = guarantee {
@@ -978,13 +1029,15 @@ fn meeting_speed_at(
     room: &Value,
     fixed_calendar: Option<i64>,
 ) -> RuleResult<Option<i64>> {
-    let level = state
-        .get_i64(&["building", "roomSlots", slot_id, "level"])
-        .unwrap_or(1);
+    let Some(level) = crate::construction::completed_room_level(state, slot_id, "MEETING")
+        .filter(|level| *level > 0) else { return Ok(None) };
     let members: Vec<_> = room_members(state, slot_id).collect();
     if members.is_empty() {
         return Ok(None);
     }
+    let basic = crate::room_speed::basic_speed_buff(package, "MEETING")
+        .or_internal("会客室缺少进驻效率加成")?;
+    let speed = gathering_speed(package, level).or_internal("缺少当前会客室等级的线索搜集速度")?;
     let clock = crate::accrue::building_clock(state);
     let elapsed_clock_active = clock.is_some();
     let mut names = None;
@@ -995,7 +1048,7 @@ fn meeting_speed_at(
         None => room.field_object("board")
             .is_some_and(|board| !board.is_empty()),
     };
-    let mut deficit = 0.0;
+    let mut staff_bonus = 0.0;
     let mut skill_bonus = 0.0;
     let extra_recruit_slots = crate::resource_points::extra_recruit_slots_from_state(state);
     let count = members.len() as i64;
@@ -1021,8 +1074,11 @@ fn meeting_speed_at(
         let Some(operator) = Operator::read(state, &key) else { continue };
         let ap = read_building_ap(state, &key).unwrap_or(1.0);
         let dispersed = ap <= 0.0;
-        deficit += char_clue_bonus(char_rarity_index(package, &operator.id)?, operator.phase, dispersed);
-        let buffs = operator.buffs(package, "MEETING", dispersed, elapsed_clock_active);
+        staff_bonus += char_clue_bonus(char_rarity_index(package, &operator.id)?, operator.phase);
+        if !dispersed {
+            staff_bonus += basic;
+        }
+        let buffs = operator.buffs(package, "MEETING", dispersed);
         let control_condition_active = buffs
             .iter()
             .filter(|buff| buff.buff_id.starts_with("meet_spd_notOwned_P"))
@@ -1079,25 +1135,19 @@ fn meeting_speed_at(
         );
     }
     skill_bonus += hire_clue_bonus(state, package, extra_recruit_slots);
-    let total_comfort: i64 = state
-        .object_rows(&["building", "rooms", "DORMITORY"])
-        .into_iter()
-        .flatten()
-        .filter_map(|(_, room)| room.get_i64("comfort"))
-        .sum();
+    let total_comfort = crate::diy::dorm_comforts(state, package)?.into_values().sum();
     let multiplier = phase_efficiency(level)
         + comfort_clue_bonus(total_comfort)
-        + deficit
+        + staff_bonus
         + skill_bonus
         + control_meeting_speed_up(state);
-    let Some(speed) = gathering_speed(package, level) else { return Ok(None); };
     let speed = (speed as f64 * multiplier).round() as i64;
     Ok(Some(speed))
 }
 
-const STOCK_KEYS: [&str; 2] = ["ownStock", "receiveStock"];
+pub(crate) const STOCK_KEYS: [&str; 2] = ["ownStock", "receiveStock"];
 
-fn stocks(room: &Value) -> impl Iterator<Item = &Value> {
+pub(crate) fn stocks(room: &Value) -> impl Iterator<Item = &Value> {
     STOCK_KEYS.into_iter().filter_map(move |key| room.field_array(key)).flatten()
 }
 
@@ -1136,7 +1186,6 @@ pub struct DailyClueOutcome {
     pub granted: bool,
     pub faction: String,
     pub clue_id: String,
-    pub social_point: i64,
 }
 
 pub fn get_daily_clue(
@@ -1147,105 +1196,29 @@ pub fn get_daily_clue(
     let mut outcome = DailyClueOutcome::default();
     let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
-    let boundary_changed = refresh_daily_boundary(state, &mut room, now)?;
-    if !room["dailyReward"].is_null()
-        || !meeting_staffed(state)
-        || room.field_array("ownStock").map_or(0, Vec::len) as i64 >= constants.inventory_limit
+    refresh_daily_boundary(state, &slot_id, &mut room, constants, now)?;
+    if room["dailyReward"].is_object()
+        && (room.field_array("ownStock").map_or(0, Vec::len) as i64) < constants.inventory_limit
     {
-        if boundary_changed {
-            commit_room(state, &slot_id, &old, &room)?;
-            refresh_clue_flag(state, &room)?;
+        let clue = room["dailyReward"].take();
+        let id = clue.field_str("id").or_internal("每日线索缺少 ID")?;
+        let mut own = take_stock(&mut room, "ownStock");
+        if find_clue(&own, id).is_none() {
+            outcome.clue_id = id.to_owned();
+            outcome.faction = clue.field_str("type").or_internal("每日线索缺少阵营")?.to_owned();
+            outcome.granted = true;
+            own.push(clue);
         }
-        return Ok(outcome);
+        room["ownStock"] = Value::Array(own);
     }
-    let (clue, clue_id, faction) = make_clue(state, constants, now, (now, [1, 2, 3]), None, None);
-    let mut own = take_stock(&mut room, "ownStock");
-    own.push(clue.clone());
-    room["ownStock"] = Value::Array(own);
-    room["dailyReward"] = clue;
     commit_room(state, &slot_id, &old, &room)?;
-    let social_point = add_social_point(state, constants.output_basic_bonus)?;
-    refresh_clue_flag(state, &room)?;
-    outcome.granted = true;
-    outcome.faction = faction;
-    outcome.clue_id = clue_id;
-    outcome.social_point = social_point;
     Ok(outcome)
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct SendClueOutcome {
-    pub sent: bool,
-    pub clue_id: String,
-    pub social_point: i64,
-}
-
-/// 仅手动发送计入 SendClue 任务。
-pub fn send_clue(
-    state: &mut PlayerState,
-    constants: &ClueConstants,
-    package: Option<&Package>,
-    clue_id: &str,
-    friend_id: &str,
-    now: i64,
-) -> RuleResult<SendClueOutcome> {
-    let outcome = send_clue_inner(state, constants, clue_id, friend_id, now)?;
-    if outcome.sent {
-        if let Some(package) = package {
-            crate::mission::on_send_clue(state, package, now)?;
-        }
-    }
-    Ok(outcome)
-}
-
-fn send_clue_inner(
-    state: &mut PlayerState,
-    constants: &ClueConstants,
-    clue_id: &str,
-    friend_id: &str,
-    now: i64,
-) -> RuleResult<SendClueOutcome> {
-    let mut outcome = SendClueOutcome::default();
-    if clue_id.is_empty() || friend_id.is_empty() {
-        return Ok(outcome);
-    }
-    let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
-    let mut room = old.clone();
-    let mut own = take_stock(&mut room, "ownStock");
-    let index = some_or!(find_clue(&own, clue_id), return Ok(outcome));
-    let mut clue = own.remove(index);
-    // 单账号自环投递保留原身份字段。
-    clue["ts"] = json!(now.saturating_add(constants.expiry_seconds()));
-    let mut receive = take_stock(&mut room, "receiveStock");
-    receive.push(clue);
-    room["ownStock"] = Value::Array(own);
-    room["receiveStock"] = Value::Array(receive);
-    commit_room(state, &slot_id, &old, &room)?;
-    let social_point = add_social_point(state, constants.transfer_bonus)?;
-    refresh_clue_flag(state, &room)?;
-    outcome.sent = true;
-    outcome.clue_id = clue_id.to_string();
-    outcome.social_point = social_point;
-    Ok(outcome)
-}
-
-pub fn send_clue_auto(
-    state: &mut PlayerState,
-    constants: &ClueConstants,
-    now: i64,
-) -> RuleResult<SendClueOutcome> {
-    let outcome = SendClueOutcome::default();
-    let (_, room) = some_or!(load_meeting(state), return Ok(outcome));
-    let first = some_or!(room["ownStock"].as_array().and_then(|own| own.first()), return Ok(outcome));
-    let clue_id = first["id"].str_or_empty();
-    let friend_id = first["uid"].str_or_empty();
-    send_clue_inner(state, constants, clue_id, friend_id, now)
 }
 
 fn giftable_clue(clue: &Value, now: i64) -> bool {
     clue.field_str("id").is_some_and(|id| !id.is_empty())
         && clue.field_i64("inUse") == Some(0)
-        && clue.field_i64("ts").is_some_and(|ts| ts > now)
+        && clue.field_i64("ts").is_none_or(|ts| ts > now)
 }
 
 /// 官方线索 uid 为整数，兼容既有存档中的字符串表示；不改写原字段。
@@ -1260,9 +1233,9 @@ fn clue_uid(value: &Value) -> Option<String> {
 /// 校验跨玩家投递对象；不以库存数量或裸 clue id 推测接收上限／全局唯一性。
 fn validate_clue_gift(constants: &ClueConstants, gift: &Value, now: i64) -> RuleResult {
     RuleError::reject_if(!gift.is_object() || !giftable_clue(gift, now), "线索不存在、已过期或正在使用")?;
-    let faction = gift.field_str("type");
-    RuleError::reject_if(!constants.factions.iter().any(|known| Some(known.as_str()) == faction), "线索阵营无效")?;
-    let valid_number = gift.field_i64("number").is_some_and(|number| (1..=i64::from(i32::MAX)).contains(&number));
+    let variants = gift.field_str("type").and_then(|faction| constants.numbers.get(faction))
+        .or_bad_request("线索阵营无效")?;
+    let valid_number = gift.field_i64("number").is_some_and(|number| variants.contains(&number));
     if !valid_number
         || gift.get("uid").and_then(clue_uid).is_none()
         || gift.field_str("name").is_none()
@@ -1302,48 +1275,69 @@ fn proven_received_clue(state: &mut PlayerState, clue: &Value, recipient: &str) 
         && ext_get_i64(state, &["socialReceipts", id]).is_some_and(|sent| sent > 0)
 }
 
-pub fn first_giftable_clue_id(state: &mut PlayerState, now: i64) -> Option<String> {
-    let uid = state.get(&["status", "uid"]).as_ref().and_then(clue_uid)?;
-    let (_, room) = load_meeting(state)?;
-    room.get("ownStock")?
-        .as_array()?
-        .iter()
-        .find(|clue| giftable_clue(clue, now) && !proven_received_clue(state, clue, &uid))?
-        .get("id")?
-        .as_str()
-        .map(str::to_string)
+/// 按自有库顺序返回可快捷赠送的 (线索 ID, 阵营)，每个阵营保留首张未置入线索。
+pub fn duplicate_giftable_clues(state: &mut PlayerState, now: i64) -> Vec<(String, String)> {
+    let uid = some_or!(state.get(&["status", "uid"]).as_ref().and_then(clue_uid), return Vec::new());
+    let (_, room) = some_or!(load_meeting(state), return Vec::new());
+    let own = some_or!(room.field_array("ownStock"), return Vec::new());
+    let mut kept = BTreeSet::new();
+    let mut gifts = Vec::new();
+    for clue in own {
+        let id = some_or!(clue.field_str("id"), continue);
+        let faction = some_or!(clue.field_str("type").filter(|ty| !ty.is_empty()), continue);
+        if !giftable_clue(clue, now)
+            || room["board"][faction].as_str() == Some(id)
+            || proven_received_clue(state, clue, &uid)
+        {
+            continue;
+        }
+        if !kept.insert(faction) {
+            gifts.push((id.to_string(), faction.to_string()));
+        }
+    }
+    gifts
+}
+
+/// 持有的阵营包括已上板和待领取的有效线索。无会客室的好友不能接收投递。
+pub fn held_clue_types(state: &mut PlayerState, now: i64) -> RuleResult<Option<BTreeSet<String>>> {
+    let Some((slot, room)) = load_meeting(state) else { return Ok(None) };
+    if crate::construction::completed_room_level(state, &slot, "MEETING").unwrap_or_default() == 0 {
+        return Ok(None);
+    }
+    let waiting = waiting_clues(state, now)?;
+    let held = stocks(&room).chain(&waiting.boxed)
+        .filter(|clue| clue.field_i64("ts").is_none_or(|expiry| expiry > now))
+        .filter_map(|clue| clue.field_str("type").map(str::to_owned))
+        .collect();
+    Ok(Some(held))
 }
 
 /// 调用方负责校验好友关系，跨玩家提交失败时须丢弃源玩家候选态。
 pub fn prepare_clue_gift(
     state: &mut PlayerState,
     constants: &ClueConstants,
-    package: Option<&Package>,
+    package: &Package,
     clue_id: &str,
     friend_id: &str,
     now: i64,
-    count_mission: bool,
 ) -> RuleResult<Value> {
     let source_uid = state
         .get(&["status", "uid"]).and_then(|value| clue_uid(&value)).or_bad_request("线索赠送来源账号无效")?;
     RuleError::reject_if(clue_id.is_empty() || friend_id.is_empty() || friend_id == source_uid, "线索赠送目标无效")?;
     let (slot_id, old) =
         load_meeting(state).or_bad_request("会客室不存在")?;
+    RuleError::reject_if(old["board"].as_object().is_some_and(|board|
+        board.values().any(|placed| placed.as_str() == Some(clue_id))), "置入中的线索不能赠送")?;
     let mut room = old.clone();
     let own = room.get_mut("ownStock").and_then(Value::as_array_mut).or_bad_request("自有线索库存不存在")?;
     let index = find_clue(own, clue_id).or_bad_request("自有线索不存在")?;
     validate_clue_gift(constants, &own[index], now)?;
     RuleError::reject_if(proven_received_clue(state, &own[index], &source_uid), "好友赠送的线索不能再次赠送")?;
     let mut gift = own.remove(index);
-    gift["ts"] = json!(now.saturating_add(constants.expiry_seconds()));
+    gift["ts"] = json!(constants.gift_expiry(now));
     commit_room(state, &slot_id, &old, &room)?;
     add_social_point(state, constants.transfer_bonus)?;
-    if count_mission {
-        if let Some(package) = package {
-            crate::mission::on_send_clue(state, package, now)?;
-        }
-    }
-    refresh_clue_flag(state, &room)?;
+    crate::mission::on_send_clue(state, package, now)?;
     Ok(gift)
 }
 
@@ -1360,16 +1354,8 @@ pub fn accept_clue_gift(
     if gift.get("uid").and_then(clue_uid).as_deref() == Some(receiver_uid.as_str()) {
         return Err(RuleError::bad_request("不能接收自己的赠送线索"));
     }
-    let (slot_id, old) =
-        load_meeting(state).or_bad_request("会客室不存在")?;
-    let mut room = old.clone();
-    match room.get_mut("receiveStock") {
-        None | Some(Value::Null) => room["receiveStock"] = Value::Array(vec![gift.clone()]),
-        Some(Value::Array(receive)) => receive.push(gift.clone()),
-        Some(_) => return Err(RuleError::bad_request("线索接收库存无效")),
-    }
-    commit_room(state, &slot_id, &old, &room)?;
-    refresh_clue_flag(state, &room)
+    load_meeting(state).or_bad_request("会客室不存在")?;
+    queue_clue(state, gift.clone(), now)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1386,9 +1372,15 @@ pub fn refresh_received_clue_day(state: &mut PlayerState, now: i64) -> RuleResul
     else {
         return Ok(());
     };
+    let waiting = waiting_clues(state, now)?;
+    if waiting.purged > 0 {
+        store_waiting_clues(state, &waiting.boxed)?;
+    } else {
+        refresh_clue_flag(state, !waiting.boxed.is_empty())?;
+    }
     let today = crate::reset::game_day_key(now);
     let day_path = ["clue", "receivedDay", slot.as_str()];
-    let previous = ext_get_i64(state, &day_path);
+    let previous = ext_get_i64(state, &day_path).or_else(|| crate::reset::imported_day(state));
     if previous.is_some_and(|day| day >= today) {
         return Ok(());
     }
@@ -1421,31 +1413,26 @@ pub fn receive_clue_to_stock_at(
     }
     let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
-    let mut own = take_stock(&mut room, "ownStock");
+    let mut waiting = waiting_clues(state, now)?.boxed;
     let mut receive = take_stock(&mut room, "receiveStock");
     let mut receive_count = room.field_i64("received").unwrap_or(0);
     let mut credits = 0i64;
     for id in clue_ids {
-        let index = some_or!(find_clue(&receive, id), continue);
-        // 缺失到期时间的旧线索仍可领取。
-        if receive[index].field_i64("ts").is_some_and(|ts| ts <= now) {
-            continue;
-        }
-        own.push(receive.remove(index));
+        let index = some_or!(find_clue(&waiting, id), continue);
+        receive.push(waiting.remove(index));
         let nth = receive_count.saturating_add(1);
         credits = credits.saturating_add(constants.receive_bonus(nth));
         receive_count = nth.min(i64::from(i32::MAX));
         outcome.received += 1;
     }
+    store_waiting_clues(state, &waiting)?;
     if outcome.received == 0 {
         return Ok(outcome);
     }
-    room["ownStock"] = Value::Array(own);
     room["receiveStock"] = Value::Array(receive);
     room["received"] = json!(receive_count);
     commit_room(state, &slot_id, &old, &room)?;
     let social_point = add_social_point(state, credits)?;
-    refresh_clue_flag(state, &room)?;
     outcome.social_point = social_point;
     Ok(outcome)
 }
@@ -1465,26 +1452,33 @@ fn release_board_clue(room: &mut Value, clue_id: &str) {
     }
 }
 
-pub fn put_clue_to_the_board(state: &mut PlayerState, clue_id: &str) -> RuleResult<BoardOutcome> {
+pub fn put_clue_to_the_board(state: &mut PlayerState, clue_id: &str, now: i64) -> RuleResult<BoardOutcome> {
     let mut outcome = BoardOutcome::default();
     if clue_id.is_empty() {
         return Ok(outcome);
     }
     let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
-    let own = some_or!(room.field_array("ownStock"), return Ok(outcome));
-    let index = some_or!(find_clue(own, clue_id), return Ok(outcome));
-    let ty = some_or!(own[index].field_str("type"), return Ok(outcome));
+    let Some((key, index)) = STOCK_KEYS.into_iter().find_map(|key| {
+        let index = find_clue(room.field_array(key)?, clue_id)?;
+        Some((key, index))
+    }) else {
+        return Ok(outcome);
+    };
+    let clue = &room[key][index];
+    if clue.field_i64("ts").is_some_and(|ts| ts <= now) {
+        return Ok(outcome);
+    }
+    let ty = some_or!(clue.field_str("type"), return Ok(outcome));
     let ty = ty.to_string();
     let mut board = board_of(&room);
     if let Some(previous) = board[&ty].as_str().filter(|id| *id != clue_id) {
         release_board_clue(&mut room, previous);
     }
-    room["ownStock"][index]["inUse"] = json!(1);
+    room[key][index]["inUse"] = json!(1);
     board[&ty] = Value::String(clue_id.to_string());
     room["board"] = board;
     commit_room(state, &slot_id, &old, &room)?;
-    refresh_clue_flag(state, &room)?;
     outcome.changed = true;
     outcome.count = 1;
     Ok(outcome)
@@ -1499,35 +1493,36 @@ pub fn put_clue_to_the_board_auto(
     let mut outcome = BoardOutcome::default();
     let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
-    let mut own = take_stock(&mut room, "ownStock");
     let mut board = board_of(&room);
     for faction in &constants.factions {
         if board.get(faction).and_then(Value::as_str).is_some_and(|id| !id.is_empty()) {
             continue;
         }
-        let Some((_, index)) = own.iter().enumerate().filter_map(|(index, clue)| {
-            if clue.field_str("type") != Some(faction.as_str())
-                || clue.field_str("id").is_none_or(str::is_empty)
-                || clue.field_i64("inUse").unwrap_or(0) != 0
-            {
-                return None;
-            }
-            let expires = clue.field_i64("ts").unwrap_or(i64::MAX);
-            (expires > now).then_some((expires, index))
-        }).min() else {
+        let next = STOCK_KEYS.into_iter().filter_map(|key| {
+            let (expires, index) = room.field_array(key)?.iter().enumerate().filter_map(|(index, clue)| {
+                if clue.field_str("type") != Some(faction.as_str())
+                    || clue.field_str("id").is_none_or(str::is_empty)
+                    || clue.field_i64("inUse").unwrap_or(0) != 0
+                {
+                    return None;
+                }
+                let expires = clue.field_i64("ts").unwrap_or(i64::MAX);
+                (expires > now).then_some((expires, index))
+            }).min()?;
+            Some((expires, key, index))
+        }).min_by_key(|&(expires, _, _)| expires);
+        let Some((_, key, index)) = next else {
             continue;
         };
-        board[faction] = own[index]["id"].clone();
-        own[index]["inUse"] = json!(1);
+        board[faction] = room[key][index]["id"].clone();
+        room[key][index]["inUse"] = json!(1);
         outcome.count += 1;
     }
     if outcome.count == 0 {
         return Ok(outcome);
     }
-    room["ownStock"] = Value::Array(own);
     room["board"] = board;
     commit_room(state, &slot_id, &old, &room)?;
-    refresh_clue_flag(state, &room)?;
     outcome.changed = true;
     Ok(outcome)
 }
@@ -1545,7 +1540,6 @@ pub fn take_clue_from_board(state: &mut PlayerState, ty: &str) -> RuleResult<Boa
     room["board"] = board;
     release_board_clue(&mut room, &clue_id);
     commit_room(state, &slot_id, &old, &room)?;
-    refresh_clue_flag(state, &room)?;
     outcome.changed = true;
     Ok(outcome)
 }
@@ -1588,40 +1582,23 @@ fn delete_clue(
     if let Some(bonus) = bonus {
         outcome.social_point = add_social_point(state, bonus)?;
     }
-    refresh_clue_flag(state, &room)?;
     outcome.deleted = true;
     Ok(outcome)
 }
 
-/// 旧线索缺失 ts 时从首次清理起计算有效期。
-fn purge_expired(room: &mut Value, constants: &ClueConstants, now: i64) -> usize {
-    let mut removed = 0usize;
-    let expiry = constants.expiry_seconds();
+fn purge_expired(room: &mut Value, now: i64) -> usize {
+    let mut removed = 0;
     for key in STOCK_KEYS {
-        let mut list = take_stock(room, key);
-        if list.is_empty() {
-            continue;
-        }
-        list.retain_mut(|clue| {
-            let Some(ts) = clue.field_i64("ts") else {
-                clue["ts"] = json!(now.saturating_add(expiry));
-                return true;
-            };
-            if ts > now {
-                return true;
-            }
-            if clue.field_i64("inUse") == Some(1) {
-                if let Some(id) = clue.field_str("id") {
-                    clear_board_entries(room, |placed| placed == id);
-                }
-            }
-            removed += 1;
-            false
-        });
-        room[key] = Value::Array(list);
+        let Some(list) = room.get_mut(key).and_then(Value::as_array_mut) else { continue };
+        let before = list.len();
+        // 原生自有线索没有 ts，不能在打开收件箱时给它们加上失效时间。
+        list.retain(|clue| clue.field_i64("ts").is_none_or(|ts| ts > now));
+        removed += before - list.len();
     }
-    let alive: Vec<_> = stocks(room).filter_map(|clue| clue.field_str("id").map(str::to_owned)).collect();
-    clear_board_entries(room, |id| !alive.iter().any(|alive| alive == id));
+    if removed > 0 {
+        let alive: BTreeSet<_> = stocks(room).filter_map(|clue| clue.field_str("id").map(str::to_owned)).collect();
+        clear_board_entries(room, |id| !alive.contains(id));
+    }
     removed
 }
 
@@ -1633,71 +1610,43 @@ pub struct ClueBoxOutcome {
 
 pub fn get_clue_box(
     state: &mut PlayerState,
-    constants: &ClueConstants,
     now: i64,
 ) -> RuleResult<ClueBoxOutcome> {
-    let mut outcome = ClueBoxOutcome::default();
-    let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
+    let (slot_id, old) = some_or!(load_meeting(state), return Ok(ClueBoxOutcome::default()));
     let mut room = old.clone();
-    outcome.purged = purge_expired(&mut room, constants, now);
+    let mut outcome = waiting_clues(state, now)?;
+    outcome.purged += purge_expired(&mut room, now);
     commit_room(state, &slot_id, &old, &room)?;
-    if outcome.purged > 0 {
-        refresh_clue_flag(state, &room)?;
-    }
-    // 旧档的 receiveStock 仍混合待收和裸记录。只排除明确不待领的条目，
-    // 不能将未分类的有效记录凭来源或数量猜成已收。
-    let placed: std::collections::BTreeSet<&str> = room.field_object("board")
-        .into_iter()
-        .flat_map(|board| board.values().filter_map(Value::as_str))
-        .collect();
-    if let Some(receive) = room.field_array("receiveStock") {
-        outcome.boxed.extend(receive.iter().filter(|clue| {
-            let in_use = clue.get("inUse").is_some_and(|flag| {
-                flag.as_i64().is_some_and(|value| value != 0) || flag.as_bool() == Some(true)
-            });
-            !in_use
-                && !clue.field_str("id").is_some_and(|id| placed.contains(id))
-        }).cloned());
-    }
+    store_waiting_clues(state, &outcome.boxed)?;
     Ok(outcome)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MeetingRewardOutcome {
-    pub granted: i64,
+    pub rewards: Vec<crate::RewardBundle>,
 }
 
-pub fn get_meetingroom_reward(state: &mut PlayerState) -> RuleResult<MeetingRewardOutcome> {
+pub fn get_meetingroom_reward(
+    state: &mut PlayerState, constants: &ClueConstants,
+) -> RuleResult<MeetingRewardOutcome> {
     let mut outcome = MeetingRewardOutcome::default();
     let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
-    let mut room = old.clone();
-    let mut granted = 0i64;
-    if let Some(reward) = room.field_object("socialReward") {
-        for key in ["daily", "search"] {
-            granted = granted.saturating_add(reward.get(key).and_then(Value::as_i64).unwrap_or(0));
+    let mut amount = 0i64;
+    // 抓包中的 socialReward 存各来源累计值。客户端读作布尔开关，领取时每个来源单列一个奖励。
+    for (key, bonus) in [("daily", constants.output_basic_bonus), ("search", constants.output_operators_bonus)] {
+        let pending = &old["socialReward"][key];
+        let credit = match pending {
+            Value::Bool(true) => bonus,
+            _ => pending.as_i64().unwrap_or(0),
+        };
+        if credit > 0 {
+            amount = amount.checked_add(credit).or_internal("会客室待领信用溢出")?;
+            outcome.rewards.push(crate::RewardBundle::new("SOCIAL_PT", credit, "SOCIAL_PT"));
         }
     }
-    if granted <= 0 {
-        return Ok(outcome);
+    if amount > 0 {
+        add_social_point(state, amount)?;
+        state.set_value(&["building", "rooms", "MEETING", &slot_id, "socialReward"], json!({"daily":0,"search":0}))?;
     }
-    room["socialReward"] = json!({ "daily": 0, "search": 0 });
-    // 新分享的发起者奖励由 shareReward 独立结算；领取普通产出信用不能清掉其到期红点。
-    // 导入状态可能没有本服会话标记。
-    let managed_share = room
-        .get("infoShare")
-        .and_then(|value| value.get("ts"))
-        .and_then(Value::as_i64)
-        .is_some_and(|deadline| {
-            ext_get_i64(state, &["meetingBoard", "infoShare", "deadline"]) == Some(deadline)
-        });
-    if !managed_share
-        && room
-            .get("infoShare").is_some_and(|v| v.is_object())
-    {
-        room["infoShare"]["reward"] = json!(0);
-    }
-    commit_room(state, &slot_id, &old, &room)?;
-    add_social_point(state, granted)?;
-    outcome.granted = granted;
     Ok(outcome)
 }

@@ -117,8 +117,13 @@ struct Entry {
 }
 
 impl Entry {
-    fn load(&self) -> Result<Snapshot> {
-        read_json(&Path::new(PAGES).join(&self.file))
+    fn load(&self, title: &str) -> Result<Snapshot> {
+        let page: Snapshot = read_json(&Path::new(PAGES).join(&self.file))?;
+        ensure!(
+            page.title == title && page.pageid == self.pageid && page.revid == self.revid,
+            "{title} 的快照与索引不一致，请先运行 cargo xtask kb rebuild-index"
+        );
+        Ok(page)
     }
 }
 
@@ -268,8 +273,12 @@ fn main() -> Result<()> {
     let command = Kb::parse();
     let catalog: Catalog = read_json(Path::new("tools/prts-kb/pages.json"))?;
     ensure!(catalog.version == 1, "不支持的页面清单版本");
-    let load_index = || -> Result<Index> {
+    let load_index = |required: bool| -> Result<Index> {
         if !Path::new(INDEX).try_exists()? {
+            ensure!(
+                !required,
+                "缺少本地索引，请先运行 cargo xtask kb rebuild-index"
+            );
             return Ok(Index::new(&catalog));
         }
         let index: Index = read_json(Path::new(INDEX))?;
@@ -279,10 +288,10 @@ fn main() -> Result<()> {
     match command {
         Kb::Generate(options) => options.run(&catalog.site),
         Kb::RebuildIndex { output_path } => Index::rebuild(&catalog, &output_path),
-        Kb::List => Ok(catalog.list(&load_index()?)),
-        Kb::Show(show) => show.run(&load_index()?),
-        Kb::Search(search) => search.run(&catalog, &load_index()?),
-        Kb::Status => sync::run(&catalog, load_index()?, None),
-        Kb::Sync(options) => sync::run(&catalog, load_index()?, Some(options)),
+        Kb::List => Ok(catalog.list(&load_index(true)?)),
+        Kb::Show(show) => show.run(&load_index(true)?),
+        Kb::Search(search) => search.run(&catalog, &load_index(true)?),
+        Kb::Status => sync::run(&catalog, load_index(false)?, None),
+        Kb::Sync(options) => sync::run(&catalog, load_index(false)?, Some(options)),
     }
 }

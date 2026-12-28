@@ -90,32 +90,18 @@ mod comparison {
 
 mod roster_sample {
     use anyhow::{Context, Result, ensure};
-    use dtnext_data::Package;
+    use dtnext_data::{Package, record::key_values};
+    use dtnext_rules_base as rules;
     use serde_json::{Map, Value, json};
     use std::collections::BTreeSet;
 
     const START: i64 = 1_800_000_000;
-    const FACILITIES: &[&str] = &[
-        "CONTROL",
-        "TRADING",
-        "MANUFACTURE",
-        "POWER",
-        "DORMITORY",
-        "MEETING",
-        "HIRE",
-        "TRAINING",
-        "WORKSHOP",
-        "SHOP",
-        "PRIVATE",
-        "RECYCLE",
-        "ELEVATOR",
-        "CORRIDOR",
-    ];
 
     pub(crate) fn fixture(package: &Package, phase_cap: Option<usize>) -> Result<Value> {
         let keys = package
             .keys("character_table", "Characters")
             .context("missing character index")?;
+        let facilities = package.keys("building_data", "Rooms").context("缺少基建设施表")?;
         let catalog_rows = keys.len();
         let mut troop = Map::new();
         let mut people = Map::new();
@@ -135,7 +121,7 @@ mod roster_sample {
             let row = package
                 .character(&key)
                 .context("indexed character missing")?;
-            if row.bool("IsNotObtainable") == Some(true) {
+            if !row.is_obtainable_operator(&key) {
                 excluded_unobtainable += 1;
                 continue;
             }
@@ -207,8 +193,8 @@ mod roster_sample {
             }
             let inst = troop.len() + 1;
             let mut has_skill = false;
-            for facility in FACILITIES {
-                for buff in dtnext_rules_base::building_skills::active_buffs(
+            for facility in &facilities {
+                for buff in rules::building_skills::active_buffs(
                     package,
                     &key,
                     level,
@@ -227,8 +213,8 @@ mod roster_sample {
             );
             people.insert(
                 inst.to_string(),
-                json!({"charId":key,"ap":8640000,"changeScale":0,"lastApAddTime":START,
-            "slotId":"","index":-1,"warmupSec":0,"warmupTs":START}),
+                json!({"charId":key,"ap":rules::FULL_AP,"changeScale":0,"lastApAddTime":START,
+                    "roomSlotId":"","index":-1,"warmupSec":0,"warmupTs":START}),
             );
         }
         ensure!(
@@ -236,7 +222,8 @@ mod roster_sample {
             "no possessable phased operators in this package"
         );
         let have = troop.len();
-        let production = dtnext_rules_base::building_timeline::ProductionTables::load(package);
+        let production = rules::building_timeline::ProductionTables::load(package);
+        let trading = production.trading.context("缺少贸易站订单参数")?;
         let experience_value = |item: &str| {
             package
                 .exp_item(item)
@@ -269,7 +256,7 @@ mod roster_sample {
             .copied()
             .filter(|f| experience_value(&f.item_id).is_some())
             .max_by(|a, b| {
-                let ratio = |f: &dtnext_rules_base::ManufactFormula, against: i64| {
+                let ratio = |f: &rules::ManufactFormula, against: i64| {
                     i128::from(f.count)
                         * i128::from(experience_value(&f.item_id).unwrap_or(0))
                         * i128::from(against)
@@ -279,35 +266,44 @@ mod roster_sample {
                     .then_with(|| b.formula_id.cmp(&a.formula_id))
             })
             .context("no free experience recipe in this content package")?;
+        let layouts = package.keys("building_data", "Layouts").context("缺少基建布局表")?;
+        let [layout] = layouts.as_slice() else {
+            anyhow::bail!("合成样本需要唯一的基建布局");
+        };
+        let blueprint = package.building_layout(layout)
+            .and_then(|row| row.list("Slots")).context("缺少基建槽位")?;
         let mut slots = Map::new();
         let mut rooms: std::collections::BTreeMap<&str, Map<String, Value>> = Default::default();
-        for (kind, level, count) in [
-            ("CONTROL", 5, 1),
-            ("TRADING", 3, 3),
-            ("MANUFACTURE", 3, 3),
-            ("DORMITORY", 5, 4),
+        for (kind, count) in [
+            ("CONTROL", 1),
+            ("TRADING", 3),
+            ("MANUFACTURE", 3),
+            ("POWER", 3),
+            ("DORMITORY", 4),
         ] {
+            let definition = package.building_room(kind).context("缺少基建设施数据")?;
+            let level = i64::try_from(definition.list("Phases").context("缺少设施等级")?.len())?;
+            let category = definition.enum_value("Category").context("缺少设施类别")?;
             for n in 0..count {
-                let slot = format!(
-                    "slot_{}",
-                    match kind {
-                        "CONTROL" => 1,
-                        "TRADING" => 10 + n,
-                        "MANUFACTURE" => 20 + n,
-                        _ => 30 + n,
-                    }
-                );
-                slots.insert(slot.clone(), json!({"state":2,"completeConstructTime":0,"roomId":kind,"level":level,"charInstIds":[]}));
+                let slot = key_values(Some(blueprint))
+                    .find(|(id, row)| !slots.contains_key(*id) && row.enum_value("Category") == Some(category))
+                    .with_context(|| format!("基建布局中没有可用的 {kind} 槽位"))?.0.to_owned();
+                slots.insert(slot.clone(), json!({"state":2,"completeConstructTime":-1,"roomId":kind,"level":level,"charInstIds":[]}));
                 let room = match kind {
                     "TRADING" => {
-                        json!({"strategy":"O_GOLD","state":0,"stockLimit":10,"stock":[],"lastUpdateTime":START,
+                        json!({"strategy":"O_GOLD","state":0,"stockLimit":trading.order_limit(level),"stock":[],"lastUpdateTime":START,
                     "completeWorkTime":-1,"buff":{"speed":0,"limit":0},"next":{"order":1000+n,"maxPoint":8640,"processPoint":8640}})
                     }
                     "MANUFACTURE" => {
+                        let capacity = rules::manufacture::manufact_capacity(package, level)
+                            .context("缺少制造站仓库容量")?;
                         json!({"state":0,"lastUpdateTime":START,"completeWorkTime":-1,"formulaId":experience.formula_id,
-                    "remainSolutionCnt":1,"outputSolutionCnt":0,"capacity":99,"processPoint":0,"buff":{"speed":0,"capacity":0}})
+                    "remainSolutionCnt":1,"outputSolutionCnt":0,"capacity":capacity,"processPoint":0,"buff":{"speed":0,"capacity":0}})
                     }
-                    "DORMITORY" => json!({"comfortable":5000,"level":5}),
+                    "DORMITORY" => {
+                        let comfort = rules::diy::clamp_room_comfort(Some(package), kind, Some(level), i64::MAX)?;
+                        json!({"comfort":comfort})
+                    }
                     _ => json!({}),
                 };
                 rooms.entry(kind).or_default().insert(slot, room);
@@ -317,7 +313,7 @@ mod roster_sample {
         Ok(json!({
             "status":{"uid":"1","lastRefreshTs":START,"lastApAddTime":START,"gold":0},
             "inventory":{"3003":0},"troop":{"chars":troop},"dungeon":{"stages":stages},
-            "building":{"chars":people,"roomSlots":slots,"rooms":rooms},
+            "building":{"layout":layout,"chars":people,"roomSlots":slots,"rooms":rooms},
             "dtnextSample":{"kind":"all_possessable_operators","contentHash":package.content_hash,
                 "characterTableRows":catalog_rows,"operators":have,"excludedNonCharacter":excluded_non_character,
                 "excludedUnobtainable":excluded_unobtainable,"excludedNoProgression":excluded_no_progression,

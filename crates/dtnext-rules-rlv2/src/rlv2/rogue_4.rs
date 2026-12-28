@@ -109,14 +109,6 @@ pub(in crate::rlv2) mod battle_finish {
             }
             Ok(())
         }
-        fn after_verdict(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, _perfect: bool) -> RuleResult {
-            if p.battle.outcome.played_out() {
-                p.deployment_stats(|_, _, _| {});
-                if r.victory { run_counter_add(p.state, &["wonStages", p.battle.stage], 1); }
-                run_counter_add(p.state, &["sarkaz", "enemyEscape"], p.battle.outcome.leaked_enemies);
-            }
-            Ok(())
-        }
         fn recovery(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution) -> RuleResult<i64> {
             let b = p.battle;
             if !r.victory && !r.verdict.final_battle && b.outcome.played_out() {
@@ -159,10 +151,6 @@ pub(in crate::rlv2) mod battle_finish {
             bonuses.extend(relics::battle_exp_bonus(p.pkg, &p.current));
             Ok(Experience { base: Some(mechanics::battle_exp(p.battle.stage)), bonuses })
         }
-        fn record_gain(&self, p: &mut RewardPhase<'_, '_, '_>, property: &Value, _earn: &Value) -> RuleResult {
-            track_level_ups(p.state, property, p.before_level);
-            Ok(())
-        }
         fn reward_effects(&self, p: &mut RewardPhase<'_, '_, '_>, _earn: &mut Value) -> RuleResult {
             let b = p.battle;
             let before = p.before_level;
@@ -174,7 +162,7 @@ pub(in crate::rlv2) mod battle_finish {
                     use crate::rlv2::development::effects::{self, Effect};
                     effects::run(p.state, p.pkg, b.theme, Effect::PerfectFragment)
                 } else { 0 };
-                mechanics::battle_rewards(p.state, p.pkg, &p.current, battle_id, b.kind, b.outcome, draw, p.perfect, bonus)?
+                mechanics::battle_rewards(p.state, p.pkg, p.detail, &p.current, battle_id, b.kind, b.outcome, draw, p.perfect, bonus)?
             } else { Vec::new() };
             relics::battle_finished(p.state, p.pkg, p.detail, &mut p.current, p.player, battle_id, b.kind, p.result.victory, p.perfect, b.outcome, before, level, b.now)?;
             mechanics::finish_battle(p.pkg, &mut p.current, before, level)?;

@@ -86,10 +86,11 @@ pub(crate) fn daily_status(state: &mut PlayerState, now: i64) -> DailyStatus {
 fn commit_day(
     state: &mut PlayerState,
     mut prepared: PlayerState,
+    package: &Package,
     map: Map<String, Value>,
     day: i64,
 ) -> RuleResult {
-    prepared.set_value(&["checkIn"], Value::Object(map))?;
+    save_history(&mut prepared, package, map)?;
     ext_set_i64(&mut prepared, REFRESH_DAY, day)?;
     *state = prepared;
     Ok(())
@@ -105,7 +106,25 @@ fn set_int(map: &mut Map<String, Value>, key: &str, value: i64) {
     map.insert(key.to_string(), Value::from(value));
 }
 
-pub(crate) fn subscription_rewards(
+pub(crate) fn grant_subscription_rewards(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> RuleResult<Vec<RewardBundle>> {
+    // 已签到后购买月卡时补发当天的月卡奖励，并更新签到页的对应标记。
+    let rewards = grant_subscription_items(state, package, now)?;
+    if !rewards.is_empty() {
+        let path = ["checkIn", "checkInHistory"];
+        let mut history = state.get(&path).or_internal("补发月卡奖励时缺少签到历史")?;
+        let today = history.as_array_mut().and_then(|days| days.last_mut())
+            .or_internal("补发月卡奖励时缺少当日签到记录")?;
+        *today = json!(1);
+        state.set_value(&path, history)?;
+    }
+    Ok(rewards)
+}
+
+fn grant_subscription_items(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
@@ -129,7 +148,13 @@ pub(crate) fn subscription_rewards(
         let start = group.require_i64("StartTime")?;
         let end = group.require_i64("EndTime")?;
         if (start..=end).contains(&now) {
-            return checkin_rewards(package, group.list("Items"), "当前月卡");
+            let rewards = checkin_rewards(package, group.list("Items"), "当前月卡")?;
+            let expiry = crate::reset::following_game_week_end(now);
+            for reward in &rewards {
+                let deadline = (reward.item_type == "AP_SUPPLY").then_some(expiry);
+                crate::grant::grant_exact(state, Some(package), now, reward, deadline)?;
+            }
+            return Ok(rewards);
         }
     }
     Err(RuleError::internal("签到内容未覆盖当前月卡奖励时间窗"))
@@ -149,7 +174,13 @@ fn prepare_day(
     group_id: &str,
 ) -> RuleResult<(Map<String, Value>, i64, bool)> {
     let mut map = read_partition(state);
-    let stored_day = refresh_day(state);
+    let recorded_day = refresh_day(state);
+    // 官服签到历史只记录月卡标记，缺少换日时间时使用最后在线日。
+    let stored_day = recorded_day.or_else(|| crate::reset::imported_day(state)).or_else(|| {
+        state.get_i64(&["status", "lastOnlineTs"])
+            .filter(|ts| *ts > 0)
+            .map(crate::reset::game_day_key)
+    });
     let day = crate::reset::game_day_key(now);
     RuleError::reject_if(
         stored_day.is_some_and(|stored| stored > day),
@@ -177,18 +208,20 @@ fn prepare_day(
         set_int(&mut map, "checkInRewardIndex", next);
     }
     let progress = project_newbie_login(state, package, now, &mut map)?;
-    Ok((map, day, progress || new_group || stored_day != Some(day)))
+    Ok((map, day, progress || new_group || recorded_day != Some(day)))
 }
 
 pub fn refresh_daily(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let (group_id, _) = some_or!(current_group(package, now), return Ok(()));
     // 时钟倒流时保留已投影的状态，照常允许客户端同步其他分区。
-    let Ok((map, day, changed)) = prepare_day(state, package, now, &group_id) else {
-        return Ok(());
+    let (map, day, changed) = match prepare_day(state, package, now, &group_id) {
+        Ok(prepared) => prepared,
+        Err(RuleError::BadRequest(_)) => return Ok(()),
+        Err(error) => return Err(error),
     };
     if changed {
         let prepared = state.fork();
-        commit_day(state, prepared, map, day)?;
+        commit_day(state, prepared, package, map, day)?;
     }
     Ok(())
 }
@@ -205,7 +238,7 @@ pub fn check_in(
     if int_of(&map, "canCheckIn") != 1 {
         if changed {
             let prepared = state.fork();
-            commit_day(state, prepared, map, day)?;
+            commit_day(state, prepared, package, map, day)?;
         }
         return Ok(CheckInOutcome {
             changed,
@@ -226,22 +259,20 @@ pub fn check_in(
             Some(RewardBundle::new(id, count, ty))
         })
         .or_internal("签到奖励档位无效")?;
-    let subscription = subscription_rewards(state, package, now)?;
     let show_count = int_of(&map, "showCount").max(0).saturating_add(1);
     set_int(&mut map, "showCount", show_count);
     set_int(&mut map, "checkInRewardIndex", index);
     set_int(&mut map, "canCheckIn", 0);
-    map.entry("checkInHistory")
-        .or_insert_with(|| Value::Array(Vec::new()))
-        .as_array_mut()
-        .or_internal("签到历史必须是数组")?
-        .push(Value::from(0));
 
     let mut prepared = state.fork();
     let sign_in = crate::grant_rewards(&mut prepared, Some(package), now, &[reward])?;
     RuleError::internal_if(sign_in.is_empty(), "签到奖励未实际发放")?;
-    let mut subscription_items =
-        crate::grant_rewards(&mut prepared, Some(package), now, &subscription)?;
+    let mut subscription_items = grant_subscription_items(&mut prepared, package, now)?;
+    map.entry("checkInHistory")
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+        .or_internal("签到历史必须是数组")?
+        .push(Value::from(i64::from(!subscription_items.is_empty())));
     if let Some((definition, _, _, end)) = new_pack_def(&mut prepared, package, now) {
         if now < end
             && definition
@@ -255,7 +286,7 @@ pub fn check_in(
         }
     }
     crate::retro_refresh::claim_on_checkin(&mut prepared, package, now)?;
-    commit_day(state, prepared, map, day)?;
+    commit_day(state, prepared, package, map, day)?;
     Ok(CheckInOutcome {
         sign_in,
         subscription: subscription_items,
@@ -411,20 +442,30 @@ fn new_pack_def<'a>(
         return None;
     }
     let root = pkg.root(OPEN_SERVER_TABLE)?;
-    let row = root
+    let (row, trigger) = root
         .records("NewbieCheckInPackageList")
-        .filter(|r| {
-            r.i64("StartTime")
-                .zip(r.i64("EndTime"))
-                .is_some_and(|(s, e)| (s..=e).contains(&now))
-                && r.i64("TrigStartTime")
-                    .zip(r.i64("TrigEndTime"))
-                    .is_some_and(|(s, e)| (s..=e).contains(&reg))
+        .filter_map(|row| {
+            let trigger = row.i64("TrigStartTime")?;
+            let sale = row.i64("StartTime")?..=row.i64("EndTime")?;
+            if !sale.contains(&now)
+                || now < trigger || reg > row.i64("TrigEndTime")?
+            {
+                return None;
+            }
+            // 七周年换新时，购买过被替换旧包的玩家从新品上架日重新计时。
+            if reg < trigger && !root.records("NewbieCheckInPackageList").any(|old| {
+                old.i64("EndTime").and_then(|end| end.checked_add(1)) == Some(trigger)
+                    && old.nonempty_str("BindGpgoodId").is_some_and(|id| pack_bought(state, id))
+            }) {
+                return None;
+            }
+            Some((row, trigger))
         })
-        .max_by_key(|r| r.i64("TrigStartTime"))?;
-    let stop = reg.checked_add(NEWBIE_PURCHASE_DAYS * DAY)?;
-    let end = reg.checked_add(row.i64("CheckInDuration")?.checked_mul(DAY)?)?;
-    Some((row, reg, stop, end))
+        .max_by_key(|(_, trigger)| *trigger)?;
+    let start = crate::reset::latest_game_day_start(reg.max(trigger));
+    let stop = start.checked_add(NEWBIE_PURCHASE_DAYS * DAY)?;
+    let end = start.checked_add(row.i64("CheckInDuration")?.checked_mul(DAY)?)?;
+    Some((row, start, stop, end))
 }
 
 fn pack_bought(state: &mut PlayerState, id: &str) -> bool {
@@ -448,53 +489,148 @@ fn project_newbie_login(
     now: i64,
     map: &mut Map<String, Value>,
 ) -> RuleResult<bool> {
-    let Some((def, reg, stop, end)) = new_pack_def(state, pkg, now) else {
+    let key = "newbiePackage";
+    let Some((def, start, stop, end)) = new_pack_def(state, pkg, now)
+        .filter(|(_, _, _, end)| now < *end)
+    else {
+        if let Some(p) = map.get_mut(key).filter(|p| {
+            p["open"].as_i64() == Some(1) || p["open"].as_bool() == Some(true)
+        }) {
+            p["open"] = json!(false);
+            return Ok(true);
+        }
         return Ok(false);
     };
     let group = def
         .nonempty_str("GroupId")
         .or_internal("新人累计登录组缺少标识")?;
-    let key = "newbiePackage";
-    if now >= end {
-        if let Some(p) = map
-            .get_mut(key)
-            .filter(|v| v.field_str("groupId") == Some(group))
-        {
-            if p["open"].as_i64() == Some(1) || p["open"].as_bool() == Some(true) {
-                p["open"] = json!(0);
-                return Ok(true);
-            }
-        }
-        return Ok(false);
-    }
     let mut current = map
         .get(key)
         .filter(|v| v.field_str("groupId") == Some(group))
         .cloned()
-        .unwrap_or_else(
-            || json!({"groupId":group,"open":1,"stopSale":stop,"finish":end,"checkInHistory":[]}),
-        );
+        .unwrap_or_else(|| json!({"groupId":group,"checkInHistory":[]}));
     let history = current["checkInHistory"]
         .as_array_mut()
         .or_internal("新人补给签到历史不是数组")?;
-    // Only record a login observed today. Do not infer missing days from account age.
+    // 官服记录整个活动期内实际登录的游戏日起点，奖励档数仅限制发放。
     let day = crate::reset::game_day_key(now);
-    if history.len() < def.require_i64("TotalCheckInDay")?.max(0) as usize
-        && !history
-            .iter()
-            .filter_map(Value::as_i64)
-            .any(|ts| ts >= reg && crate::reset::game_day_key(ts) == day)
+    if !history
+        .iter()
+        .filter_map(Value::as_i64)
+        .any(|ts| ts >= start && crate::reset::game_day_key(ts) == day)
     {
-        history.push(json!(now));
+        history.push(json!(crate::reset::game_day_start_from_key(day)));
     }
-    current["open"] = json!(1);
-    current["stopSale"] = json!(stop);
-    current["finish"] = json!(end);
+    current["open"] = json!(true);
+    current["stopSale"] = json!(stop - 1);
+    current["finish"] = json!(end - 1);
     if map.get(key) == Some(&current) {
         return Ok(false);
     }
     map.insert(key.into(), current);
     Ok(true)
+}
+
+fn delivery_cursor(group: &str) -> [&str; 4] {
+    ["checkIn", "newbiePackage", group, "deliveredDays"]
+}
+
+fn login_days(history: &Value, start: i64, now: i64) -> i64 {
+    history["checkInHistory"]
+        .array_items()
+        .filter_map(Value::as_i64)
+        .filter(|t| *t >= start && *t <= now)
+        .map(crate::reset::game_day_key)
+        .collect::<std::collections::BTreeSet<_>>()
+        .len() as i64
+}
+
+fn paid_days(state: &mut PlayerState, def: Record<'_>) -> Option<i64> {
+    let group = def.nonempty_str("GroupId")?;
+    if !pack_bought(state, def.nonempty_str("BindGpgoodId")?) {
+        return None;
+    }
+    ext_get_i64(state, &delivery_cursor(group)).or_else(|| {
+        // 导入存档没有本地发放游标。只认同组已购且已记录的登录，不猜已被覆盖的旧组。
+        let previous = state.get(&["checkIn", "newbiePackage"])?;
+        (previous.field_str("groupId") == Some(group)).then(|| {
+            login_days(&previous, 1, i64::MAX)
+        })
+    })
+}
+
+fn save_history(
+    state: &mut PlayerState,
+    pkg: &Package,
+    map: Map<String, Value>,
+) -> RuleResult {
+    let imported = state.get_str(&["checkIn", "newbiePackage", "groupId"])
+        .filter(|id| !id.is_empty() && ext_get_i64(state, &delivery_cursor(id)).is_none())
+        .and_then(|group| {
+            let def = pkg.root(OPEN_SERVER_TABLE)?.records("NewbieCheckInPackageList")
+                .find(|d| d.str("GroupId") == Some(group.as_str()))?;
+            Some((group, def, paid_days(state, def)?))
+        });
+    if let Some((group, def, sent)) = imported {
+        let last = def.require_i64("TotalCheckInDay")?;
+        ext_set_i64(state, &delivery_cursor(&group), sent.min(last))?;
+    }
+    state.set_value(&["checkIn"], Value::Object(map))?;
+    Ok(())
+}
+
+pub(crate) struct NewbieDays<'a> {
+    def: Record<'a>,
+    sent: i64,
+    through: i64,
+}
+
+impl NewbieDays<'_> {
+    pub(crate) fn take(self, state: &mut PlayerState, pkg: &Package) -> RuleResult<Vec<RewardBundle>> {
+        if self.through <= self.sent {
+            return Ok(Vec::new());
+        }
+        let group = self.def.nonempty_str("GroupId").or_internal("新人补给缺少组编号")?;
+        let mut items = Vec::new();
+        for i in self.sent + 1..=self.through {
+            let rewards = self.def
+                .list("CheckInRewardDict")
+                .and_then(|entries| entries.find_by_i64("Key", i))
+                .and_then(|r| r.list("Value"))
+                .filter(|rewards| !rewards.is_empty())
+                .or_internal("新人累计登录奖励档位不完整")?;
+            for wrapper in rewards.records() {
+                let raw = wrapper.table("ItemBundle").or_internal("新人累计登录奖励无物品")?;
+                let bundle = RewardBundle::try_from_record(pkg, raw, |key| !key.is_empty())
+                    .map_err(|_| RuleError::internal("新人累计登录奖励格式错误"))?;
+                items.push(bundle);
+            }
+        }
+        ext_set_i64(state, &delivery_cursor(group), self.through)?;
+        Ok(items)
+    }
+}
+
+pub(crate) fn pending_newbie_compensation<'a>(
+    state: &mut PlayerState,
+    pkg: &'a Package,
+    now: i64,
+) -> RuleResult<Option<(i64, NewbieDays<'a>)>> {
+    let Some(root) = pkg.root(OPEN_SERVER_TABLE) else { return Ok(None) };
+    for def in root.records("NewbieCheckInPackageList") {
+        let Some(at) = def.i64("EndTime").and_then(|t| t.checked_add(1)) else { continue };
+        if now < at || !root.records("NewbieCheckInPackageList")
+            .any(|next| next.i64("TrigStartTime") == Some(at))
+        {
+            continue;
+        }
+        let Some(sent) = paid_days(state, def) else { continue };
+        let through = def.require_i64("TotalCheckInDay")?;
+        if sent < through {
+            return Ok(Some((at, NewbieDays { def, sent, through })));
+        }
+    }
+    Ok(None)
 }
 
 fn release_newbie_days(
@@ -504,43 +640,19 @@ fn release_newbie_days(
     def: Record<'_>,
     history: &Value,
 ) -> RuleResult<Vec<RewardBundle>> {
-    let id = def
-        .nonempty_str("GroupId")
-        .or_internal("新人补给缺少组编号")?;
     let reg = state.get_i64_or_zero(&["status", "registerTs"]);
-    let days: std::collections::BTreeSet<_> = history["checkInHistory"]
-        .array_items()
-        .filter_map(Value::as_i64)
-        .filter(|t| *t >= reg && *t <= now)
-        .map(crate::reset::game_day_key)
-        .collect();
-    let max = def.require_i64("TotalCheckInDay")?;
-    let eligible = (days.len() as i64).min(max);
-    // The native history is a list of observed dates, not a second copy of the settlement cursor.
-    let cursor = ["checkIn", "newbiePackage", id, "deliveredDays"];
-    let sent = ext_get_i64(state, &cursor).unwrap_or(0);
-    if eligible <= sent {
-        return Ok(Vec::new());
-    }
+    let start = crate::reset::latest_game_day_start(reg.max(def.require_i64("TrigStartTime")?));
+    let days = NewbieDays {
+        def,
+        sent: paid_days(state, def).unwrap_or(0),
+        through: login_days(history, start, now).min(def.require_i64("TotalCheckInDay")?),
+    };
     let mut items = Vec::new();
-    for i in sent + 1..=eligible {
-        let rewards = def
-            .list("CheckInRewardDict")
-            .and_then(|entries| entries.find_by_i64("Key", i))
-            .and_then(|r| r.list("Value"))
-            .or_internal("新人累计登录奖励档位不完整")?;
-        for wrapper in rewards.records() {
-            let raw = wrapper
-                .table("ItemBundle")
-                .or_internal("新人累计登录奖励无物品")?;
-            let bundle = RewardBundle::try_from_record(pkg, raw, |key| !key.is_empty())
-                .map_err(|_| RuleError::internal("新人累计登录奖励格式错误"))?;
-            let granted = crate::grant::grant_confirmed_bundle(state, Some(pkg), now, &bundle)?
-                .or_internal("新人累计登录奖励无法发放")?;
-            dtnext_rules_core::reward::merge_items(&mut items, granted);
-        }
+    for bundle in days.take(state, pkg)? {
+        let granted = crate::grant::grant_confirmed_bundle(state, Some(pkg), now, &bundle)?
+            .or_internal("新人累计登录奖励无法发放")?;
+        dtnext_rules_core::reward::merge_items(&mut items, granted);
     }
-    ext_set_i64(state, &cursor, eligible)?;
     Ok(items)
 }
 pub(crate) fn buy_newbie_pack(
@@ -559,6 +671,6 @@ pub(crate) fn buy_newbie_pack(
         .or_internal("新人累计登录记录缺失")?;
     let items = release_newbie_days(state, pkg, now, def, history)?;
     PurchaseHistory::record_pack(state, "oneTime", id)?;
-    state.set_value(&["checkIn"], Value::Object(map))?;
+    save_history(state, pkg, map)?;
     Ok(Some(items))
 }

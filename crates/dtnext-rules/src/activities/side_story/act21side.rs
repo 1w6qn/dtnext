@@ -36,7 +36,7 @@ fn retro_available(package: &Package, now: i64) -> bool {
 }
 
 fn retro_unlocked(state: &mut PlayerState) -> bool {
-    crate::activities::shared::sidestory::archive_unlocked(state, RETRO)
+    dtnext_rules_core::activity::retro::block_open(state, RETRO)
 }
 
 fn context(state: &mut PlayerState, package: &Package, now: i64) -> Option<&'static str> {
@@ -624,7 +624,7 @@ pub(crate) mod mission_rules {
         let branch = param_at(meta, 0);
         match (meta.template.as_str(), branch) {
             ("CompleteAnyStage" | "CompleteStageAct", _) => {
-                stage_clear::matches_clear(meta, battle.stage, battle.rank, None)
+                stage_clear::matches_clear(meta, battle.stage, battle.rank)
             }
             ("CompleteStageCondition", "8" | "9") => stage_records::battle_threshold(
                 meta, battle.stage, battle.rank, battle.extra_info, battle.enemy_stats,

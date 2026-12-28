@@ -83,6 +83,36 @@ pub(super) fn regulation_solo_level(package: &Package, id: &str, row: &Value) ->
         .then_some(level)
 }
 
+pub(super) fn notify_mode_unlock(state: &mut PlayerState, activity: &str, mode: &str) -> RuleResult {
+    crate::system_push::enqueue(state, "autoChessSeasonUnlockMode",
+        json!({"actId":activity,"modeId":mode}))
+}
+
+pub(super) fn record_hidden_victory(
+    state: &mut PlayerState, package: &Package, activity: &str, season: &Value, mode: &str,
+) -> RuleResult {
+    // 规程序列 I 的隐秘核心挑战在正常晋级外追加一级。剩余生命挑战的门槛尚未公布。
+    let rows = &season["modeDataDict"];
+    let Some(level) = regulation_solo_level(package, mode, &rows[mode]) else { return Ok(()) };
+    let challenge_level = level.saturating_add(2);
+    if challenge_level > 15 {
+        return Ok(());
+    }
+    let target = format!("mode_single_{challenge_level}");
+    RuleError::internal_if(
+        regulation_solo_level(package, &target, &rows[&target]) != Some(challenge_level),
+        "卫戍协议缺少跨级解锁目标",
+    )?;
+    let path = state_path(activity, &["mode", &target, "unlock"]);
+    if state.get(&path) != Some(Value::Bool(true)) {
+        state.set_value(&path, json!(true))?;
+        if state.get(&state_path(activity, &["mode", &target, "open"])) == Some(Value::Bool(true)) {
+            notify_mode_unlock(state, activity, &target)?;
+        }
+    }
+    Ok(())
+}
+
 fn mode_wins(modes: &Map<String, Value>, id: &str) -> i64 {
     modes.get(id).and_then(|mode| mode["completeCnt"].as_i64()).unwrap_or(0)
 }
@@ -693,8 +723,7 @@ fn refresh_permanent(
 
     for (id, mode) in modes.object_entries() {
         if !previous.contains(id) && available(mode) {
-            crate::system_push::enqueue(state, "autoChessSeasonUnlockMode",
-                json!({"actId":activity_id,"modeId":id}))?;
+            notify_mode_unlock(state, activity_id, id)?;
         }
     }
     state.set_value_with_delta_root(PERMANENT, &["band"], Value::Object(unlocks))?;

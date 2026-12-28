@@ -79,7 +79,7 @@ impl EffectState {
         Ok(())
     }
 
-    pub(in super::super) fn preparation_bond_triggers(&self, event: &str, inst_id: i32) -> usize {
+    pub(in super::super) fn preparation_triggers(&self, event: &str, inst_id: i32) -> usize {
         match self.extra_preparation_end {
             Some((target, count)) if event == "SERVER_PREP_FIN" && inst_id == target => {
                 1 + usize::from(count)

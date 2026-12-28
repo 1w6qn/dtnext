@@ -27,33 +27,22 @@ impl RoomSlot {
         slots
     }
 
-    pub(crate) fn registered(state: &mut PlayerState) -> Vec<Self> {
-        let Some(rows) = state.object_rows(&["building", "roomSlots"]) else { return Vec::new() };
-        Self::ordered(rows.filter_map(|(id, row)| {
-            Some(Self {
-                slot_id: id.to_string(),
-                room_type: row.get_str("roomId")?.into_owned(),
-                level: row.get_i64("level").unwrap_or(1),
-                members: members_of(row),
-            })
-        }))
+    fn completed(id: &str, room_type: String, row: ObjectRow<'_>) -> Option<Self> {
+        let level = crate::construction::completed_level(row).filter(|&level| level > 0)?;
+        Some(Self { slot_id: id.to_string(), room_type, level, members: members_of(row) })
     }
 
-    /// 心情投影保留缺失房型的槽位，未建成的宿舍不计入进驻。
+    pub(crate) fn registered(state: &mut PlayerState) -> Vec<Self> {
+        let Some(rows) = state.object_rows(&["building", "roomSlots"]) else { return Vec::new() };
+        Self::ordered(rows.filter_map(|(id, row)| Self::completed(id, row.get_str("roomId")?.into_owned(), row)))
+    }
+
+    /// 心情投影保留已建成但缺失房型的槽位。
     pub(crate) fn for_mood(state: &mut PlayerState) -> Option<Vec<Self>> {
         let rows = state.object_rows(&["building", "roomSlots"])?;
-        Some(Self::ordered(rows.map(|(id, row)| {
+        Some(Self::ordered(rows.filter_map(|(id, row)| {
             let room_type = row.get_str("roomId").unwrap_or_default();
-            let dorm = room_type == DORMITORY_ROOM;
-            let level = dorm.then(|| crate::construction::completed_level(row)).flatten()
-                .or_else(|| row.get_i64("level"))
-                .unwrap_or(1);
-            Self {
-                slot_id: id.to_string(),
-                room_type: room_type.into_owned(),
-                level,
-                members: if dorm && level == 0 { Vec::new() } else { members_of(row) },
-            }
+            Self::completed(id, room_type.into_owned(), row)
         })))
     }
 }
@@ -425,13 +414,15 @@ fn count_dorm_entries(
     after: &[i64],
 ) -> RuleResult {
     let Some(package) = package else { return Ok(()) };
-    // 限时积分任务在未满心情的干员新进驻时计数，后续自然恢复不重复结算。
-    let mut entrants = HashSet::new();
-    let count = after.iter().copied().filter(|inst| {
-        *inst > 0 && !before.contains(inst) && entrants.insert(*inst)
+    // 换座视为重新进驻，心情按进驻技能生效前的值判定。
+    let count = after.iter().copied().enumerate().filter(|&(seat, inst)| {
+        inst > 0 && before.get(seat) != Some(&inst)
             && read_building_ap(state, &inst.to_string()).is_some_and(|ap| ap < FULL_AP as f64)
-    }).count();
-    crate::mission::on_collection_dorm_entry(state, package, now, count as i64)?;
+    }).count() as i64;
+    if count > 0 {
+        crate::mission::on_recover_char_base_ap(state, package, count)?;
+        crate::mission::on_collection_dorm_entry(state, package, now, count)?;
+    }
     Ok(())
 }
 
@@ -464,16 +455,19 @@ fn apply_dorm_entries(
             order.push(id);
         }
     }
-    let highest_per_slot = crate::accrue::building_clock(state).is_some();
+    let retained_count = order.len();
     let mut exchanged = false;
     for id in after.iter().copied().filter(|&id| id > 0 && !retained(id)) {
         if order.contains(&id) {
             continue;
         }
         if let Some(&previous) = order.last() {
-            exchanged |= crate::mood::exchange_dorm_pair(state, package, id, previous, highest_per_slot)?;
+            exchanged |= crate::mood::exchange_dorm_pair(state, package, id, previous)?;
         }
         order.push(id);
+    }
+    if order.len() > retained_count {
+        crate::mood::lock_dorm_on_entry(state, package, slot, &order, retained_count)?;
     }
     if order.is_empty() {
         crate::ext::ext_remove(state, &path)?;
@@ -827,8 +821,9 @@ pub fn batch_rest_char(
             .collect();
         if modern {
             let floor_ranks = crate::intimacy::layout_dorm_storey_rank(native)?;
+            let comforts = crate::diy::dorm_comforts(state, native)?;
             dorms.sort_by_cached_key(|room| {
-                let comfort = state.get_i64_or_zero(&["building", "rooms", DORMITORY_ROOM, room.id, "comfort"]);
+                let comfort = comforts[room.id];
                 let floor = floor_ranks.get(room.id).copied().unwrap_or(i64::MAX);
                 (std::cmp::Reverse(comfort), floor, room.id)
             });

@@ -326,6 +326,11 @@ pub(super) fn settle(
             json!((complete + 1).min(i64::from(i32::MAX))),
         )?;
         if let Some(season) = regulation {
+            if !cooperative && run.boss_record.iter().any(|boss| boss["isHiddenBoss"] == true) {
+                super::season::record_hidden_victory(
+                    &mut next, package, &run.activity_id, season, &run.mode_id,
+                )?;
+            }
             let band = &season["bandDataListDict"][&run.band_id];
             if !run.band_id.is_empty() && super::band_allowed(run, &run.band_id, band) {
                 count_band_pass(&mut next, run)?;

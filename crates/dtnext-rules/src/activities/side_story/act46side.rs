@@ -2,7 +2,6 @@ pub(crate) mod battle;
 mod content;
 pub(crate) mod currency;
 mod game;
-mod rewards;
 
 pub use battle::{stage_belongs, TRAP_DOMAIN};
 
@@ -86,7 +85,6 @@ pub fn refresh(
     cleared_stage: Option<&str>,
 ) -> RuleResult<Option<String>> {
     if cleared_stage.is_none_or(|stage| stage == MAIN_ENTRY) {
-        battle::carry_archive_unlock(state, package, now)?;
         battle::seed_stage_entries(state, package, now)?;
         battle::refresh_traps(state, package, now)?;
     }
@@ -327,7 +325,7 @@ fn settle(
     let old_status = stage_status(state, &activity.id, &stage.id);
     let passed = score >= stage.task_required_amount;
     let rewards = if passed && old_status != PASSED {
-        rewards::grant(state, package, now, stage)?
+        crate::grant::grant_rewards_with_chars(state, package, now, &stage.rewards)?.reward_items
     } else {
         Vec::new()
     };

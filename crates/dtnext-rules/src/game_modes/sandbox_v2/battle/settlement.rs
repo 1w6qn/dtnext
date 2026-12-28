@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Value, json};
@@ -204,41 +204,117 @@ fn apply_construction(
     for (id, count) in &costs {
         economy::change_item(ctx, id, -*count)?;
     }
+    if ctx.ordinary_mode() {
+        let uses = costs.iter()
+            .filter(|(id, _)| matches!(id.as_str(),
+                "sandbox_1_tactical_44" | "sandbox_1_tactical_45" | "sandbox_1_tactical_46"
+                | "sandbox_1_tactical_47" | "sandbox_1_tactical_48" | "sandbox_1_tactical_49"
+            ))
+            .map(|(_, count)| *count)
+            .sum::<i64>();
+        if uses > 0 {
+            economy::add_achievement(ctx, "achieve_3_33", uses, 1);
+            economy::add_achievement(ctx, "achieve_3_34", uses, 10);
+        }
+    }
     if buildings != previous {
         ctx.save[dungeon]["stage"]["node"][node]["building"] = json!(buildings);
         economy::refresh_building_runes(ctx);
-        update_node_runes(ctx, dungeon, node);
+        update_node_runes(ctx, dungeon, node)?;
     }
     Ok(costs)
 }
 
-fn update_node_runes(ctx: &mut Context<'_>, dungeon: &str, node: &str) {
+fn update_node_runes(ctx: &mut Context<'_>, dungeon: &str, node: &str) -> Result<()> {
+    if matches!(
+        ctx.node_type(&ctx.save[dungeon]["map"]["node"][node]),
+        Some("HOME" | "HOME_OUTPOST" | "HOME_PORTABLE" | "HOME_PORTABLE_RIFT")
+    ) {
+        return Ok(());
+    }
     let buildings = list(&ctx.save[dungeon]["stage"]["node"][node]["building"]).to_vec();
-    let Some(upgrades) = ctx.data["nodeUpgradeData"].as_object() else {
-        return;
-    };
+    let upgrades = ctx.data["nodeUpgradeData"].as_object().context("缺少区块升级配置")?;
+    let mut added = 0;
     for (id, target) in upgrades {
+        let item_type = ctx.package.enum_text(
+            dtnext_rules_core::tables::SANDBOX_ITEM_TYPE,
+            &target["itemType"],
+        ).context("区块升级所需的道具类型无效")?;
         let count = buildings
             .iter()
             .filter(|placed| {
                 let Some(key) = placed["key"].as_str() else {
                     return false;
                 };
-                let row = &ctx.data["itemTrapData"][key];
-                row["itemTag"] == target["itemTag"]
-                    && row["itemType"] == target["itemType"]
+                ctx.data["itemTrapData"][key]["itemTag"] == target["itemTag"]
+                    && ctx.items[key]["itemType"] == item_type
                     && num(&ctx.items[key]["itemRarity"]) >= num(&target["itemRarity"])
             })
             .count() as i64;
         if count >= num(&target["itemCnt"]) && num(&target["itemCnt"]) > 0 {
-            append_once(&mut ctx.save["buff"]["rune"]["node"][node], json!(id));
+            added += i64::from(append_once(&mut ctx.save["buff"]["rune"]["node"][node], json!(id)));
         } else if let Some(runes) = ctx.save["buff"]["rune"]["node"][node].as_array_mut() {
             runes.retain(|rune| rune != id);
         }
     }
+    if added > 0 && ctx.ordinary_mode() {
+        economy::add_achievement(ctx, "achieve_2_8", added, 2);
+    }
+    Ok(())
 }
 
-fn drops(ctx: &mut Context<'_>, dungeon: &str, node: &str, output: &Value) -> Result<(Items, i64)> {
+#[derive(Default)]
+pub(super) struct Hunt {
+    pub(super) captured: i64,
+    pub(super) caught_beasts: i64,
+    pub(super) defeated_beasts: i64,
+    pub(super) defeated_deer: i64,
+    pub(super) defeated_turtles: i64,
+    pub(super) caught_packbeasts: i64,
+}
+
+impl Hunt {
+    fn capture(
+        &mut self,
+        data: &Value,
+        enemy: &str,
+        shiny: bool,
+        count: i64,
+        rewards: &mut Items,
+    ) -> Result<()> {
+        // 战斗记录野生敌人的 ID，畜养表按同物种入栏后的敌人 ID 索引。
+        let livestock = match enemy {
+            "enemy_7004_xbdeer" => "enemy_7036_xbdeerb",
+            "enemy_7004_xbdeer_2" => "enemy_7036_xbdeerb_2",
+            "enemy_7005_xbbull" => "enemy_7037_xbbullb",
+            "enemy_7005_xbbull_2" => "enemy_7037_xbbullb_2",
+            "enemy_7006_xbcrab" => "enemy_7038_xbcrabb",
+            "enemy_7006_xbcrab_2" => "enemy_7038_xbcrabb_2",
+            "enemy_7015_xbcrab2" => "enemy_7040_xbcrab2b",
+            "enemy_7021_xbmoth" => "enemy_7042_xbmothb",
+            "enemy_7007_xbbird" => "enemy_7039_xbbirdb",
+            "enemy_7020_xbtor" => "enemy_7041_xbtorb",
+            "enemy_7047_xbdit" => "enemy_7048_xbditb",
+            "enemy_7049_xbnum" => "enemy_7050_xbnumb",
+            "enemy_7051_xbcas" => "enemy_7052_xbcasb",
+            "enemy_7054_xbsmi" => "enemy_7055_xbsmib",
+            "enemy_7057_xbrok" => "enemy_7058_xbrokb",
+            _ => anyhow::bail!("缺少野生动物 {enemy} 的畜养配置"),
+        };
+        let key = if shiny { "shinyLivestockItemId" } else { "livestockItemId" };
+        let item = field(&data["livestockProduceData"][livestock], key)?;
+        accrue(rewards, item, count);
+        self.captured += count;
+        match enemy {
+            "enemy_7051_xbcas" | "enemy_7054_xbsmi" | "enemy_7057_xbrok" => self.caught_beasts += count,
+            "enemy_7049_xbnum" => self.caught_packbeasts += count,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn drops(ctx: &mut Context<'_>, dungeon: &str, node: &str, output: &Value) -> Result<(Items, Hunt)> {
     let mut rewards = Items::new();
     let config = &ctx.data["rewardConfigData"];
     if let Some(items) = output["entityDroppedThisLevel"].as_object() {
@@ -270,32 +346,13 @@ fn drops(ctx: &mut Context<'_>, dungeon: &str, node: &str, output: &Value) -> Re
             }
         }
     }
-    let mut captured = 0;
-    if let Some(rooms) = output["catchedAnimals"].as_object() {
-        for (room, catches) in rooms {
-            let Some(catches) = catches.as_object() else {
-                continue;
-            };
-            if room.parse::<i64>().is_err() {
-                continue;
-            }
+    // SandboxOutput 的 1、2 分别为普通和闪光猎获。catchedAnimals 保存兽栏分配。
+    let mut hunt = Hunt::default();
+    for (detail, shiny) in [("1", false), ("2", true)] {
+        if let Some(catches) = output["enemyDeathDetail"][detail].as_object() {
             for (enemy, count) in catches {
-                let amount = num(count).clamp(0, 300);
-                if amount == 0 {
-                    continue;
-                }
-                let livestock = &ctx.data["livestockProduceData"][enemy]["livestockItemId"];
-                let id = livestock.as_str().or_else(|| {
-                    (ctx.items[enemy]["itemType"] == "ANIMAL").then_some(enemy.as_str())
-                });
-                if let Some(id) = id {
-                    accrue(&mut rewards, id, amount);
-                    captured += amount;
-                    if !flag(&ctx.save["status"]["isChallenge"]) {
-                        crate::medal_progress::record_sandbox_v2_catch(
-                            ctx.player, ctx.topic, id, amount,
-                        )?;
-                    }
+                if num(count) > 0 {
+                    hunt.capture(ctx.data, enemy, shiny, num(count), &mut rewards)?;
                 }
             }
         }
@@ -318,14 +375,26 @@ fn drops(ctx: &mut Context<'_>, dungeon: &str, node: &str, output: &Value) -> Re
     }
     let rares = &mut ctx.save[dungeon]["enemy"]["rareAnimal"];
     if let Some(rares) = rares.as_object_mut() {
-        for id in strings(&output["huntedUniEnemies"]) {
-            if rares
-                .get(id)
-                .is_some_and(|row| row["path"].get(0).and_then(Value::as_str) == Some(node))
-            {
-                rares.remove(id);
-                captured += 1;
+        let details = &output["uniEnemyDeathDetail"];
+        let defeated = strings(&output["huntedUniEnemies"])
+            .chain(details.as_object().into_iter().flat_map(|rows| rows.keys().map(String::as_str)))
+            .collect::<BTreeSet<_>>();
+        for id in defeated {
+            let Some(rare) = rares.get(id).filter(|row| row["path"].get(0).and_then(Value::as_str) == Some(node)) else {
+                continue;
+            };
+            let enemy = field(rare, "enemyId")?;
+            if let Some(detail @ (1 | 2)) = details[id].as_i64() {
+                hunt.capture(ctx.data, enemy, detail == 2, 1, &mut rewards)?;
+            } else {
+                match enemy {
+                    "enemy_7051_xbcas" | "enemy_7054_xbsmi" | "enemy_7057_xbrok" => hunt.defeated_beasts += 1,
+                    "enemy_7007_xbbird" => hunt.defeated_deer += 1,
+                    "enemy_7020_xbtor" => hunt.defeated_turtles += 1,
+                    _ => {}
+                }
             }
+            rares.remove(id);
         }
         if let Some(statuses) = output["uniEnemyStatus"].as_object() {
             for (id, status) in statuses {
@@ -339,15 +408,29 @@ fn drops(ctx: &mut Context<'_>, dungeon: &str, node: &str, output: &Value) -> Re
             }
         }
     }
+    if ctx.ordinary_mode() {
+        for (count, first, ten) in [
+            (hunt.defeated_beasts, "achieve_3_28", "achieve_3_29"),
+            (hunt.caught_beasts, "achieve_3_30", "achieve_3_31"),
+        ] {
+            if count > 0 {
+                economy::add_achievement(ctx, first, count, 1);
+                economy::add_achievement(ctx, ten, count, 10);
+            }
+        }
+    }
     for (id, count) in &rewards {
         if ctx.items[id]["itemType"] != "INSECT" {
             economy::change_item(ctx, id, *count)?;
             if !flag(&ctx.save["status"]["isChallenge"]) {
+                if ctx.items[id]["itemType"] == "ANIMAL" {
+                    crate::medal_progress::record_sandbox_v2_catch(ctx.player, ctx.topic, id, *count)?;
+                }
                 ctx.mission("SandboxGainItems", *count, Some(id))?;
             }
         }
     }
-    Ok((rewards, captured))
+    Ok((rewards, hunt))
 }
 
 fn random_rewards(ctx: &mut Context<'_>, pending: &Value, won: bool, first: bool) -> Result<Items> {
@@ -383,8 +466,8 @@ pub(super) fn finish_world(
     let first = num(&ctx.save[dungeon]["stage"]["node"][node]["state"]) < 2;
     let (target_cleared, base_lost, bosses) = apply_entities(ctx, dungeon, node, output, is_rush);
     let costs = apply_construction(ctx, dungeon, node, pending, output)?;
-    let (mut rewards, captured) = if is_rush {
-        (Items::new(), 0)
+    let (mut rewards, hunt) = if is_rush {
+        (Items::new(), Hunt::default())
     } else {
         drops(ctx, dungeon, node, output)?
     };
@@ -393,20 +476,20 @@ pub(super) fn finish_world(
         economy::change_item(ctx, item, *count)?;
         accrue(&mut rewards, item, *count);
     }
-    let succeeded = !base_lost
-        && if is_rush {
-            raids.cleared > 0 || won
-        } else {
-            won || target_cleared
-        };
-    let random = random_rewards(ctx, pending, succeeded && !is_rush, first)?;
+    let succeeded = if is_rush {
+        let repelled = !base_lost && (raids.cleared > 0 || won);
+        if repelled && target_cleared {
+            world::complete_node(ctx, dungeon, node, true)?;
+        }
+        repelled
+    } else {
+        world::complete_node(ctx, dungeon, node, !base_lost && (won || target_cleared))?
+    };
+    let mut random = random_rewards(ctx, pending, succeeded && !is_rush, first)?;
     let mut push = Vec::new();
-    if !is_rush || target_cleared && succeeded {
-        world::complete_node(ctx, dungeon, node, succeeded)?;
-    }
     if dungeon == "rift" {
         rift::battle_progress(
-            ctx, node, output, kills, captured, &rewards, &bosses, &raids, base_lost,
+            ctx, node, output, kills, &hunt, &rewards, &bosses, &raids, base_lost,
         );
     } else if flag(&ctx.save["status"]["isChallenge"]) {
         let enemy_kill = &mut ctx.save["challenge"]["cur"]["enemyKill"];
@@ -415,14 +498,20 @@ pub(super) fn finish_world(
             challenge::mark_settlement(ctx);
         }
     } else {
+        let crafts: BTreeSet<String> = strings(&ctx.save["bag"]["craft"]).map(str::to_owned).collect();
         push.extend(world::battle_clear_story(
             ctx,
             node,
-            !base_lost,
+            succeeded && !is_rush,
             &bosses,
             &raids.cleared_sources,
         )?);
         push.extend(world::battle_story(ctx, node, &output["npcOutput"])?);
+        for item in strings(&ctx.save["bag"]["craft"]) {
+            if !crafts.contains(item) {
+                accrue(&mut random, item, 1);
+            }
+        }
         if !is_rush {
             raid::record_crabs(ctx, output)?;
         }
@@ -431,6 +520,12 @@ pub(super) fn finish_world(
         }
     }
     if succeeded && ctx.ordinary_main(dungeon) {
+        if ctx.save[dungeon]["map"]["node"][node]["weatherLv"] == 3 {
+            economy::record_achievement(ctx, "achieve_3_12", 1, 1);
+        }
+        if ctx.node_type(&ctx.save[dungeon]["map"]["node"][node]) == Some("HOME_OUTPOST") {
+            economy::add_achievement(ctx, "achieve_3_13", 1, 5);
+        }
         for id in strings(&pending["operators"]) {
             ctx.record_battle_operator(id)?;
         }

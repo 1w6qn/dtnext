@@ -1,12 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 
-mod archive;
-pub(in crate::rlv2) use archive::{
-    note_floor as note_archive_floor, note_landing as note_archive_landing,
-    note_roster as note_archive_roster,
-};
-
 const THEME: &str = "rogue_1";
 const DOLL: &str = "rogue_1_relic_m16";
 const SCISSORS: &str = "rogue_1_relic_m17";
@@ -18,8 +12,9 @@ const DANCE: &str = "rogue_1_relic_n01";
 const OPENING: &str = "rogue_1_relic_n02";
 const ENDINGS: [&str; 4] = ["ro_ending_1", "ro_ending_2", "ro_ending_3", "ro_ending_4"];
 
-pub(in crate::rlv2) fn route_item(id: &str) -> bool {
-    matches!(id, DOLL | SCISSORS | LETTER | SCARF | ACTOR | INSIGHT | DANCE | OPENING)
+pub(in crate::rlv2) fn ordinary_relic(id: &str) -> bool {
+    let Some(suffix) = id.strip_prefix("rogue_1_relic_") else { return false };
+    !matches!(suffix, "r01" | "a01" | "n01" | "n02") && !suffix.starts_with(['c', 'm'])
 }
 
 pub(in crate::rlv2) fn route_scene(id: &str) -> bool {
@@ -47,15 +42,6 @@ pub(in crate::rlv2) fn event_battle(
     Ok(Some(id.to_owned()))
 }
 
-fn clear(outer: &Value, ending: &str) -> bool {
-    let recorded = outer["record"]["bandCnt"].object_values()
-        .any(|row| row[ending].i64_or_zero() > 0);
-    let archived = outer["record"]["history"].array_items()
-        .any(|row| row["ending"].as_str() == Some(ending)
-            && row["result"].as_i64() == Some(1) && row["mode"].as_str() != Some("EASY"));
-    recorded || archived
-}
-
 pub(in crate::rlv2) fn scene(
     state: &mut PlayerState,
     pkg: &Package,
@@ -69,6 +55,8 @@ pub(in crate::rlv2) fn scene(
         return Ok(None);
     }
     let outer = state.get(&["rlv2", "outer", THEME]).unwrap_or_default();
+    let counts = ExplorationCounts::load(state, THEME);
+    let cleared = |ending: &str| counts.cleared(&outer, ending);
     let grade = current["game"]["equivalentGrade"].i64_or_zero();
     let difficulty = super::super::difficulty_effects::at(pkg, THEME, "NORMAL", grade);
     let profile = crate::rlv2::catalog::loaded(pkg)?.table("rogue_1.opening");
@@ -79,13 +67,13 @@ pub(in crate::rlv2) fn scene(
     let dance = has_relic(current, DANCE);
     let challenge = current["game"]["mode"].as_str() == Some("CHALLENGE");
     let eligible = [
-        ("scene_side1_enter", zone <= 4 && !doll && (challenge || clear(&outer, ENDINGS[0]))),
+        ("scene_side1_enter", zone <= 4 && !doll && (challenge || cleared(ENDINGS[0]))),
         ("scene_side2_enter", doll && !scissors),
         ("scene_side3_enter", scissors && !has_relic(current, LETTER)),
-        ("scene_hidden1_enter", zone <= 3 && !scarf && (challenge || clear(&outer, ENDINGS[1]))),
+        ("scene_hidden1_enter", zone <= 3 && !scarf && (challenge || cleared(ENDINGS[1]))),
         ("scene_hidden2_enter", zone == 5 && actor && !has_relic(current, INSIGHT)),
         ("scene_writer1_enter", (2..=3).contains(&zone) && !dance
-            && (challenge || ENDINGS.iter().any(|ending| clear(&outer, ending)))),
+            && (challenge || ENDINGS.into_iter().any(cleared))),
         ("scene_writer2_enter", zone >= 2 && dance && !has_relic(current, OPENING)),
     ];
     let mut candidates = Vec::new();
@@ -186,23 +174,25 @@ pub(crate) fn settle(
     current: &Value,
     outer: &mut Value,
     brief: &Value,
-    record: &Value,
     success: bool,
     now: i64,
 ) -> RuleResult {
     let mode = brief["mode"].str_or_empty();
+    let ending = brief["ending"].as_str().filter(|id| success && ENDINGS.contains(id));
+    if mode == "MONTH_TEAM" {
+        ExplorationCounts::record(state, THEME, mode, None, ending)?;
+        return Ok(());
+    }
     if !matches!(mode, "NORMAL" | "EASY" | "HARD") {
         return Ok(());
     }
     super::super::rogue_1_opening::record_normal_exploration(state, current, outer)?;
-    let count = &mut outer["record"]["modeCnt"][mode];
-    *count = json!(count.as_i64().unwrap_or(0).saturating_add(1));
+    ExplorationCounts::record(state, THEME, mode, None, ending)?;
     if mode == "EASY" {
         return Ok(());
     }
     let detail = pkg.rogue_detail(THEME).or_internal("古堡主题内容缺失")?;
     let grade = if mode == "HARD" { 4 } else { brief["modeGrade"].i64_or_zero() };
-    let ending = brief["ending"].as_str().filter(|id| ENDINGS.contains(id));
     if success {
         if let Some(ending) = ending {
             super::super::endbook::project_ending_picture(pkg, &detail, THEME, outer, ending, now);
@@ -224,61 +214,6 @@ pub(crate) fn settle(
         };
         entry["state"] = json!(status.max(next));
     }
-    for id in record["relicList"].array_items().filter_map(Value::as_str) {
-        if roguelike_item_type(&detail, id) == Some("RELIC") {
-            outer["collect"]["relic"][id] = json!({"state":2,"progress":[]});
-        }
-    }
-    for (id, unlocked) in [
-        (DOLL, clear(outer, ENDINGS[0])),
-        (SCARF, clear(outer, ENDINGS[1])),
-    ] {
-        if unlocked && outer["collect"]["relic"][id]["state"].i64_or_zero() == 0 {
-            outer["collect"]["relic"][id] = json!({"state":1,"progress":[]});
-        }
-    }
-    archive::record(state, pkg, &detail, current, outer, brief, success, now)?;
-    unlock_bands(state, current, outer, brief, record, success)
-}
-
-fn unlock_bands(
-    state: &mut PlayerState,
-    current: &Value,
-    outer: &mut Value,
-    brief: &Value,
-    record: &Value,
-    success: bool,
-) -> RuleResult {
-    let mut total = |name: &str| -> RuleResult<i64> {
-        let path = ["rlv2", "progress", THEME, name];
-        let added = common::run_count(state, name);
-        let new = crate::ext::ext_get_i64(state, &path).unwrap_or(0).saturating_add(added);
-        crate::ext::ext_set_i64(state, &path, new)?;
-        Ok(new)
-    };
-    let reached_4 = current.pointer("/map/zones/4").is_some();
-    let hp = brief["endProperty"]["hp"].i64_or_zero();
-    let band_ready = |group: &[&str]| {
-        success && group.iter().map(|&id| record["cntRecruitProfession"][id].i64_or_zero()).sum::<i64>() >= 5
-    };
-    let count = record["cntRecruitChar"].i64_or_zero();
-    for (id, unlocked) in [
-        (2, reached_4),
-        (3, total("goldGained")? >= 200),
-        (4, success && hp >= 10),
-        (5, band_ready(common::TACTICAL_PROFESSIONS[0])),
-        (6, band_ready(common::TACTICAL_PROFESSIONS[1])),
-        (7, band_ready(common::TACTICAL_PROFESSIONS[2])),
-        (8, band_ready(common::TACTICAL_PROFESSIONS[3])),
-        (9, total("phantomExp")? >= 1000),
-        (10, success && count >= 20),
-    ] {
-        if unlocked {
-            let entry = &mut outer["collect"]["band"][format!("rogue_1_band_{id}")];
-            if entry["state"].i64_or_zero() == 0 {
-                *entry = json!({"state":1,"progress":null});
-            }
-        }
-    }
+    common::settle_standard_bands(state, pkg, THEME, outer, current, brief, success);
     Ok(())
 }

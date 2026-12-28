@@ -391,7 +391,6 @@ fn reward_scene(scene: &str, rng_seed: u64, extra: bool) -> Option<Value> {
 
 pub(in crate::rlv2) fn reward_items(
     state: &mut PlayerState,
-    pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     choice: &str,
@@ -426,7 +425,7 @@ pub(in crate::rlv2) fn reward_items(
             *items = vec![("rogue_2_gold".into(), 8), ("rogue_2_key".into(), 2)];
         }
         ("3", "1" | "8") => {
-            let mut pool = super::super::rogue_2_archive::pool(state, pkg, detail, current, "relic");
+            let mut pool = crate::rlv2::archive::relics::pool(state, detail, current, THEME);
             pool.retain(|id| !has_relic(current, id));
             let relics = some_or!(detail.list("Items"), return);
             let rare: std::collections::BTreeSet<_> = (0..relics.len())

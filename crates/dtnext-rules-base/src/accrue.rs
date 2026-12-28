@@ -82,25 +82,21 @@ pub(crate) fn load_building_constants(package: &Package) -> Option<BuildingConst
     })
 }
 
-/// 分别返回更新计时的人数和心情实际恢复的人数。
-pub fn accrue_char_ap(player: &mut PlayerState, ts: i64) -> Result<(usize, usize)> {
+pub fn accrue_char_ap(player: &mut PlayerState, ts: i64) -> Result<usize> {
     let ts = ts as f64;
-    let mut recovered = 0;
-    let advanced = player.update_building_char_ap(|row| {
+    player.update_building_char_ap(|row| {
         let elapsed = ts - row.try_f64("lastApAddTime")?.unwrap_or(ts);
         if elapsed <= 0.0 { return Ok(None); }
         let scale = row.try_f64("changeScale")?.unwrap_or(0.0);
         let ap = if scale != 0.0 {
             let before = row.try_f64("ap")?.unwrap_or(0.0);
             let after = (before + elapsed * scale).clamp(0.0, MAX_CHAR_AP);
-            recovered += usize::from(after > before);
             (after != before).then_some(after)
         } else {
             None
         };
         Ok(Some((ts, ap)))
-    })?;
-    Ok((advanced, recovered))
+    })
 }
 
 const ASSIST_FAVOR_CHANGED_AT: &[&str] = &["building", "assistFavorChangedAt"];

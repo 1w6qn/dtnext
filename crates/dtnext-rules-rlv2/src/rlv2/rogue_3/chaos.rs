@@ -325,7 +325,7 @@ pub(in crate::rlv2) fn record_changes(
     for id in current["module"]["chaos"]["chaosList"].array_items()
         .filter_map(Value::as_str)
     {
-        super::super::rogue_3_progress::mark_collected(state, pkg, "chaos", id, now)?;
+        super::super::settle::note_discovery(state, "chaos", id)?;
     }
     Ok(())
 }
@@ -354,6 +354,17 @@ pub(in crate::rlv2) fn sync_vision_cap(current: &mut Value, pkg: &Package) {
     let max = effective_vision_max(pkg, &current["inventory"]);
     let value = exploration::vision_value(&current["module"]);
     exploration::set_vision_value(&mut current["module"], value, Some(max));
+}
+
+pub(in crate::rlv2) fn grant_vision(
+    state: &mut PlayerState, current: &mut Value, pkg: &Package, delta: i64,
+) {
+    let before = exploration::vision_value(&current["module"]);
+    change_vision(current, pkg, delta);
+    let gain = exploration::vision_value(&current["module"]).saturating_sub(before);
+    if gain > 0 {
+        run_counter_add(state, &["samiVisionGained"], gain);
+    }
 }
 
 pub(in crate::rlv2) fn change_vision(current: &mut Value, pkg: &Package, delta: i64) {
@@ -474,7 +485,7 @@ pub(in crate::rlv2) fn enter_zone(state: &mut PlayerState, current: &mut Value, 
     let vision: i64 = active.numbers(EffectQuery::new("zone_into_reward", "count", Stack::Sum)
         .with_label("id", "rogue_3_vision").with_label("zone", &destination))
         .map(|n| n as i64).sum();
-    if vision != 0 { change_vision(current, pkg, vision); }
+    if vision != 0 { grant_vision(state, current, pkg, vision); }
     let added = if (2..=6).contains(&zone) {
         3 + (zone - 2) * buffs.count("chaos.increment")
     } else {
@@ -869,8 +880,11 @@ pub(in crate::rlv2) fn victory_effects(
             let count = buff.num("count").unwrap_or(0.0) as i64;
             match buff.text("id").as_deref() {
                 Some("rogue_3_hp") => {
-                    let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(1);
-                    add_hp(player, "current", count.max(1 - hp.max(1)));
+                    if count < 0 {
+                        inventory::spend_hp_keep_one(state, THEME, player, count.saturating_neg());
+                    } else {
+                        add_hp(player, "current", count);
+                    }
                     clamp_hp_current(player);
                 }
                 Some("rogue_3_gold") => {
@@ -939,7 +953,6 @@ pub(in crate::rlv2) fn battle_rewards(
     node_type: i64,
     zone: i64,
     battle_id: &str,
-    now: i64,
 ) -> RuleResult<Vec<Vec<Value>>> {
     let battle_rng = |state: &mut PlayerState, source: &str| {
         SeededRng::new(random::keyed(state, current, "battle", &format!("{source}|{battle_id}")))
@@ -1018,7 +1031,7 @@ pub(in crate::rlv2) fn battle_rewards(
         groups.push(vec![json!({"id":"rogue_3_hp","count":1,"sub":0})]);
     }
     if boss || elite || rng.next_f64() < 0.35 {
-        let pool = relic_pool(state, detail, current, now);
+        let pool = crate::rlv2::archive::relics::pool(state, detail, current, THEME);
         if let Some(id) = pick(&pool, &mut rng) {
             let mut items = vec![json!({"id":id,"count":1,"sub":0})];
             let mut extras = battle_rng(state, "clover");
@@ -1039,26 +1052,8 @@ pub(in crate::rlv2) fn invite_available(
 ) -> bool {
     rogue_3_modes::investigation(current).is_none()
         && super::super::rogue_3_story::expansion_open(detail, 2, now)
-        && detail.dict_record("Enrolls", "rogue_3_enroll_2")
-            .and_then(|row| row.i64("EnrollTime"))
-            .is_some_and(|release| super::super::rogue_3_progress::has_clear_since(state, release))
+        && crate::rlv2::archive::relics::unlocked(state, THEME, "rogue_3_relic_boss_4a")
         && !has_relic(current, "rogue_3_relic_boss_4a")
-}
-
-pub(in crate::rlv2) fn relic_pool(
-    state: &mut PlayerState,
-    detail: &Record<'_>,
-    current: &Value,
-    now: i64,
-) -> Vec<String> {
-    let mut eligible: Vec<_> = super::super::item_pool(detail, THEME, "relic")
-        .into_iter()
-        .filter(|id| !has_relic(current, id))
-        .collect();
-    if invite_available(state, detail, current, now) {
-        eligible.push("rogue_3_relic_boss_4a".into());
-    }
-    eligible
 }
 
 pub(in crate::rlv2) fn shop_price(current: &Value, base: i64, discounted: i64) -> i64 {

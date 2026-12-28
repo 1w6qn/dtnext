@@ -122,7 +122,7 @@ pub(in crate::rlv2) mod battle_finish {
             chaos::growth_reward(p.state, p.pkg, &current, p.player, before);
             chaos::record_changes(p.state, p.pkg, &current, b.now)?;
             p.state.save_part("module", &current["module"])?;
-            modes::record_battle(p.state, p.pkg, b.snapshot, report, r.victory, perfect);
+            modes::record_battle(p.state, report, r.victory, perfect);
             if !r.victory {
                 if report.played_out() {
                     chaos::defeat_layers(p.state, p.pkg, &mut current, b.snapshot["battleId"].str_or_empty())?;
@@ -158,7 +158,6 @@ pub(in crate::rlv2) mod battle_finish {
             }
             if r.victory {
                 r.hp_gain = chaos::victory_effects(p.state, p.pkg, &mut current, p.player, b.snapshot["battleId"].str_or_empty(), b.kind)?;
-                run_counter_add(p.state, &["wonStages", b.stage], 1);
                 if perfect { progress::perfect_battle(p.state, p.pkg, &current["game"], p.player); }
             }
             Ok(false)
@@ -187,7 +186,10 @@ pub(in crate::rlv2) mod battle_finish {
         let bonuses = experience::held_experience(p.pkg, current, "rogue_3_exp");
         let before = p.player["property"]["level"].as_i64().unwrap_or(1);
         let earn = apply_battle_exp(&mut p.player["property"], &rows, perfect, &bonuses, Some(exp));
-        run_counter_add(p.state, &["samiExp"], earn["exp"].i64_or_zero());
+        let levels = p.player["property"]["level"].as_i64().unwrap_or(before) - before;
+        crate::rlv2::collection::gain_experience(
+            p.state, earn["exp"].i64_or_zero(), levels, earn["populationMax"].i64_or_zero(),
+        );
         Ok(Some(before))
     }
 
@@ -210,10 +212,6 @@ pub(in crate::rlv2) mod battle_finish {
             let bonuses = experience::held_experience(p.pkg, &p.current, "rogue_3_exp");
             Ok(Experience { base: Some(progress::battle_exp(p.state, p.pkg, &p.current, base)), bonuses })
         }
-        fn record_gain(&self, p: &mut RewardPhase<'_, '_, '_>, _property: &Value, earn: &Value) -> RuleResult {
-            run_counter_add(p.state, &["samiExp"], earn["exp"].i64_or_zero());
-            Ok(())
-        }
         fn won(&self, p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Vec<Value>> {
             let b = p.battle;
             let mut rewards = Vec::new();
@@ -224,7 +222,7 @@ pub(in crate::rlv2) mod battle_finish {
             let levels = p.player["property"]["level"].as_i64().unwrap_or(p.before_level) - p.before_level;
             modes::level_rewards(p.state, p.detail, &p.current, battle_id, levels, &mut rewards);
             for items in chaos::battle_rewards(
-                p.state, p.pkg, p.detail, &p.current, b.kind, b.zone, battle_id, b.now,
+                p.state, p.pkg, p.detail, &p.current, b.kind, b.zone, battle_id,
             )? {
                 rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
             }
@@ -246,7 +244,7 @@ pub(in crate::rlv2) mod battle_finish {
                     item["count"] = json!(count);
                 }
                 let roll = crate::rlv2::random::keyed(p.state, &p.current, "battle", &format!("totem-node|{battle_id}"));
-                for item in totem::node_effect_rewards(p.pkg, &node, roll) {
+                for item in totem::node_effect_rewards(p.state, p.pkg, &p.current, &node, roll) {
                     rewards.push(json!({"index":rewards.len(),"done":0,"items":[item]}));
                 }
             }

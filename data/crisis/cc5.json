@@ -2232,6 +2232,21 @@
             }
         }
     },
+    "serverRules": {
+        "classicMissions": {
+            "unlockTime": 1621065600,
+            "runes": [
+                ["char_defmagicresistance_1", "global_forbidloc_right_1", "global_lifepoint_1"],
+                ["enemy_lfkght_1", "enemy_atk_1", "char_atk_1"],
+                ["global_costrecovery_2", "enemy_scorpn_1"],
+                ["enemy_atk_2", "global_pcharnum_1", "enemy_attackspeed_1"],
+                ["char_defmagicresistance_2", "global_costrecovery_1", "char_hp_2"],
+                ["enemy_dekght_bmod_3", "char_atk_2", "global_forbidloc_left_1"],
+                ["enemy_hp_1", "global_forbidloc_2", "char_exclude_castersupporter_2"],
+                ["enemy_dekght_amod_3", "enemy_lfkght_3"]
+            ]
+        }
+    },
     "playerDataDelta": {
         "modified": {
             "crisis": {

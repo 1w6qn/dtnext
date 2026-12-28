@@ -106,7 +106,7 @@ fn task_value(
         "ENDING_PASS" => {
             i64::from(ending.is_some_and(|active| param.split(',').any(|id| active == id)))
         }
-        "ENEMY_ESCAPE" => rogue_4_progress::run_count(state, "enemyEscape"),
+        "ENEMY_ESCAPE" => common::run_count(state, "enemyEscapes"),
         "ITEM_GET" if param == "GOLD" => rogue_4_progress::run_count(state, "goldGained"),
         _ => 0,
     }
@@ -433,16 +433,6 @@ pub(in crate::rlv2) fn initial_tickets(select: &str) -> Option<[&'static str; 4]
         ]),
         _ => None,
     }
-}
-
-pub(in crate::rlv2) fn guaranteed_temporary(current: &Value, initial: bool, ticket: &str) -> bool {
-    initial
-        && ticket.ends_with("_sp")
-        && match id(current) {
-            Some(9) => ticket.contains("_warrior_") || ticket.contains("_tank_"),
-            Some(10) => ticket.contains("_support_") || ticket.contains("_medic_"),
-            _ => false,
-        }
 }
 
 pub(in crate::rlv2) fn filter_tickets(current: &Value, pool: &mut Vec<String>) {

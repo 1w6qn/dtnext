@@ -198,6 +198,7 @@ pub(super) fn references(symbol: &str, report: &mut Report) -> Result<Vec<String
 }
 
 const METHODS: &[(&str, &str, &str)] = &[
+    ("status", "uid", "read"),
     ("status", "wallet_balance", "read"),
     ("status", "wallet_set", "write"),
     ("inventory", "inventory_count", "read"),
@@ -206,12 +207,17 @@ const METHODS: &[(&str, &str, &str)] = &[
     ("inventory", "inventory_remove_with_delta", "write"),
     ("dungeon", "dungeon_stage", "read"),
     ("dungeon", "dungeon_stage_entry", "read"),
+    ("dungeon", "dungeon_stage_entry_with_defaults", "read"),
     ("dungeon", "set_dungeon_stage", "write"),
     ("dungeon", "set_dungeon_stage_id", "write"),
     ("dungeon", "put_dungeon_stage_entry", "write"),
     ("dungeon", "seed_dungeon_stage", "write"),
+    ("troop", "character_key", "read"),
+    ("troop", "owns_character", "read"),
     ("troop", "has_character_or_template", "read"),
     ("troop", "add_favor_point", "write"),
+    ("skin", "owns_skin", "read"),
+    ("building", "furniture_count", "read"),
     ("building", "update_building_char_ap", "write"),
     ("dnExt", "ext_read", "read"),
     ("dnExt", "ext_get", "read"),
@@ -227,15 +233,18 @@ const METHODS: &[(&str, &str, &str)] = &[
 fn path_access(method: &str) -> Option<&'static str> {
     match method {
         "set_value"
+        | "set_value_with_delta_root"
         | "set_i64"
         | "set_f64"
         | "set_leaf"
+        | "set_leaf_with_delta_root"
         | "set_if_missing"
         | "set_if_missing_or_null"
         | "remove_value"
         | "remove_value_with_delta"
         | "remove_value_inner"
         | "restore_partition"
+        | "import_partition_with_delta"
         | "replace_partition"
         | "mark_partition_whole" => Some("write"),
         "get"
@@ -245,6 +254,7 @@ fn path_access(method: &str) -> Option<&'static str> {
         | "get_f64"
         | "contains"
         | "array_len"
+        | "object_snapshot"
         | "object_row"
         | "object_rows"
         | "object_keys"
@@ -320,6 +330,7 @@ pub(super) fn access(ts: &[Token], i: usize) -> Option<(&'static str, StatePath<
                 | "append_partition_json"
                 | "mark_partition_whole"
                 | "restore_partition"
+                | "import_partition_with_delta"
                 | "replace_partition"
                 | "shares_partition"
         )

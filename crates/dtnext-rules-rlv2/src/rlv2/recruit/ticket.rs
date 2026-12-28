@@ -170,7 +170,7 @@ pub(in crate::rlv2) mod activation {
             professions,
             max_levels,
         }
-        .options(state, &detail, ticket)?;
+        .options(state, &detail)?;
         open_ticket(current, id, options.list);
         ensure_recruit_pending(state, &mut current["player"], id)?;
         save_ticket_recruit_effects(
@@ -188,7 +188,6 @@ pub(in crate::rlv2) mod activation {
             &self,
             state: &mut PlayerState,
             detail: &Record<'_>,
-            ticket: &Value,
         ) -> RuleResult<TicketOptions> {
             let (pkg, current, theme) = (self.pkg, self.current, self.theme);
             let tactical_upgrades =
@@ -204,7 +203,7 @@ pub(in crate::rlv2) mod activation {
                     0
                 };
             let run_seed = crate::rlv2::random::run_seed(state, current) as i64;
-            let guaranteed = self.guaranteed_rarity(detail, ticket);
+            let guaranteed = self.guaranteed_rarity();
             let ticket_direct =
                 !self.upgrade_only && native_ticket_direct_upgrade(detail, theme, self.ticket_id);
             let modifiers = RecruitModifiers {

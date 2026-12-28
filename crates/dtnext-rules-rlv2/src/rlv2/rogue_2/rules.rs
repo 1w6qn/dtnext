@@ -54,7 +54,7 @@ pub(in crate::rlv2) mod difficulty {
         }
         if mutation {
             state.save_part("troop", &current["troop"])?;
-            crate::rlv2::rogue_2_progress::note_symbols(state, current)?;
+            crate::rlv2::archive::collections::note_symbols(state, current)?;
         }
         let mut pushes=Vec::new();
         for relic in gifts {
@@ -68,7 +68,7 @@ pub(in crate::rlv2) mod difficulty {
                     crate::rlv2::dice::grant_immediate_mutation(state,pkg,detail,current,&salt)?;
                 }
                 state.save_part("troop",&current["troop"])?;
-                crate::rlv2::rogue_2_progress::note_symbols(state,current)?;
+                crate::rlv2::archive::collections::note_symbols(state,current)?;
             }
             pushes.push(push::random_relic(&relic));
         }
@@ -276,22 +276,16 @@ pub(crate) mod modes {
     const MONTH_TEAM: &str = "MONTH_TEAM";
     const CHALLENGE: &str = "CHALLENGE";
 
-    fn topic_stored(pkg: &Package, now: i64) -> bool {
-        pkg.rogue_topic(THEME)
-            .and_then(|topic| topic.i64("FullStoredTime"))
-            .is_some_and(|end| end > 0 && now >= end)
-    }
-
     fn challenges<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
         detail.records("Challenges").filter_map(|row| row.table("Value"))
     }
 
-    pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
+    pub(crate) fn sync_outer(state: &mut PlayerState, pkg: &Package, outer: &mut Value, now: i64) {
         let detail = some_or!(pkg.rogue_detail(THEME), return);
-        let normal_ending = common::has_normal_ending(outer);
+        let counts = ExplorationCounts::load(state, THEME);
+        let normal_ending = rogue_2_story::any_clear(&outer["record"], &counts);
         let normal_run = normal_ending
-            || outer["record"]["modeCnt"]["NORMAL"].i64_or_zero()
-                > 0
+            || counts.played_normal()
             || outer["collect"]["mode"]["MONTH_TEAM"]["state"].as_i64()
                 == Some(1);
         let has_saved_access = outer["collect"]["mode"][CHALLENGE]["state"].as_i64() == Some(1);
@@ -339,7 +333,7 @@ pub(crate) mod modes {
         let mut outer = state
             .get(&["rlv2", "outer", THEME])
             .unwrap_or_else(|| json!({}));
-        sync_outer(pkg, &mut outer, now);
+        sync_outer(state, pkg, &mut outer, now);
         let id = id.unwrap_or_default();
         let character = match mode {
             MONTH_TEAM if grade == 0 => {
@@ -485,9 +479,5 @@ pub(crate) mod modes {
         if actual >= required {
             progress(pkg, current, player, "ENDING_PROFESSION_PASS", ending, 1);
         }
-    }
-
-    pub(in crate::rlv2) fn awards_samples(pkg: &Package, row: &Record<'_>, now: i64) -> bool {
-        monthly::month_available(pkg, THEME, row, now) && !topic_stored(pkg, now)
     }
 }

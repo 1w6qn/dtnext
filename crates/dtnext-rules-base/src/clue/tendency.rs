@@ -229,7 +229,7 @@ fn workers(state: &mut PlayerState, package: &Package, room: &str, slot: &str) -
                 return None;
             }
             let operator = Operator::read(state, &key)?;
-            let buffs = operator.buffs(package, room, false, true);
+            let buffs = operator.buffs(package, room, false);
             Some(Worker {
                 slot: slot.to_owned(),
                 seat,

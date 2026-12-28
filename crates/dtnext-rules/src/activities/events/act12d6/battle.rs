@@ -211,6 +211,8 @@ fn earn_experience(run: &mut Run<'_>, stage: &str, kind: &str) -> Value {
         "ro_t_3" => 7,
         "ro_ev_1" => 40,
         "ro_ev_2" => 24,
+        // “打群架现场”借用第一层紧急作战，经验不随遭遇事件的楼层提高。
+        "ro_e_1_1" | "ro_e_1_2" | "ro_e_1_3" => 12,
         _ => match kind {
             ELITE => [12, 18, 24, 30, 38, 38][floor],
             BOSS => [0, 0, 32, 0, 50, 50][floor],

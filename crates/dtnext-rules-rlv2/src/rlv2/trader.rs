@@ -12,7 +12,6 @@ pub(in crate::rlv2) struct BankTerms {
     rogue_1_open_chance: f64, rogue_1_stop_chance: f64, rogue_1_withdraw_fees: Vec<i64>,
     withdraw_fee_cap: i64, rogue_4_base_limit: i64, rogue_4_upgraded_limit: i64,
     rogue_4_fee_cap: i64, rogue_4_upgraded_fee_cap: i64,
-    rogue_1_reward_items: std::collections::BTreeMap<String, String>,
 }
 
 
@@ -25,11 +24,8 @@ pub(in crate::rlv2) struct BankRules {
     suspended_monthly: bool,
     forbid_challenge: bool,
     boss_must_be_present: bool,
-    archive_unlock: bool,
-    item_reward_high_water: bool,
     fee: WithdrawFee,
     deposit_hook: Option<fn(&mut Value,i64)>,
-    saved_deposit: Option<fn(&mut PlayerState,&Package,&Record<'_>,&str,i64)->RuleResult>,
     before_grant: fn(&ResourceQuote,&mut Value,&mut Value,&mut Value)->RuleResult,
     convert_grant: fn(&Package,&Value,i64)->i64,
     after_grant: Option<fn(&mut PlayerState,&Package)->RuleResult>,
@@ -72,17 +68,10 @@ fn pay_keyed_bank(quote:&ResourceQuote,player:&mut Value,current:&mut Value,bank
     super::rogue_2_commission::resources(player,current,before);
     Ok(())
 }
-fn archive_keyed_bank(state:&mut PlayerState,pkg:&Package,detail:&Record<'_>,theme:&str,now:i64)->RuleResult {
-    let path=&["rlv2","outer",theme];
-    let mut outer=state.get(path).unwrap_or_default();
-    super::rogue_2_archive::project(state,pkg,detail,&mut outer,now);
-    state.set_value(path,outer)?;
-    Ok(())
-}
 const BASIC_BANK:BankRules=BankRules {
     deferred_open:false,keyed_exchange:false,normal_only:false,suspended_in_presets:false,suspended_monthly:false,
-    forbid_challenge:false,boss_must_be_present:false,archive_unlock:false,
-    item_reward_high_water:false,fee:WithdrawFee::NativeLimit,deposit_hook:None,saved_deposit:None,
+    forbid_challenge:false,boss_must_be_present:false,
+    fee:WithdrawFee::NativeLimit,deposit_hook:None,
     before_grant:ResourceQuote::pay_bank_parts,convert_grant:|_,_,n|n,after_grant:None,limit_override:None,
     trader_return:false,
 };
@@ -90,8 +79,8 @@ pub(in crate::rlv2) const BANK_1:BankRules=BankRules {
     deferred_open:true,forbid_challenge:true,fee:WithdrawFee::StepTable,..BASIC_BANK
 };
 pub(in crate::rlv2) const BANK_2:BankRules=BankRules {
-    keyed_exchange:true,forbid_challenge:true,archive_unlock:true,
-    deposit_hook:Some(super::rogue_2_commission::gold_spent),saved_deposit:Some(archive_keyed_bank),
+    keyed_exchange:true,forbid_challenge:true,
+    deposit_hook:Some(super::rogue_2_commission::gold_spent),
     before_grant:pay_keyed_bank,..BASIC_BANK
 };
 pub(in crate::rlv2) const BANK_3:BankRules=BankRules {
@@ -107,8 +96,7 @@ pub(in crate::rlv2) const BANK_5:BankRules=BankRules {
     after_grant:Some(super::rogue_5_progress::update_challenge),..BASIC_BANK
 };
 pub(in crate::rlv2) const BANK_6:BankRules=BankRules {
-    suspended_monthly:true,boss_must_be_present:true,item_reward_high_water:true,
-    archive_unlock:true,saved_deposit:Some(|state,pkg,_,_,now|super::rogue_6_relic_archive::sync(state,pkg,now)),
+    suspended_monthly:true,boss_must_be_present:true,
     ..BASIC_BANK
 };
 
@@ -210,20 +198,21 @@ pub(super) fn open_rogue_1_bank(
 }
 
 /// 按显示名从 Items 查找物品 id（银行 UNLOCK_ITEM 的 desc 只有名称）。
-fn item_id_by_name<'a>(detail: &Record<'a>, name: &str) -> Option<&'a str> {
-    let mut ids = dtnext_data::record::key_values(detail.list("Items"))
-        .filter(|(_, item)| item.str("Name") == Some(name))
-        .map(|(id, _)| id);
-    let id = ids.next()?;
-    ids.next().is_none().then_some(id)
+pub(in crate::rlv2) fn investment_goal(text: &str) -> Option<(&'static str, i64)> {
+    [
+        ("在“前瞻性投资系统”中的投资储备余额最高达到过", "record"),
+        ("在“前瞻性投资系统”中的累计投资额达到", "totalPut"),
+    ].into_iter().find_map(|(prefix, key)| Some((key, text.strip_prefix(prefix)?.parse().ok()?)))
 }
 
-fn unlock_bank_relic(state: &mut PlayerState, theme: &str, id: &str) -> RuleResult {
-    let path = ["rlv2", "outer", theme, "collect", "relic", id];
-    if state.get(&path).and_then(|entry| entry["state"].as_i64()).unwrap_or(0) < 1 {
-        state.set_value(&path, json!({"state": 1, "progress": null}))?;
-    }
-    Ok(())
+fn investment_counter(detail: &Record<'_>, target: i64) -> RuleResult<&'static str> {
+    let mut conditions = dtnext_data::record::key_values(detail.list("Items"))
+        .filter(|(_, row)| content::item_type_name(row) == Some("RELIC"))
+        .filter_map(|(_, row)| investment_goal(row.nonempty_str("UnlockCondDesc")?))
+        .filter_map(|(key, threshold)| (threshold == target).then_some(key));
+    let key = conditions.next().or_internal("缺少投资收藏品解锁条件")?;
+    RuleError::internal_if(conditions.any(|other| key != other), "同一档投资收藏品的计数方式冲突")?;
+    Ok(key)
 }
 
 fn load_bank(state: &mut PlayerState, theme: &str) -> Value {
@@ -287,7 +276,8 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     };
 
     let rules=policy::require(&theme)?.bank;
-    let total_for_rewards = bank_progress_uses_total(&detail)?;
+    let default_counter = if bank_progress_uses_total(&detail)? { "totalPut" } else { "record" };
+    let mut unlocked_relic = false;
     for row in detail.records("BankRewards") {
         let reward_id = row.nonempty_str("RewardId").or_internal("投资奖励缺少编号")?;
         if rewards.contains_key(reward_id) {
@@ -296,29 +286,16 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
         let threshold = row.i64("UnlockGoldCnt").or_internal("投资奖励缺少解锁金额")?;
         let reward_type = row.enum_name("RewardType", RLV2_BANK_REWARD_TYPE_ENUM)
             .or_internal("投资奖励类型缺失或无效")?;
-        // 黑流的普通奖励按累计投入解锁，金酒之杯按余额历史最高值解锁。
-        let progress = if total_for_rewards && !(rules.item_reward_high_water && reward_type == "UNLOCK_ITEM") {
-            total_put
+        if threshold > record.max(total_put) { continue; }
+        // 黑流的普通奖励按累计投入解锁，金酒之杯要求余额达到过指定数值。
+        let counter = if reward_type == "UNLOCK_ITEM" {
+            investment_counter(&detail, threshold)?
         } else {
-            record
+            default_counter
         };
-        if progress < threshold {
-            continue;
-        }
-        rewards.insert(reward_id.to_owned(), json!(1));
-        if reward_type == "UNLOCK_ITEM" && !rules.archive_unlock {
-            let desc = row.require_str("Desc")?;
-            let named = [('【','】'), ('「','」'), ('“','”')].iter().find_map(|&(l, r)| {
-                let (_, rest) = desc.split_once(l)?;
-                let (name, tail) = rest.split_once(r)?;
-                (!tail.contains(l)).then(|| item_id_by_name(&detail, name)).flatten()
-            });
-            let id = named.or_else(|| {
-                if !rules.deferred_open { return None; }
-                local_terms(pkg).ok()?.rogue_1_reward_items.get(reward_id).map(String::as_str)
-                    .filter(|id| detail.dict_record("Items", id).is_some())
-            }).or_bad_request("银行奖励未指定唯一可解锁的原包物品；未消耗投资")?;
-            unlock_bank_relic(state, &theme, id)?;
+        if bank[counter].i64_or_zero() >= threshold {
+            rewards.insert(reward_id.to_owned(), json!(1));
+            unlocked_relic |= reward_type == "UNLOCK_ITEM";
         }
     }
     let effects = bank_effects(&detail, |id| rewards.contains_key(id));
@@ -350,7 +327,13 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     replace_shop_content(&mut player["pending"][0], shop);
     state.save_part("player", player)?;
     state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
-    if let Some(after_deposit)=rules.saved_deposit { after_deposit(state,pkg,&detail,&theme,now)?; }
+    if unlocked_relic {
+        if theme == "rogue_6" {
+            super::rogue_6_relic_archive::sync(state, pkg, now)?;
+        } else {
+            super::archive::collections::sync_theme(state, pkg, &theme, now)?;
+        }
+    }
     run_counter_add(state, &["bankPut"], 1);
     Ok(true)
 }

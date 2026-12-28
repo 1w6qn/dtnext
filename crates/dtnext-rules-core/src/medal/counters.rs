@@ -1,85 +1,9 @@
 use super::*;
 
-enum ActionModes {
-    All,
-    NormalOrMonthTeam,
-}
-
-enum ActionSource {
-    RunCounter(&'static str),
-    RecordArrayLen(&'static str),
-}
-
-pub struct Rlv2ActionCounter {
-    theme: &'static str,
-    key: &'static str,
-    modes: ActionModes,
-    source: ActionSource,
-}
-
-macro_rules! rlv2_action_counters {
-    ($($theme:literal, $template:literal, $modes:ident, $source:ident($field:literal);)+) => {
-        pub const ALL: &[Self] = &[$(Self {
-            theme: $theme,
-            key: concat!($template, "|", $theme),
-            modes: ActionModes::$modes,
-            source: ActionSource::$source($field),
-        }),*];
-
-        fn key(template: &str, params: &[String]) -> Option<&'static str> {
-            match (template, params.first()?.as_str()) {
-                $(($template, $theme) => Some(concat!($template, "|", $theme)),)*
-                _ => None,
-            }
-        }
-    };
-}
-
-impl Rlv2ActionCounter {
-    rlv2_action_counters! {
-        "rogue_5", "Rlv2CopperDraw", All, RunCounter("copperDraws");
-        "rogue_5", "Rlv2SpecialZoneEnter", NormalOrMonthTeam, RunCounter("skyEntries");
-        "rogue_6", "Rlv2MoveByScrap", NormalOrMonthTeam, RunCounter("scrapMoves");
-        "rogue_3", "Rlv2TotemResonance", All, RunCounter("totemResonance");
-        "rogue_1", "Rlv2GainCapsule", NormalOrMonthTeam, RecordArrayLen("capsuleList");
-    }
-
-    pub fn record(
-        &self, state: &mut PlayerState, theme: &str, mode: &str, record: &Value,
-    ) -> RuleResult<Option<&'static str>> {
-        let allowed = match self.modes {
-            ActionModes::All => true,
-            ActionModes::NormalOrMonthTeam => matches!(mode, "NORMAL" | "MONTH_TEAM"),
-        };
-        if self.theme != theme || !allowed {
-            return Ok(None);
-        }
-        let delta = match self.source {
-            ActionSource::RunCounter(field) => {
-                crate::ext::ext_get_i64(state, &["rlv2", "run", field]).unwrap_or(0)
-            }
-            ActionSource::RecordArrayLen(field) => record[field].as_array().map_or(0, |a| a.len() as i64),
-        };
-        if delta <= 0 {
-            return Ok(None);
-        }
-        bump_counter(state, self.key, delta)?;
-        Ok(Some(self.key))
-    }
-}
-
 /// 同键勋章共享存档基线和后续事件计数。
 pub struct MedalCounter {
     pub key: String,
     pub target: Option<i64>,
-}
-
-pub fn rlv2_action_target_index(template: &str) -> usize {
-    match template {
-        "Rlv2PassZone" => 2,
-        "Rlv2FinishBattleWithSpecChar" => 3,
-        _ => 1,
-    }
 }
 
 pub fn counter_definition(template: &str, param: &[String]) -> Option<MedalCounter> {
@@ -113,38 +37,17 @@ pub fn counter_definition(template: &str, param: &[String]) -> Option<MedalCount
         | crate::activity::act46side::MEDAL_TEMPLATE => {
             (format!("{template}|{}", required(0)?), 1)
         }
-        "PermUpgrade"
-        | "UseAlchemy"
-        | "Rlv2Recruit"
-        | "Rlv2PassZone"
-        | "Rlv2FinishBattleWithSpecChar"
-        | "Rlv2PassNode"
-            if required(0)? == "rogue_4" =>
-        {
-            (format!("{template}|rogue_4"), rlv2_action_target_index(template))
+        "PermUpgrade" | "UseAlchemy" | "Rlv2Recruit" | "Rlv2PassNode" | "Rlv2PassNodeStrict"
+        | "Rlv2CompleteNodeMission" | "Rlv2CopperDraw" | "Rlv2SpecialZoneEnter"
+        | "Rlv2MoveByScrap" | "Rlv2TotemResonance" | "Rlv2GainCapsule" => {
+            (format!("{template}|{}", required(0)?), 1)
         }
+        "Rlv2PassZone" => (format!("{template}|{}", required(0)?), 2),
+        "Rlv2FinishBattleWithSpecChar" => (format!("{template}|{}", required(0)?), 3),
         "BuildingWorkshopSynthesisGroupByID" => (format!("{template}|{}", required(1)?), 0),
         "ActivityCoinCost" => (format!("{template}|{}", required(0)?), 2),
-        "ActivityKilledTotal" => {
-            let activity = match required(0)? {
-                crate::activity::act13d5::ORIGINAL => crate::activity::act13d5::RERUN,
-                id => id,
-            };
-            (format!("{template}|{activity}"), 2)
-        }
-        "TotalSimpleTokenCount" => {
-            let activity = required(0)?;
-            let stat = required(1)?;
-            // 首开与复刻的同一战斗统计共用现行内容包的键。
-            let activity = if act44side::is_battle_stat(activity, stat) {
-                crate::activity::act44side::RERUN
-            } else if act46side::is_battle_stat(activity, stat) {
-                crate::activity::act46side::RERUN
-            } else {
-                activity
-            };
-            (format!("{template}|{activity}|{stat}"), 2)
-        }
+        "ActivityKilledTotal" => (format!("{template}|{}", required(0)?), 2),
+        "TotalSimpleTokenCount" => (format!("{template}|{}|{}", required(0)?, required(1)?), 2),
         "PassStageKilledTotal" | "PassStageWithActiveTotal" => {
             let first_stage = required(1)?
                 .split(';')
@@ -158,7 +61,7 @@ pub fn counter_definition(template: &str, param: &[String]) -> Option<MedalCount
             };
             (key, 3)
         }
-        _ => (Rlv2ActionCounter::key(template, param)?.to_owned(), 1),
+        _ => return None,
     };
     let target = param_num(param, target_index, 0);
     Some(MedalCounter { key, target: (target > 0).then_some(target) })
@@ -182,6 +85,19 @@ fn additive_baselines(
         let Some(key) = def.counter.as_ref().map(|counter| counter.key.as_str()) else {
             continue;
         };
+        // 水月早期存档的局外累计与勋章进度是同一批事件。
+        if let Some(field) = match key {
+            "Rlv2PassNode|rogue_2" => Some("passedNodes"),
+            "Rlv2Recruit|rogue_2" => Some("recruits"),
+            "Rlv2PassZone|rogue_2" => Some("passedZone3"),
+            "Rlv2FinishBattleWithSpecChar|rogue_2" => Some("highmoreWins"),
+            "Rlv2CompleteNodeMission|rogue_2" => Some("nodeMissions"),
+            _ => None,
+        } {
+            if let Some(value) = crate::ext::ext_get_i64(state, &["rlv2", "progress", "rogue_2", field]) {
+                out.insert(key.to_owned(), value.max(0));
+            }
+        }
         let Some(val) = state.get(&["medal", "medals", &def.id, "val"]) else {
             continue;
         };

@@ -230,7 +230,7 @@ impl EffectState {
         Ok(())
     }
 
-    fn reward_rng(&self, round: u8, source: i32) -> StdRng {
+    pub(in super::super) fn reward_rng(&self, round: u8, source: i32) -> StdRng {
         StdRng::seed_from_u64(
             (u64::from(self.seed as u32) << 32)
                 ^ (u64::from(round) << 24)

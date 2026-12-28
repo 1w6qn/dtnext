@@ -3,7 +3,7 @@
 pub mod item {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::character::GAME_DATA_TABLE;
-    use dtnext_rules_core::item::{consumable, current_ap, grant, item_meta, pack_content};
+    use dtnext_rules_core::item::{consumable, current_ap, item_meta, pack_content};
 
     pub use dtnext_rules_core::item::{
         grant_ap, item_type_name, wallet_currency, wallet_item_type,
@@ -97,7 +97,14 @@ pub mod item {
         match effect {
             Effect::Pack(pack) => {
                 for bundle in pack {
-                    grant(state, Some(pkg), now, &bundle.id, &bundle.item_type, bundle.count)?;
+                    // 礼袋可以保留，内含的联动寻访券仍按原寻访期次到期。
+                    let expiry = crate::gacha::TicketSource::for_kind(&bundle.item_type)
+                        .map(|source| {
+                            source.expiry(pkg, &bundle.id).or_internal("礼包寻访券缺少有效期")
+                        })
+                        .transpose()?;
+                    if expiry.is_some_and(|ts| !consumable::active(ts, now)) { continue; }
+                    crate::grant::grant_exact(state, Some(pkg), now, &bundle, expiry)?;
                     outcome.items.push(bundle);
                 }
             }
@@ -115,40 +122,71 @@ pub mod item {
             .filter(|&limit| limit > 0)
     }
 
-    /// 客户端仓库说明：有期限的药剂到期后自动使用，兑换理智不超过上限。
-    pub(crate) fn auto_use_expired_ap(
-        state: &mut PlayerState,
-        package: &Package,
-        now: i64,
-    ) -> RuleResult<bool> {
-        let Some(limit) = ap_buy_threshold(package) else { return Ok(false) };
-        let mut amount = 0i64;
-        for id in state.object_keys(&["consumable"]).unwrap_or_default() {
-            let Some(ap) = package
-                .ap_supply(&id)
-                .filter(|row| row.bool("HasTs") == Some(true))
-                .and_then(|row| row.i64("Ap"))
-                .filter(|&ap| ap > 0)
-            else {
-                continue;
-            };
-            for inst in state.object_keys(&["consumable", &id]).unwrap_or_default() {
-                let expires = state.get_i64_or_zero(&["consumable", &id, &inst, "ts"]);
-                let count = state.get_i64_or_zero(&["consumable", &id, &inst, "count"]);
-                if count > 0 && expires > 0 && !consumable::active(expires, now) {
-                    state.remove_value_with_delta(&["consumable", &id, &inst])?;
-                    amount = amount.saturating_add(ap.saturating_mul(count));
+    pub struct ExpiredConsumables {
+        instances: Vec<(i64, String, String)>,
+        ap: std::collections::BTreeMap<i64, i64>,
+    }
+
+    impl ExpiredConsumables {
+        pub(crate) fn scan(
+            state: &mut PlayerState, package: &Package, now: i64,
+        ) -> RuleResult<(Option<Self>, i64)> {
+            let mut next = i64::MAX;
+            let mut expired = Self { instances: Vec::new(), ap: Default::default() };
+            let Some(items) = state.object_rows(&["consumable"]) else { return Ok((None, next)) };
+            for (id, stock) in items {
+                for (inst, row) in stock.entries() {
+                    let Some(ts) = row.get_i64("ts").filter(|&ts| ts > 0) else { continue };
+                    if consumable::active(ts, now) {
+                        next = next.min(ts);
+                        continue;
+                    }
+                    let Some(kind) = package.item(id).and_then(|item| item.enum_name("ItemType", ITEM_TYPE_ENUM)) else { continue };
+                    match kind {
+                        "AP_SUPPLY" => {
+                            let supply = package.ap_supply(id).or_internal("缺少理智药剂配置")?;
+                            if !supply.require_bool("HasTs")? { continue; }
+                            // 雪山降临 1101 版本更新后到期的药剂才会自动使用。
+                            let start = package.activity_info(dtnext_rules_core::activity::act46side::ORIGINAL)
+                                .and_then(|activity| activity.i64("StartTime")).filter(|ts| *ts > 0)
+                                .or_internal("理智药剂自动使用的生效时间缺失")?;
+                            if ts >= start {
+                                let count = row.get_i64("count").filter(|n| *n >= 0).or_internal("过期药剂数量无效")?;
+                                let ap = supply.require_i64("Ap")?;
+                                RuleError::internal_if(ap <= 0, "理智药剂回复量无效")?;
+                                if count > 0 {
+                                    let total = expired.ap.entry(ts).or_default();
+                                    *total = total.saturating_add(ap.saturating_mul(count));
+                                }
+                            }
+                        }
+                        "EXTERMINATION_AGENT" | "VOUCHER_CGACHA" | "VOUCHER_PICK"
+                        | "RENAMING_CARD" | "MATERIAL_ISSUE_VOUCHER" => {}
+                        _ if crate::gacha::TicketSource::for_kind(kind).is_some() => {}
+                        _ => continue,
+                    }
+                    expired.instances.push((ts, id.to_string(), inst.to_owned()));
                 }
             }
+            expired.instances.sort_unstable();
+            Ok(((!expired.instances.is_empty()).then_some(expired), next))
         }
-        if amount == 0 {
-            return Ok(false);
+
+        pub fn apply(self, state: &mut PlayerState, package: &Package) -> RuleResult {
+            if !self.ap.is_empty() {
+                let limit = ap_buy_threshold(package).or_internal("缺少理智药剂回复上限")?;
+                // 超过自然恢复上限会停表，不能先恢复到登录时间再一次性加药。
+                for (at, amount) in self.ap {
+                    let room = limit.saturating_sub(current_ap(state, Some(package), at));
+                    if room > 0 { grant_ap(state, Some(package), at, amount.min(room))?; }
+                }
+                crate::system_push::enqueue(state, "apSupplyAutoUse", json!({}))?;
+            }
+            for (_, id, inst) in self.instances {
+                state.remove_value_with_delta(&["consumable", &id, &inst])?;
+            }
+            Ok(())
         }
-        let room = limit.saturating_sub(current_ap(state, Some(package), now));
-        if room > 0 {
-            grant_ap(state, Some(package), now, amount.min(room))?;
-        }
-        Ok(true)
     }
 }
 

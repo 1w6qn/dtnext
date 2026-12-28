@@ -5,4 +5,5 @@ pub(crate) mod fifth_anniv_archive;
 pub(crate) mod fifth_anniv_explore;
 pub mod quest;
 pub mod six_star;
+pub(crate) mod special_story;
 pub(crate) mod stage_progress;

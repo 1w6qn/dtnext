@@ -11,6 +11,8 @@ pub mod inspection;
 pub mod map;
 pub use catalog::pools;
 mod push;
+mod records;
+pub use records::{ExplorationCounts, sync_private_records};
 pub mod settle;
 pub use push::{PushSnapshot, newly_unlocked_challenge};
 
@@ -159,6 +161,7 @@ pub(crate) mod development;
 mod dice;
 use scene::encounter;
 mod archive;
+pub use archive::collections::sync_collections;
 use archive::{endbook, ending_details};
 pub use endbook::repair_ending_progress;
 mod template_access;
@@ -271,7 +274,8 @@ pub enum GiveUpOutcome {
 pub use training_effects::owned_at_start;
 pub use development::{theme_developments, unlock_difficulty_links};
 pub use rogue_6::progress::{CheckedRogue6, sync_cached as sync_rogue_6, ending_clears as rogue_6_ending_clears};
-pub use rogue_4::progress::{CheckedRogue4, sync as sync_rogue_4, run_count as rogue_4_run_count, best_normal_grade as rogue_4_best_normal_grade};
+pub use rogue_4::progress::{CheckedRogue4, sync as sync_rogue_4, run_count as rogue_4_run_count};
 pub use rogue_3::progress::sync as sync_rogue_3;
 pub use rogue_5::progress::sync as sync_rogue_5;
-pub use rogue_2::progress::{progress as rogue_2_progress_value, conditionally_unlocked_band as rogue_2_band_unlocked, best_normal_grade as rogue_2_best_normal_grade};
+pub use common::completed_grade;
+pub use content::normal_band_id;

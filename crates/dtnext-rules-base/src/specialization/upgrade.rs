@@ -1,6 +1,6 @@
 use super::room::{
     effective_training_speed, find_room, first_training_room, reset_training_room_waiting,
-    resolve_target, room_level, trainee_skill, write_training_start, TrainingRoom, SEAT_COMPLETE,
+    resolve_target, skill_level_limit, trainee_skill, write_training_start, TrainingRoom, SEAT_COMPLETE,
 };
 use super::{
     assistance, finish_training, has_max_main_skill, is_dispersed, next_specialization_level,
@@ -148,7 +148,7 @@ fn prepare_upgrade<'a>(
     let grade = crate::character::grade(operator);
     let edit = profile.edit_skill(skill_index).ok_or(SpecReject::NoSkill)?;
     let skill = edit.skill();
-    if skill.field_i64("unlock").unwrap_or(0) != 1 {
+    if !dtnext_rules_core::character::skill_unlocked(skill) {
         return Err(SpecReject::SkillLocked);
     }
     let target_level = next_specialization_level(skill).ok_or(SpecReject::MaxLevel)?;
@@ -197,7 +197,10 @@ fn prepare_upgrade<'a>(
         return Err(SpecReject::NeedPhase);
     }
     let char_id = profile.id().to_owned();
-    if target_level > room_level(state, room.slot) {
+    let level = crate::construction::completed_room_level(state, room.slot, super::TRAINING_ROOM_TYPE)
+        .filter(|level| *level > 0)
+        .ok_or(SpecReject::RoomLevelTooLow)?;
+    if target_level > skill_level_limit(package, level).ok_or(SpecReject::NoCondition)? {
         return Err(SpecReject::RoomLevelTooLow);
     }
     if !crate::character::costs_affordable(state, &condition.costs) {

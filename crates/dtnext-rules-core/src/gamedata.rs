@@ -10,9 +10,13 @@ pub fn feature_flag(package: &Package, field: &str) -> Option<bool> {
     root(package)?.bool(field)
 }
 
+// 揭幕者们和相变临界只提高自然恢复上限，PlayerApMap 仍是逐级发放量。
+const THANKSGIVING_AP_BONUS: i64 = 45;
+const AP_CAP_BONUS: i64 = THANKSGIVING_AP_BONUS + 30;
+
 pub struct PlayerLevels {
     max: i64,
-    ap: Vec<i64>,
+    level_up_ap: Vec<i64>,
     next_exp: Option<Vec<i64>>,
     terminal_exp: Option<i64>,
 }
@@ -22,11 +26,19 @@ impl PlayerLevels {
         self.max
     }
 
-    pub fn ap(&self, level: i64) -> Option<i64> {
+    pub fn level_up_ap(&self, level: i64) -> Option<i64> {
         if !(1..=self.max).contains(&level) {
             return None;
         }
-        self.ap.get(usize::try_from(level - 1).ok()?).copied()
+        self.level_up_ap.get(usize::try_from(level - 1).ok()?).copied()
+    }
+
+    pub fn max_ap(&self, level: i64) -> Option<i64> {
+        self.level_up_ap(level)?.checked_add(AP_CAP_BONUS)
+    }
+
+    pub(crate) fn previous_max_ap(&self, level: i64) -> Option<i64> {
+        self.level_up_ap(level)?.checked_add(THANKSGIVING_AP_BONUS)
     }
 
     pub fn exp_to_next(&self, level: i64) -> Option<i64> {
@@ -68,7 +80,7 @@ pub fn player_levels(package: &Package) -> Arc<Option<PlayerLevels>> {
             .filter(|&value| value > 0);
         Some(PlayerLevels {
             max,
-            ap,
+            level_up_ap: ap,
             next_exp,
             terminal_exp,
         })

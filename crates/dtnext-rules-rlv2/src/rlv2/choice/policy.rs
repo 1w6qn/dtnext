@@ -145,37 +145,13 @@ pub(in crate::rlv2) mod rewards {
     use crate::rlv2::{self as engine, choice::cursor_node};
     use dtnext_rules_core::prelude::*;
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    pub(in crate::rlv2) enum RelicSelection {
-        Native,
-        Archive,
-        Collapse,
-        Copper,
-        Grid,
-    }
-
-    #[derive(Clone, Copy)]
-    pub(in crate::rlv2) enum PoolPhase {
-        Preview,
-        Resolve,
-        Support,
-    }
-
-    impl RelicSelection {
-        pub(in crate::rlv2) fn pool(
-            self, state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
-            theme: &str, kind: &str, now: i64, phase: PoolPhase,
-        ) -> RuleResult<Vec<String>> {
-            let pool = match (self, kind, phase) {
-                (Self::Archive, _, _) => engine::rogue_2_archive::pool(state, pkg, detail, current, kind),
-                (Self::Collapse, "relic", PoolPhase::Resolve) =>
-                    engine::rogue_3_chaos::relic_pool(state, detail, current, now),
-                (Self::Copper, "relic", PoolPhase::Preview | PoolPhase::Resolve) =>
-                    engine::rogue_5_mechanics::relic_pool(state, detail, current, false),
-                (Self::Grid, "relic", _) => engine::rogue_6_relics::random_pool(state, detail, current),
-                _ => engine::scene::item_pool(detail, theme, kind),
-            };
-            Ok(pool)
+    pub(in crate::rlv2) fn pool(
+        state: &mut PlayerState, detail: &Record<'_>, current: &Value, theme: &str, kind: &str,
+    ) -> Vec<String> {
+        match (theme, kind) {
+            ("rogue_6", "relic") => engine::rogue_6_relics::random_pool(state, detail, current),
+            (_, "relic") => engine::archive::relics::pool(state, detail, current, theme),
+            _ => engine::scene::item_pool(detail, theme, kind),
         }
     }
 
@@ -343,7 +319,6 @@ pub(in crate::rlv2) struct ChoiceRules {
     pub opening: Option<OpeningPick>,
     pub coin: Option<coin::CoinChoices>,
     pub grid: Option<grid::GridChoices>,
-    pub relics: rewards::RelicSelection,
     pub dice: rolls::DiceHooks,
     pub story: routes::StorySelection,
     pub exchange: flow::ExchangeRules,
@@ -363,7 +338,6 @@ pub(in crate::rlv2) const DEFAULT: ChoiceRules = ChoiceRules {
     opening: None,
     coin: None,
     grid: None,
-    relics: rewards::RelicSelection::Native,
     dice: rolls::DiceHooks::Plain,
     story: routes::StorySelection::NONE,
     exchange: flow::ExchangeRules::None,
@@ -375,11 +349,11 @@ pub(in crate::rlv2) const ROGUE_1: ChoiceRules = ChoiceRules {
 };
 pub(in crate::rlv2) const ROGUE_2: ChoiceRules = ChoiceRules {
     scene: SceneStyle::Commission, barriers: EXPEDITION,
-    relics: rewards::RelicSelection::Archive, dice: rolls::DiceHooks::Archive,
+    dice: rolls::DiceHooks::Archive,
     exchange: flow::ExchangeRules::Chest, finish: flow::FinishRules::ARCHIVE, ..DEFAULT
 };
 pub(in crate::rlv2) const ROGUE_3: ChoiceRules = ChoiceRules {
-    barriers: EXPEDITION, relics: rewards::RelicSelection::Collapse, story: routes::StorySelection::OMEN,
+    barriers: EXPEDITION, story: routes::StorySelection::OMEN,
     exchange: flow::ExchangeRules::Totem, finish: flow::FinishRules::COLLAPSE, ..DEFAULT
 };
 pub(in crate::rlv2) const ROGUE_4: ChoiceRules = ChoiceRules {
@@ -387,13 +361,13 @@ pub(in crate::rlv2) const ROGUE_4: ChoiceRules = ChoiceRules {
     exchange: flow::ExchangeRules::Badge, finish: flow::FinishRules::BADGE, ..DEFAULT
 };
 pub(in crate::rlv2) const ROGUE_5: ChoiceRules = ChoiceRules {
-    scene: SceneStyle::CoinRest, coin: Some(coin::CoinChoices), relics: rewards::RelicSelection::Copper,
+    scene: SceneStyle::CoinRest, coin: Some(coin::CoinChoices),
     barriers: SceneBarriers { stash: true, expedition: true, exchange: Some(ExchangeBarrier::Copper) },
     story: routes::StorySelection::COIN, exchange: flow::ExchangeRules::Copper,
     ..DEFAULT
 };
 pub(in crate::rlv2) const ROGUE_6: ChoiceRules = ChoiceRules {
-    scene: SceneStyle::Grid, grid: Some(grid::GridChoices), relics: rewards::RelicSelection::Grid,
+    scene: SceneStyle::Grid, grid: Some(grid::GridChoices),
     opening: Some(engine::rogue_6_opening::choose_support),
     barriers: SceneBarriers { stash: true, expedition: true, exchange: Some(ExchangeBarrier::Relic) },
     exchange: flow::ExchangeRules::Grid, ..DEFAULT

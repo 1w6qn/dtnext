@@ -247,16 +247,18 @@ pub fn confirm_order(
         if !verified_paid {
             return Ok(PayConfirmOutcome::reject(good_id));
         }
-        let Some(outcome) = deliver_subscription(state, package, now, shop_tables, good_id)?
+        let Some(outcome) = deliver_subscription(
+            state, package, now, shop_tables, good_id, SubscriptionSource::Purchase,
+        )?
         else {
             return Ok(PayConfirmOutcome::reject(good_id));
         };
         outcome
     } else {
-        let Some(items) = deliver(state, package, now, shop_tables, good_id)? else {
+        let Some(outcome) = deliver(state, package, now, shop_tables, good_id)? else {
             return Ok(PayConfirmOutcome::reject(good_id));
         };
-        PayConfirmOutcome::ok(good_id, items)
+        outcome
     };
     order.status = STATUS_DELIVERED.to_string();
     order.delivered_at = Some(now);
@@ -268,12 +270,18 @@ pub fn confirm_order(
     Ok(outcome)
 }
 
-fn deliver_subscription(
+pub(super) enum SubscriptionSource {
+    Purchase,
+    Voucher,
+}
+
+pub(super) fn deliver_subscription(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     shop: &ShopTables,
     good_id: &str,
+    source: SubscriptionSource,
 ) -> RuleResult<Option<PayConfirmOutcome>> {
     const DAY: i64 = 86_400;
     const DURATION: i64 = 30 * DAY;
@@ -296,13 +304,6 @@ fn deliver_subscription(
     {
         return Ok(None);
     }
-    let Some(max_days) = package
-        .root(GAME_DATA_TABLE)
-        .and_then(|row| row.i64("MonthlySubRemainTimeLimitDays"))
-        .filter(|days| *days >= 30)
-    else {
-        return Ok(None);
-    };
     let day = crate::reset::game_day_key(now);
     let day_start = crate::reset::game_day_start_from_key(day);
     let old_start = state.get_i64_or_zero(START);
@@ -316,9 +317,18 @@ fn deliver_subscription(
     } else {
         day_start.saturating_add(DURATION).saturating_sub(1)
     };
-    // 客户端常量是购买前的剩余天数门槛（当前包 60），本次还会增加 30 日。
-    if end.saturating_sub(day_start) >= max_days.saturating_mul(DAY).saturating_add(DURATION) {
-        return Ok(None);
+    // 月卡兑换凭证立即生效，叠加天数不受普通购买的剩余天数门槛限制。
+    if matches!(source, SubscriptionSource::Purchase) {
+        let Some(max_days) = package
+            .root(GAME_DATA_TABLE)
+            .and_then(|row| row.i64("MonthlySubRemainTimeLimitDays"))
+            .filter(|days| *days >= 30)
+        else {
+            return Ok(None);
+        };
+        if end.saturating_sub(day_start) >= max_days.saturating_mul(DAY).saturating_add(DURATION) {
+            return Ok(None);
+        }
     }
     let mut prepared = state.fork();
     if !active {
@@ -333,8 +343,7 @@ fn deliver_subscription(
     let already_signed = crate::checkin::daily_status(&mut prepared, now).claimed_today();
     let was_active_today = old_start > 0 && old_start <= now && old_end >= day_start;
     let check_in_items = if already_signed && !was_active_today {
-        let daily = crate::checkin::subscription_rewards(&mut prepared, package, now)?;
-        grant_rewards(&mut prepared, Some(package), now, &daily)?
+        crate::checkin::grant_subscription_rewards(&mut prepared, package, now)?
     } else {
         Vec::new()
     };
@@ -352,19 +361,21 @@ fn deliver(
     now: i64,
     shop_tables: &ShopTables,
     good_id: &str,
-) -> RuleResult<Option<Vec<RewardBundle>>> {
+) -> RuleResult<Option<PayConfirmOutcome>> {
     let cash = good_id.starts_with(PREFIX_CASH);
     if !cash && !good_id.starts_with(PREFIX_GP) {
         return Ok(None);
     }
+    let mut receipt = PayConfirmOutcome::ok(good_id, Vec::new());
     let outcome = atomic_purchase(state, |candidate| {
         if cash {
             buy_cash_good(candidate, package, now, shop_tables, good_id, true)
         } else {
-            buy_gp_good(candidate, package, now, shop_tables, good_id, PackPayment::Direct { paid_or_developer: true })
+            buy_gp_good(candidate, package, now, shop_tables, good_id, PackPayment::Order(&mut receipt))
         }
     })?;
-    Ok((outcome.accepted && (cash || !outcome.items.is_empty())).then_some(outcome.items))
+    receipt.items = outcome.items;
+    Ok((outcome.accepted && (cash || !receipt.items.is_empty())).then_some(receipt))
 }
 
 fn developer_order_id(uid: i64, now: i64, orders: &[PayOrder]) -> String {

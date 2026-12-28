@@ -68,7 +68,7 @@ fn grant_medal_rewards(
         if reward.item_type == "VOUCHER_PICK" {
             grant_permanent_voucher(state, package, reward)?;
             dtnext_rules_core::reward::merge_item(&mut items, reward.clone());
-        } else if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
+        } else if reward.stores_consumable(package)? {
             // 当前勋章表只有永久选择券；其它消耗品未核验期限时不能退回空实例键。
             return Err(RuleError::internal("勋章奖励消耗品缺少已核验的实例期限"));
         } else {

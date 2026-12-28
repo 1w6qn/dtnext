@@ -1,5 +1,8 @@
 //! Native archive projection and private ending receipts.
 
+pub(super) mod collections;
+pub(super) mod relics;
+
 pub(in crate::rlv2) mod endbook {
     use dtnext_rules_core::{prelude::{PlayerState, RuleResult}, some_or};
     use dtnext_rules_core::tables::STORY_REVIEW_META_TABLE;
@@ -281,25 +284,32 @@ pub(in crate::rlv2) mod ending_details {
         ending: Option<&str>,
     ) -> RuleResult {
         let theme = crate::rlv2::common::current_theme(state);
-        let castle = theme.as_deref() == Some("rogue_1");
-        if !castle && !(matches!(theme.as_deref(), Some("rogue_3" | "rogue_4")) && ending.is_some()) {
+        let collect = match theme.as_deref() {
+            Some("rogue_1") => true,
+            Some("rogue_3" | "rogue_4" | "rogue_5") => {
+                state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some("NORMAL")
+            }
+            _ => return Ok(()),
+        };
+        if !collect && !(matches!(theme.as_deref(), Some("rogue_3" | "rogue_4")) && ending.is_some()) {
             return Ok(());
         }
         let key = index.to_string();
         let path = ["rlv2", "run", "steps", key.as_str(), "archiveBattle"];
         let stage = battle["stage"].as_str().filter(|id| !id.is_empty());
         if let Some(stage) = stage.filter(|_| outcome.played_out()) {
+            let hp_known = outcome.hp_left.is_some() || outcome.perfect();
             let proof = ObservedBattle {
                 stage: stage.to_owned(),
                 ending: ending.map(str::to_owned),
                 victory: battle["state"].as_i64() == Some(3),
-                life_lost: outcome.hp_left.and_then(|_| battle["costHP"].as_i64()).filter(|&n| n >= 0),
-                life_left: outcome.hp_left.and_then(|_| battle["leastHP"].as_i64()).filter(|&n| n >= 0),
+                life_lost: battle["costHP"].as_i64().filter(|&n| n >= 0 && hp_known),
+                life_left: battle["leastHP"].as_i64().filter(|&n| n >= 0 && hp_known),
                 healing_milli: outcome.total_heal_milli,
-                enemy_kills: if castle { outcome.enemy_kills.clone() } else { BTreeMap::new() },
+                enemy_kills: if collect { outcome.enemy_kills.clone() } else { BTreeMap::new() },
                 enemy_exits: outcome.enemy_exits.clone(),
-                deployments: if castle { outcome.deployments.clone() } else { BTreeMap::new() },
-                squad: if castle { battle["squadChars"].as_array().cloned().unwrap_or_default() } else { Vec::new() },
+                deployments: if collect { outcome.deployments.clone() } else { BTreeMap::new() },
+                squad: if collect { battle["squadChars"].as_array().cloned().unwrap_or_default() } else { Vec::new() },
             };
             crate::ext::ext_write(state, &path, &proof)?;
         } else {
@@ -444,13 +454,34 @@ pub(in crate::rlv2) mod ending_details {
         crate::ext::ext_write(state, path, &facts).map(|_| ())
     }
 
+    fn scene_choices(state: &mut PlayerState) -> RuleResult<BTreeMap<String, Vec<SceneChoice>>> {
+        Ok(crate::ext::ext_read(state, &[ROOT, &["choice"]].concat())?.unwrap_or_default())
+    }
+
+    pub(in crate::rlv2) fn sami_contest_plays(state: &mut PlayerState) -> RuleResult<i64> {
+        // 北地巫师竞技仅首次报名和继续参与扣款，领取结果不另算一轮。
+        Ok(scene_choices(state)?.into_values().map(|choices| {
+            choices.iter().filter(|row| {
+                matches!(row.choice.as_str(), "choice_ro3_ent1_1" | "choice_ro3_ent1_4")
+            }).count() as i64
+        }).max().unwrap_or(0))
+    }
+
+    pub(in crate::rlv2) fn sami_contest_misses(state: &mut PlayerState, current: &Value) -> RuleResult<usize> {
+        let step = current_step(current).or_bad_request("北地巫师竞技缺少当前节点记录")?.to_string();
+        let choices = crate::ext::ext_read::<Vec<SceneChoice>>(state, &[ROOT, &["choice", &step]].concat())?
+            .unwrap_or_default();
+        // 续报与领奖交替出现。遇到上一次获奖或首次报名时，连续空奖计数结束。
+        Ok(choices.iter().rev().filter(|row| row.choice != "choice_ro3_ent1_4")
+            .take_while(|row| row.choice == "choice_ro3_ent1_9").count())
+    }
+
     /// Committed visits are deduplicated by node and scene: five choices in the
     /// same encounter are not five visits. Kept distinct from text-matcher hits.
     pub(in crate::rlv2) fn visited_scenes(
         state: &mut PlayerState, detail: &Record<'_>,
     ) -> RuleResult<BTreeMap<String, i64>> {
-        let steps = crate::ext::ext_read::<BTreeMap<String, Vec<SceneChoice>>>(state, &[ROOT, &["choice"]].concat())?
-            .unwrap_or_default();
+        let steps = scene_choices(state)?;
         let mut counts = BTreeMap::<String, i64>::new();
         for facts in steps.into_values() {
             let titles = facts.into_iter().filter_map(|row| {

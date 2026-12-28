@@ -216,6 +216,15 @@ impl BattleLedger {
     }
 }
 
+// 种子可携带服务端战斗记录。首次写入 WAL 前须确认它也能进入分区快照。
+pub fn validate_snapshot_extensions(value: &Value) -> Result<()> {
+    let domains = value.as_object().context("extensions must be an object")?;
+    if let Some(ledger) = domains.get("battle").filter(|value| !value.is_null()) {
+        BattleLedger::project(ledger.clone())?;
+    }
+    Ok(())
+}
+
 fn encode(name: &str, json: &[u8]) -> Result<Vec<u8>> {
     let kind = PartitionKind::for_name(name);
     let mut bytes = Vec::with_capacity(HEADER + json.len());

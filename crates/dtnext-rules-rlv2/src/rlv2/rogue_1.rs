@@ -61,7 +61,6 @@ pub(in crate::rlv2) mod battle_finish {
             if fx.hp_reward > 0 { r.hp_gain = fx.hp_reward; }
             r.capsule = fx.capsule;
             r.boxes = fx.boxes;
-            run_counter_add(p.state, &["enemyEscapes"], p.battle.outcome.leaked_enemies);
             Ok(())
         }
         fn after_verdict(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, _perfect: bool) -> RuleResult {
@@ -123,11 +122,6 @@ pub(in crate::rlv2) mod battle_finish {
             if p.result.capsule == 3 { bonuses.push(100); }
             let base = battle::base_rewards(b.stage, b.zone, b.kind, p.perfect).map(|(exp, _)| exp);
             Ok(Experience { base, bonuses })
-        }
-        fn record_gain(&self, p: &mut RewardPhase<'_, '_, '_>, _property: &Value, earn: &Value) -> RuleResult {
-            run_counter_add(p.state, &["hopeGained"], earn["populationMax"].i64_or_zero());
-            run_counter_add(p.state, &["phantomExp"], earn["exp"].i64_or_zero());
-            Ok(())
         }
         fn won(&self, p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Vec<Value>> {
             battle::battle_rewards(p)

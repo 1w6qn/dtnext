@@ -9,8 +9,8 @@ use super::{
     DORM_LOCK_ENABLED, DORM_MEASURE_SCOPE, DORM_SCOPE_FIX, DORM_SELF_COUNT_FIX,
     DORM_SINGLE_TEAM_GROUP,
 };
-use crate::building_skills::{buff_group_key, ActiveBuff};
-use crate::mood::{read_building_ap, MAX_AP};
+use crate::building_skills::{buff_group_key, ActiveBuff, Operator};
+use crate::mood::{parse_vup_values, read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::room::RoomSlot;
 use crate::skill_text::character_name;
 
@@ -76,34 +76,37 @@ struct RoomEffects {
 impl DormRecovery<'_> {
     fn room_bonuses(&mut self, state: &mut PlayerState, room: &RoomSlot) -> RuleResult<DormInfo> {
         let mut effects = self.collect_effects(state, room);
-        let (by_group, unfull) = self.room_groups(&effects, room.level);
-        let all_bonus: f64 = by_group
-            .values()
-            .copied()
-            .filter(|value| *value > f64::MIN)
-            .sum();
-        let team_bonus_of = self.team_bonuses(room, &effects.all_team_rates, &by_group);
-        let all_bonus = all_bonus + self.resource_bonus(room);
-        let individual_bonus_of = self.individual_bonuses(room, &effects.individuals, &by_group);
-        let shared_total = sum_by_group_max(&effects.shared);
-        let single_target = effects.single_target(state, &room.slot_id, self.lock_single)?;
-        let single_bonus = self.single_bonus(&mut effects, single_target);
-        let shared_per = if unfull > 0.0 {
-            shared_total / unfull
-        } else {
-            0.0
-        };
+        let unfull: Vec<_> = effects.aps.iter()
+            .filter(|(_, ap)| *ap < MAX_AP as f64)
+            .map(|(inst, _)| *inst)
+            .collect();
+        let all_bonus = self.room_bonus(&effects, room.level, unfull.len() as f64);
+        let shared = sum_by_group_max(&effects.shared);
+        let mut single_target = effects.single_target(
+            state, &room.slot_id, self.lock_single, effects.aps.len(),
+        )?;
+        let mut single_bonus = self.single_bonus(&mut effects, single_target);
+        let mut shared_per = 0.0;
+        // 小酌怡情只有一人受益时与单体恢复比较，多人时与各自的群体恢复比较。
+        if shared > 0.0 {
+            match unfull.as_slice() {
+                [] => {}
+                [inst] => {
+                    single_target = Some(*inst);
+                    single_bonus = single_bonus.max(shared);
+                }
+                members => shared_per = shared / members.len() as f64,
+            }
+        }
+        let individual_bonus_of = self.individual_bonuses(&effects, all_bonus, shared_per);
 
         Ok(DormInfo {
             all_bonus,
-            team_bonus_of,
             individual_bonus_of,
             single_bonus,
             single_target,
-            shared_per,
             self_of: effects.self_of,
             exclude_other: effects.exclude_other,
-            conditionals: effects.conditionals,
         })
     }
 
@@ -115,7 +118,7 @@ impl DormRecovery<'_> {
             let Some(buffs) = self.census.active.get(&inst) else {
                 continue;
             };
-            let split = split_dorm_buffs(
+            let mut split = split_dorm_buffs(
                 buffs,
                 self.scope_fix.then_some(self.package),
                 self.measure_scope,
@@ -128,18 +131,37 @@ impl DormRecovery<'_> {
                 effects.exclude_other.insert(inst);
                 continue;
             }
+            for entry in &mut split.all {
+                if entry.group == "dorm_rec_all&bd" {
+                    let extra = buffs.iter()
+                        .filter(|buff| buff_group_key(&buff.buff_id) == entry.group)
+                        .filter_map(|buff| dorm_resource_point_rate(&buff.description, self.resource_pool))
+                        .fold(0.0, f64::max);
+                    entry.value += extra;
+                }
+            }
+            // 净化呼吸与同一名干员的沉静心灵分属两个技能槽。
+            for condition in &mut split.conditionals {
+                if matches!(condition.kind, DormConditionKind::MoodAtMost { .. }) && condition.base == 0.0 {
+                    condition.base = split.all.iter().map(|entry| entry.value).fold(0.0, f64::max);
+                }
+            }
             effects.all.extend(split.all);
             effects.shared.extend(split.shared);
             effects.conditionals.extend(split.conditionals);
-            effects
-                .individuals
-                .extend(split.individuals.into_iter().map(|entry| (inst, entry)));
+            for mut entry in split.individuals {
+                if let DormIndividualTarget::Named { partner, .. } = &entry.target {
+                    let Some(base) = self.partner_recovery(room, partner) else { continue };
+                    entry.value += base;
+                }
+                effects.individuals.push((inst, entry));
+            }
             if !split.single.is_empty() {
                 effects.single.extend(split.single);
                 effects.single_owners.push(inst);
             }
             // 没有基建时钟时只采用描述里的第一个数值。
-            if self.census.highest_per_slot {
+            if self.census.elapsed_clock_active {
                 self.collect_team_rates(&mut effects, buffs);
             }
             let self_sum = sum_by_group_max(&split.self_only)
@@ -175,30 +197,13 @@ impl DormRecovery<'_> {
         }
     }
 
-    // 固定技能与条件技能同组时，按折算后的总值取最高。
-    fn room_groups(&mut self, effects: &RoomEffects, level: i64) -> (BTreeMap<String, f64>, f64) {
-        let mut best = BTreeMap::new();
-        let mut include = |group: &str, value: f64| {
-            let current = best.entry(group.to_owned()).or_insert(f64::MIN);
-            if value > *current {
-                *current = value;
-            }
-        };
-        for entry in &effects.all {
-            include(&entry.group, entry.value);
-        }
-        let unfull = effects
-            .aps
-            .iter()
-            .filter(|(_, ap)| *ap < MAX_AP as f64)
-            .count() as f64;
+    // 宿舍群体恢复按加成后的最终值取最高，不按技能编号分组叠加。
+    fn room_bonus(&mut self, effects: &RoomEffects, level: i64, unfull: f64) -> f64 {
+        let mut best = effects.all.iter().map(|entry| entry.value).fold(0.0, f64::max);
         for cond in &effects.conditionals {
-            include(
-                &cond.group,
-                cond.base + self.uniform_bonus(cond, level, unfull),
-            );
+            best = best.max(cond.base + self.uniform_bonus(cond, level, unfull));
         }
-        (best, unfull)
+        best
     }
 
     fn uniform_bonus(&mut self, cond: &DormConditional, level: i64, unfull: f64) -> f64 {
@@ -208,7 +213,14 @@ impl DormRecovery<'_> {
             DormConditionKind::PerLevel { per } => *per * level as f64,
             DormConditionKind::PerUnfull { per } => *per * unfull,
             DormConditionKind::RoomCount { room, per } => {
-                *per * census.room_counts.get(room).copied().unwrap_or(0) as f64
+                let count = if *room == "POWER" {
+                    crate::room_speed::power_room_count(
+                        census.slots, census.active, census.char_ids, self.package,
+                    )
+                } else {
+                    census.slots.iter().filter(|slot| slot.room_type == *room).count() as i64
+                };
+                *per * count as f64
             }
             DormConditionKind::RecruitSlots { per } => {
                 *per * self.extra_recruit_slots.max(0) as f64
@@ -241,88 +253,56 @@ impl DormRecovery<'_> {
         self.package.character(id)
     }
 
-    fn team_bonuses(
-        &self,
-        room: &RoomSlot,
-        rates: &[DormTeamRate],
-        by_group: &BTreeMap<String, f64>,
-    ) -> HashMap<i64, f64> {
-        let mut bonuses = HashMap::new();
-        let Some(&base) = by_group
-            .get(DORM_ALL_TEAM_GROUP)
-            .filter(|_| !rates.is_empty())
-        else {
-            return bonuses;
-        };
-        for &inst in &room.members {
-            let boosted = self.character(inst).and_then(|character| {
-                rates
-                    .iter()
-                    .filter(|rate| rate.matches(character))
-                    .map(|rate| rate.boosted)
-                    .reduce(f64::max)
-            });
-            if let Some(boosted) = boosted.filter(|&boosted| boosted > base) {
-                // 房间已计入同族基础档，只给目标补足到它的最高档。
-                bonuses.insert(inst, boosted - base);
-            }
-        }
-        bonuses
-    }
-
-    fn resource_bonus(&self, room: &RoomSlot) -> f64 {
-        let mut extra = 0.0_f64;
-        for inst in &room.members {
-            let Some(buffs) = self.census.active.get(inst) else {
-                continue;
-            };
-            for buff in buffs {
-                if let Some(rate) = dorm_resource_point_rate(&buff.description, self.resource_pool)
-                {
-                    extra = extra.max(rate);
-                }
-            }
-        }
-        extra
+    fn partner_recovery(&self, room: &RoomSlot, name: &str) -> Option<f64> {
+        let partner = room.members.iter().find(|inst| {
+            self.census.char_ids.get(*inst)
+                .and_then(|id| character_name(self.package, id)) == Some(name)
+        })?;
+        self.census.active.get(partner)?.iter()
+            .filter(|buff| buff.family().is("dorm_rec_all"))
+            .filter_map(|buff| parse_vup_values(&buff.description).first().copied())
+            .reduce(f64::max)
     }
 
     fn individual_bonuses(
         &self,
-        room: &RoomSlot,
-        entries: &[(i64, DormIndividualEntry)],
-        by_group: &BTreeMap<String, f64>,
+        effects: &RoomEffects,
+        all_bonus: f64,
+        shared_per: f64,
     ) -> HashMap<i64, f64> {
         let mut bonuses = HashMap::new();
-        if entries.is_empty() {
-            return bonuses;
-        }
-        for target in &room.members {
-            let target_name = self
-                .census
-                .char_ids
-                .get(target)
-                .and_then(|id| character_name(self.package, id));
-            let mut best = BTreeMap::<&str, f64>::new();
-            for (owner, entry) in entries {
-                let applies = match &entry.target {
-                    DormIndividualTarget::EveryoneExceptOwner => owner != target,
-                    DormIndividualTarget::Named(names) => target_name
-                        .is_some_and(|name| names.iter().any(|candidate| candidate == name)),
-                };
-                if applies {
-                    let value = best.entry(entry.group.as_str()).or_insert(entry.value);
-                    *value = value.max(entry.value);
+        for &(target, ap) in &effects.aps {
+            let mut best = all_bonus;
+            if ap < MAX_AP as f64 {
+                best = best.max(shared_per);
+            }
+            for cond in &effects.conditionals {
+                if let DormConditionKind::MoodAtMost { threshold_points, extra } = &cond.kind {
+                    if ap <= (threshold_points * MOOD_AP_PER_POINT) as f64 {
+                        best = best.max(cond.base + extra);
+                    }
                 }
             }
-            // 全员档已计入房间基值，同族定向档只补比基值高的部分。
-            let bonus = best
-                .into_iter()
-                .map(|(group, value)| {
-                    (value - by_group.get(group).copied().unwrap_or_default()).max(0.0)
-                })
-                .sum::<f64>();
-            if bonus != 0.0 {
-                bonuses.insert(*target, bonus);
+            if !effects.all_team_rates.is_empty() || !effects.individuals.is_empty() {
+                let Some(character) = self.character(target) else { continue };
+                for rate in &effects.all_team_rates {
+                    if rate.matches(character) {
+                        best = best.max(rate.boosted);
+                    }
+                }
+                for (owner, entry) in &effects.individuals {
+                    let applies = match &entry.target {
+                        DormIndividualTarget::EveryoneExceptOwner => *owner != target,
+                        DormIndividualTarget::Named { names, .. } => character.str("Name")
+                            .is_some_and(|name| names.iter().any(|candidate| candidate == name)),
+                    };
+                    if applies {
+                        best = best.max(entry.value);
+                    }
+                }
+            }
+            if best > all_bonus {
+                bonuses.insert(target, best - all_bonus);
             }
         }
         bonuses
@@ -358,16 +338,53 @@ impl DormRecovery<'_> {
     }
 }
 
+pub(crate) fn lock_dorm_on_entry(
+    state: &mut PlayerState,
+    package: &Package,
+    slot: &str,
+    order: &[i64],
+    retained: usize,
+) -> RuleResult {
+    if !super::dorm_lock_enabled(state) {
+        return Ok(());
+    }
+    let measure_scope = DORM_MEASURE_SCOPE.enabled(state);
+    let mut effects = RoomEffects::default();
+    for &inst in order {
+        let key = inst.to_string();
+        let Some(operator) = Operator::read(state, &key) else { continue };
+        let buffs = operator.buffs(package, "DORMITORY", false);
+        let split = split_dorm_buffs(&buffs, Some(package), measure_scope, false);
+        if !split.exclude_self.is_empty() {
+            effects.exclude_other.insert(inst);
+        } else if !split.single.is_empty() {
+            effects.single_owners.push(inst);
+        }
+        let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
+        effects.aps.push((inst, ap));
+    }
+    effects.single_target(state, slot, true, retained)?;
+    Ok(())
+}
+
 impl RoomEffects {
     fn single_target(
         &self,
         state: &mut PlayerState,
         slot: &str,
         lock_single: bool,
+        present: usize,
     ) -> RuleResult<Option<i64>> {
+        // 首名持有者进驻时，先从当时在场的人中选最低心情。若无人可选，锁定之后首位符合者。
+        let initial = self.aps.iter()
+            .position(|(inst, _)| self.single_owners.contains(inst))
+            .map_or(present, |index| present.max(index + 1));
         let mut target = None;
         let mut lowest_ap = f64::INFINITY;
-        for &(inst, ap) in &self.aps {
+        for (index, &(inst, ap)) in self.aps.iter().enumerate() {
+            if index >= initial && target.is_some() {
+                break;
+            }
             if self.single_owners.contains(&inst)
                 || ap >= MAX_AP as f64
                 || (lock_single && self.exclude_other.contains(&inst))

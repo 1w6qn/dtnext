@@ -129,13 +129,7 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
     let mut operators: Vec<_> = package.records(CHARACTER_TABLE, CHARACTERS).collect();
     operators.sort_by_key(|(id, _)| *id);
     for (char_id, record) in operators {
-        // character_table 也收录同名陷阱；只接受可获得且与说明星级一致的干员。
-        if !char_id.starts_with("char_") {
-            continue;
-        }
-        // 招募说明文本用的是客户端本地化名（中文），机器人/联动干员则是英文名；
-        // 因此同时接受 Name 与 Appellation 两种键。
-        if record.require_bool("IsNotObtainable")? {
+        if !record.is_obtainable_operator(char_id) {
             continue;
         }
         let rarity = some_or!(character_rarity(&record), continue);
@@ -354,14 +348,18 @@ impl<'a> RecruitSlot<'a> {
         self.0.get_i64("realFinishTs").unwrap_or(-1)
     }
 
+    fn is_finished(&self, now: i64) -> bool {
+        self.status() == Some(FINISHED)
+            || (self.status() == Some(RECRUITING) && (0..=now).contains(&self.finish_at()))
+    }
+
     fn finished_duration(&self, now: i64) -> RuleResult<i64> {
         let duration = self.0.get_i64("durationInSec").unwrap_or(-1);
-        let finish = self.finish_at();
         RuleError::reject_if(
-            self.0.get_i64("startTs").unwrap_or(-1) < 0 || duration < 0 || finish < 0,
+            self.0.get_i64("startTs").unwrap_or(-1) < 0 || duration < 0,
             "招募槽位为空或招募未开始",
         )?;
-        RuleError::reject_if(finish > now, "招募尚未完成（请等待或用加急许可加速）")?;
+        RuleError::reject_if(!self.is_finished(now), "招募尚未完成（请等待或用加急许可加速）")?;
         Ok(duration)
     }
 
@@ -396,7 +394,7 @@ fn complete_normal_slot(state: &mut PlayerState, slot_id: i64) -> RuleResult<boo
     if let Some(selection) = selection {
         let tags = RecruitSlot::read(state, slot_id).or_internal("招募槽位丢失")?.selected()
             .into_iter()
-            .map(|tag| json!({ "tagId": tag, "pick": i64::from(!selection.filter_tags.contains(&tag)) }))
+            .map(|tag| json!({ "tagId": tag, "pick": !selection.filter_tags.contains(&tag) }))
             .collect();
         changed |= state.set_value(&["recruit", "normal", "slots", &key, "selectTags"], Value::Array(tags))?;
     }
@@ -487,7 +485,7 @@ pub fn sync_normal_gacha(
     for key in state.object_keys(&["recruit", "normal", "slots"]).unwrap_or_default() {
         let Ok(id) = key.parse::<i64>() else { continue };
         let Some(slot) = RecruitSlot::read(state, id) else { continue };
-        if matches!(slot.status(), Some(RECRUITING | FINISHED)) && (0..=now).contains(&slot.finish_at()) {
+        if slot.is_finished(now) {
             changed |= complete_normal_slot(state, id)?;
         }
     }
@@ -502,14 +500,12 @@ pub fn cancel_normal_gacha(
     seed: u64,
 ) -> RuleResult<Vec<i64>> {
     let slot = RecruitSlot::require(state, slot_id, ACTIVE)?;
-    let finish_at = slot.finish_at();
-    let complete = slot.status() == Some(FINISHED);
-    RuleError::reject_if(!complete && (finish_at < 0 || now < 0), "招募槽位时间无效")?;
-    if complete || finish_at <= now {
+    if slot.is_finished(now) {
         let tags = slot.tags();
         complete_normal_slot(state, slot_id)?;
         return Ok(tags);
     }
+    RuleError::reject_if(slot.finish_at() < 0 || now < 0, "招募槽位时间无效")?;
     draw_empty_slot(state, package, slot_id, seed)
 }
 
@@ -635,7 +631,7 @@ pub fn normal_gacha(
     dtnext_rules_core::item::debit_gold(state, package, now, gold)?;
     let select: Vec<Value> = tag_list
         .iter()
-        .map(|tag| json!({ "tagId": tag, "pick": 0 }))
+        .map(|tag| json!({ "tagId": tag, "pick": false }))
         .collect();
     write_slot(state, slot_id, &tags, select, Some((now, duration)))?;
     crate::ext::ext_write(
@@ -659,14 +655,12 @@ pub fn boost_normal_gacha(
     slot_id: i64,
 ) -> RuleResult {
     let slot = RecruitSlot::require(state, slot_id, ACTIVE)?;
-    let finish_at = slot.finish_at();
-    RuleError::reject_if(finish_at < 0 || now < 0, "招募槽位为空或招募未开始")?;
     // 不要求客户端先调用 sync；已经自然完成或已加急的招募不能重复扣许可。
-    if finish_at <= now {
+    if slot.is_finished(now) {
         complete_normal_slot(state, slot_id)?;
         return Ok(());
     }
-    slot.check(&[RECRUITING])?;
+    RuleError::reject_if(slot.finish_at() < 0 || now < 0, "招募槽位为空或招募未开始")?;
     check_recruit_balance(state, "instantFinishTicket", 1, "加急许可")?;
     state.set_i64(&["recruit", "normal", "slots", &slot_id.to_string(), "realFinishTs"], now)?;
     complete_normal_slot(state, slot_id)?;

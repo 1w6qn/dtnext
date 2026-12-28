@@ -52,6 +52,10 @@ pub fn leaf_definition<'a>(package: &'a Package, id: &str, now: i64) -> RuleResu
 }
 
 pub fn item_definition<'a>(package: &'a Package, ty: &str, id: &str) -> Option<Record<'a>> {
+    if ty == "AUTOCHESS_SKIN" {
+        return package.root(crate::tables::ACTIVITY_TABLE)?
+            .table("AutoChessData")?.dict_record("SkinDataDict", id);
+    }
     let root = meta(package).ok()?;
     match ty {
         "HOME_THEME" => root

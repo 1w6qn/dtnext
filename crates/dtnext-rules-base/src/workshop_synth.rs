@@ -765,7 +765,7 @@ pub fn plan_workshop_synthesis(
     let working = workshop_char.as_ref().filter(|(_, _, ap)| *ap > 0.0);
     let can_bonus = working.is_some();
     let buffs = working.map_or_else(Vec::new, |(_, operator, _)| {
-        operator.buffs(package, WORKSHOP_ROOM, false, crate::accrue::building_clock(state).is_some())
+        operator.buffs(package, WORKSHOP_ROOM, false)
     });
     let prob_ctx = if can_bonus {
         workshop_prob_context(state, &catalog.names, Some(package))?

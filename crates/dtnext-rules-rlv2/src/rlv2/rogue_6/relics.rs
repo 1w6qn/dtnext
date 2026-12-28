@@ -293,8 +293,11 @@ pub(in crate::rlv2) fn apply_effect(
         }
         "immediate_zone_clear" => {
             if let Some(types) = effect.text("node") {
-                let zone = player["cursor"]["zone"].i64_or_zero().to_string();
-                if reveal_node_types(&mut current["map"]["zones"][zone], &types) {
+                let zone = player["cursor"]["zone"].i64_or_zero();
+                let revealed = reveal_node_types(&mut current["map"]["zones"][zone.to_string()], &types);
+                if revealed > 0 {
+                    scrap::on_nodes_revealed(current, revealed)?;
+                    super::bands::on_zone_revealed(state, pkg, current, player, zone, &current["map"])?;
                     state.save_part("map", &current["map"])?;
                 }
             }
@@ -304,8 +307,8 @@ pub(in crate::rlv2) fn apply_effect(
     Ok(pushes)
 }
 
-pub(in crate::rlv2) fn reveal_node_types(zone: &mut Value, types: &str) -> bool {
-    let mut changed = false;
+fn reveal_node_types(zone: &mut Value, types: &str) -> i64 {
+    let mut revealed = 0;
     if let Some(nodes) = zone["nodes"].as_object_mut() {
         for node in nodes.values_mut() {
             let matches = types.split(',').any(|kind| match kind {
@@ -315,11 +318,11 @@ pub(in crate::rlv2) fn reveal_node_types(zone: &mut Value, types: &str) -> bool 
             });
             if matches && node["visibility"].as_i64() != Some(0) {
                 node["visibility"] = json!(0);
-                changed = true;
+                revealed += 1;
             }
         }
     }
-    changed
+    revealed
 }
 
 pub(in crate::rlv2) fn mark_used(current: &mut Value, id: &str) {

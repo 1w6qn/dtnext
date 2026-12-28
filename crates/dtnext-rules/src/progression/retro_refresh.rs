@@ -1,10 +1,11 @@
-// 原生 supplement=true 表示本周已补充，不能再次领取。满仓时保留机会。
-
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_TABLE};
+use dtnext_rules_core::activity::{main_entry_cleared, retro, stage_state, MAIN_ENTRY};
+use dtnext_rules_core::stage::{prerequisites, FAIL_STATE, PASS_STATE};
+use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::{ObjectStamp, PartitionStamp};
 use std::sync::{Arc, Weak};
 use super::retro::RETRO_TRAIL_LIST;
+use std::collections::BTreeMap;
 
 const RETRO_TYPE: &str = "enum__Torappu_RetroType";
 const MAX_COIN: i64 = i32::MAX as i64;
@@ -124,12 +125,18 @@ fn stored_flag(value: Option<&Value>, label: &str) -> RuleResult<Option<bool>> {
         .transpose()
 }
 
-struct RetroActivities(Vec<Option<RetroActivity>>);
+struct RetroActivities(Vec<RetroActivity>);
+
+#[derive(Default)]
+struct Stages {
+    all: Vec<String>,
+    entries: Vec<String>,
+}
 
 struct RetroActivity {
     id: String,
     start: i64,
-    valid_kind: bool,
+    stages: Stages,
     trail: Option<(i64, Vec<String>)>,
 }
 
@@ -137,25 +144,36 @@ impl RetroActivities {
     fn load(pkg: &Package) -> RuleResult<Self> {
         let mut ids = pkg.keys(RETRO_TABLE, RETRO_ACT_LIST).or_internal("回溯内容缺少活动清单")?;
         ids.sort_unstable();
+        let mut by_archive: BTreeMap<&str, Stages> = BTreeMap::new();
+        let mut stages = pkg.keys(RETRO_TABLE, RETRO_STAGE_LIST).or_internal("回溯内容缺少关卡清单")?;
+        stages.sort_unstable();
+        for stage in stages {
+            let owner = retro::linked_archive(pkg, &stage).or_internal("回溯关卡缺少活动归属")?;
+            let row = pkg.retro_stage(&stage).or_internal("回溯关卡配置缺失")?;
+            let mut conditions = prerequisites(pkg, &row).or_internal("回溯关卡前置条件无效")?;
+            let group = by_archive.entry(owner).or_default();
+            if conditions.all(|(id, need)| id == MAIN_ENTRY && need <= PASS_STATE) {
+                group.entries.push(stage.clone());
+            }
+            group.all.push(stage);
+        }
         let mut activities = Vec::with_capacity(ids.len());
         for id in ids {
             if crate::mainss::is_permanent_block(pkg, &id) {
                 continue;
             }
-            let Some(act) = pkg.retro_activity(&id) else {
-                activities.push(None);
-                break;
-            };
+            let act = pkg.retro_activity(&id).or_internal("回溯活动记录损坏")?;
             let start = act.require_i64("StartTime")?;
             let kind = act.require_enum("Type", RETRO_TYPE)?;
-            let valid_kind = matches!(kind, "SIDESTORY" | "BRANCHLINE");
+            RuleError::internal_if(!matches!(kind, "SIDESTORY" | "BRANCHLINE"), "回溯内容包含未知活动类型")?;
             let trail_start = act.require_i64("TrailStartTime")?;
             let trail = if act.require_bool("HaveTrail")? && trail_start >= 0 {
                 Self::trail(pkg, &id, trail_start)
             } else {
                 None
             };
-            activities.push(Some(RetroActivity { id, start, valid_kind, trail }));
+            let stages = by_archive.remove(id.as_str()).or_internal("回溯活动缺少关联关卡")?;
+            activities.push(RetroActivity { id, start, stages, trail });
         }
         Ok(Self(activities))
     }
@@ -179,13 +197,14 @@ impl RetroActivities {
 }
 
 struct Plan {
-    next_open: Option<i64>,
+    next_check: i64,
     retro: Map<String, Value>,
     marker: Map<String, Value>,
     retro_changed: bool,
     original_marker: Option<Value>,
     outcome: RetroRefresh,
     opened_blocks: Vec<String>,
+    entry_stages: Vec<String>,
     constants: Constants,
 }
 
@@ -195,7 +214,7 @@ impl Plan {
     }
 
     fn changed(&self) -> bool {
-        self.retro_changed || self.marker_changed()
+        self.retro_changed || self.marker_changed() || !self.entry_stages.is_empty()
     }
 
     fn prepare(self, state: &PlayerState, pkg: &Package, now: i64) -> RuleResult<PlayerState> {
@@ -207,11 +226,39 @@ impl Plan {
         if marker_changed {
             prepared.set_value(&["dnExt", "retro"], Value::Object(self.marker))?;
         }
+        for stage in self.entry_stages {
+            prepared.seed_dungeon_stage(&stage)?;
+        }
         for id in self.opened_blocks {
             crate::act9d0::seed_retro_stages(&mut prepared, pkg, &id, now)?;
         }
         Ok(prepared)
     }
+}
+
+fn write_flag(object: &mut Map<String, Value>, key: &str, on: bool) -> bool {
+    let value = i64::from(on);
+    if object.get(key).and_then(Value::as_i64) == Some(value) {
+        return false;
+    }
+    object.insert(key.to_owned(), Value::from(value));
+    true
+}
+
+fn next_sync(now: i64) -> i64 {
+    dtnext_rules_core::reset::game_day_start_from_key(crate::reset::game_day_key(now) + 1)
+}
+
+fn future_period(state: &mut PlayerState, now: i64) -> bool {
+    state.get_i64(&["retro", "lst"]).is_some_and(|ts| ts > now)
+        || state.get_i64(&["dnExt", "retro", "refreshWeek"]).is_some_and(|wk| wk > crate::reset::game_week_key(now))
+}
+
+pub fn sync_status(state: &mut PlayerState, now: i64) -> RuleResult {
+    if future_period(state, now) { return Ok(()); }
+    state.set_i64(&["retro", "lst"], now)?;
+    state.set_i64(&["retro", "nst"], next_sync(now))?;
+    Ok(())
 }
 
 fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Plan> {
@@ -223,6 +270,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Pl
     let participated = state.get(&["dnExt", "act9d0", "participated"]);
     let mut marker = object(original_marker.clone(), "dnExt.retro")?;
 
+    let last_sync = retro.get("lst").and_then(Value::as_i64).filter(|&ts| ts > 0);
     let coin = stored_count(retro.get("coin"), "retro.coin")?;
     let supplement = stored_flag(retro.get("supplement"), "retro.supplement")?;
     let mut blocks = object(retro.get_mut("block").map(Value::take), "retro.block")?;
@@ -236,7 +284,8 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Pl
         .map(|value| {
             value.as_i64().or_internal("回溯周刷新锚非法")
         })
-        .transpose()?;
+        .transpose()?
+        .or_else(|| last_sync.map(crate::reset::game_week_key));
     RuleError::reject_if(stored_week.is_some_and(|stored| stored > current_week), "回溯刷新时间早于已记录的游戏周")?;
 
     let mut outcome = RetroRefresh {
@@ -245,18 +294,19 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Pl
         ..RetroRefresh::default()
     };
     let mut opened_blocks = Vec::new();
-    let mut next_open: Option<i64> = None;
-    let mut remember_open = |ts: i64| next_open = Some(next_open.map_or(ts, |old| old.min(ts)));
+    let mut entry_stages = Vec::new();
+    let entered = main_entry_cleared(state);
+    let mut next_check = next_sync(now);
+    let mut remember_open = |ts: i64| next_check = next_check.min(ts);
     let mut retro_changed = coin.is_none()
-        || supplement.is_none()
-        || (outcome.weekly_reset && retro.get("supplement") != Some(&Value::Bool(false)))
+        || retro.get("supplement").and_then(Value::as_i64).is_none()
+        || (outcome.weekly_reset && supplement == Some(true))
         || !retro.contains_key("block")
         || !retro.contains_key("trail")
         || !retro.contains_key("rewardPerm");
     let activities = pkg.cached_projection(|| RetroActivities::load(pkg));
     let RetroActivities(records) = activities.as_ref().as_ref().map_err(Clone::clone)?;
     for activity in records {
-        let activity = activity.as_ref().or_internal("回溯活动记录损坏")?;
         if activity.start < 0 {
             continue;
         }
@@ -264,24 +314,33 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Pl
             remember_open(activity.start);
             continue;
         }
-        RuleError::internal_if(!activity.valid_kind, "回溯内容包含未知活动类型")?;
         let id = &activity.id;
-        if !blocks.contains_key(id) {
-            blocks.insert(id.clone(), json!({"locked": true, "open": false}));
+        let missing = !blocks.contains_key(id);
+        let block = blocks.entry(id.clone()).or_insert_with(|| json!({}))
+            .as_object_mut().or_internal("回溯存档结构损坏：retro.block.<retroId>")?;
+        let was_open = stored_flag(block.get("open"), "retro.block.<retroId>.open")? == Some(true);
+        let was_locked = stored_flag(block.get("locked"), "retro.block.<retroId>.locked")?.unwrap_or(true);
+        let participated = participated.as_ref().and_then(|all| all.get(id)).and_then(Value::as_bool) == Some(true)
+            || (!was_open && was_locked && activity.stages.all.iter().any(|stage| stage_state(state, stage) >= FAIL_STATE));
+        let locked = was_locked && !participated;
+        if missing {
             outcome.added_blocks += 1;
-            retro_changed = true;
         }
-        if participated.as_ref()
-            .and_then(|value| value.get(id))
-            .and_then(Value::as_bool) == Some(true)
-        {
-            let block = blocks.get_mut(id).and_then(Value::as_object_mut)
-                .or_internal("回溯存档结构损坏：retro.block.<retroId>")?;
-            if stored_flag(block.get("open"), "retro.block.<retroId>.open")? != Some(true) {
-                block.insert("locked".into(), Value::Bool(false));
-                block.insert("open".into(), Value::Bool(true));
-                opened_blocks.push(id.clone());
-                retro_changed = true;
+        if !locked && (was_locked || !was_open) {
+            opened_blocks.push(id.clone());
+        }
+        retro_changed |= write_flag(block, "open", true);
+        retro_changed |= write_flag(block, "locked", locked);
+        // 入口条目随 1-10 开放，个人锁只控制开战与领奖。
+        if entered {
+            if let Some(end) = retro::edition_play_end(pkg, id, now) {
+                remember_open(end.saturating_add(1));
+            } else {
+                for stage in &activity.stages.entries {
+                    if !state.contains(&["dungeon", "stages", stage]) {
+                        entry_stages.push(stage.clone());
+                    }
+                }
             }
         }
         let (start, reward_ids) = some_or!(&activity.trail, continue);
@@ -297,10 +356,8 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Pl
         let rewards = trails.get_mut(id).and_then(Value::as_object_mut)
             .or_internal("回溯存档结构损坏：retro.trail.<retroId>")?;
         for reward in reward_ids {
-            if !rewards.contains_key(reward) {
-                rewards.insert(reward.clone(), Value::Bool(false));
-                retro_changed = true;
-            }
+            let claimed = stored_flag(rewards.get(reward), "retro.trail.<retroId>.<rewardId>")?.unwrap_or(false);
+            retro_changed |= write_flag(rewards, reward, claimed);
         }
     }
 
@@ -308,39 +365,30 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Pl
         "coin".to_string(),
         Value::from(coin.unwrap_or(constants.initial)),
     );
-    // 原生默认 false；初始库存与周机会分开，满仓时签到不会消费机会。
-    if supplement.is_none() || outcome.weekly_reset {
-        retro.insert("supplement".to_string(), Value::Bool(false));
-    }
+    write_flag(&mut retro, "supplement", supplement == Some(true) && !outcome.weekly_reset);
     retro.insert("block".to_string(), Value::Object(blocks));
     retro.insert("trail".to_string(), Value::Object(trails));
     retro
         .entry("rewardPerm".to_string())
         .or_insert_with(|| json!([]));
-    for (key, archived) in [("lst", "legacyLst"), ("nst", "legacyNst")] {
-        if let Some(value) = retro.remove(key) {
-            retro_changed = true;
-            match marker.get(archived) {
-                Some(existing) if existing != &value => {
-                    return Err(RuleError::internal("回溯历史扩展归档冲突"));
-                }
-                Some(_) => {}
-                None => {
-                    marker.insert(archived.to_string(), value);
-                }
-            }
-        }
+    if last_sync.is_none() || retro.get("nst").and_then(Value::as_i64).is_none_or(|ts| ts <= now) {
+        retro.insert("lst".into(), Value::from(now));
+        retro.insert("nst".into(), Value::from(next_sync(now)));
+        retro_changed = true;
     }
-    // 无锚旧档只绑定当前周，不能凭含义未证的 lst/nst 追溯补发。
+    if let Some(next) = retro.get("nst").and_then(Value::as_i64) {
+        next_check = next_check.min(next);
+    }
     marker.insert("refreshWeek".to_string(), Value::from(current_week));
     let mut plan = Plan {
-        next_open,
+        next_check,
         retro,
         marker,
         retro_changed,
         original_marker,
         outcome,
         opened_blocks,
+        entry_stages,
         constants,
     };
     plan.outcome.changed = plan.changed();
@@ -351,10 +399,11 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Pl
 pub struct CheckedRetro {
     package: Weak<Package>,
     retro: PartitionStamp,
+    stages: ObjectStamp,
     marker: ObjectStamp,
     participated: Option<ObjectStamp>,
     checked_at: i64,
-    next_open: Option<i64>,
+    next_check: i64,
 }
 
 pub fn prepare_refresh(
@@ -363,14 +412,16 @@ pub fn prepare_refresh(
     now: i64,
     checked: &mut Option<CheckedRetro>,
 ) -> RuleResult<Option<PlayerState>> {
+    if future_period(state, now) { return Ok(None); }
     let retro = state.partition_stamp("retro");
+    let stages = state.object_stamp(&["dungeon", "stages"]);
     let marker = state.object_stamp(&["dnExt", "retro"]);
     let participated = state.object_stamp(&["dnExt", "act9d0", "participated"]);
-    if let (Some(last), Some(retro), Some(marker)) = (checked.as_ref(), &retro, &marker) {
+    if let (Some(last), Some(retro), Some(stages), Some(marker)) = (checked.as_ref(), &retro, &stages, &marker) {
         if last.package.as_ptr() == Arc::as_ptr(pkg)
             && now >= last.checked_at
-            && last.next_open.is_none_or(|start| now < start)
-            && week(now)? == week(last.checked_at)?
+            && now < last.next_check
+            && last.stages.matches(stages)
             && last.retro.matches(retro)
             && last.marker.matches(marker)
             && match (&last.participated, &participated) {
@@ -383,7 +434,7 @@ pub fn prepare_refresh(
         }
     }
     let plan = build_plan(state, pkg, now)?;
-    let next_open = plan.next_open;
+    let next_check = plan.next_check;
     let mut prepared = if plan.outcome.changed {
         let seeds_stages = !plan.opened_blocks.is_empty();
         let candidate = plan.prepare(state, pkg, now)?;
@@ -397,21 +448,19 @@ pub fn prepare_refresh(
         None
     };
     // 补缺和周锚写入已满足本次计划。只记录候选态的标记，提交失败时旧态不能命中。
-    let (retro, marker, participated) = match &mut prepared {
-        Some(candidate) => (
-            candidate.partition_stamp("retro"),
-            candidate.object_stamp(&["dnExt", "retro"]),
-            candidate.object_stamp(&["dnExt", "act9d0", "participated"]),
-        ),
-        None => (retro, marker, participated),
-    };
-    *checked = retro.zip(marker).map(|(retro, marker)| CheckedRetro {
+    let after = prepared.as_mut().unwrap_or(state);
+    let retro = after.partition_stamp("retro");
+    let stages = after.object_stamp(&["dungeon", "stages"]);
+    let marker = after.object_stamp(&["dnExt", "retro"]);
+    let participated = after.object_stamp(&["dnExt", "act9d0", "participated"]);
+    *checked = retro.zip(stages).zip(marker).map(|((retro, stages), marker)| CheckedRetro {
         package: Arc::downgrade(pkg),
         retro,
+        stages,
         marker,
         participated,
         checked_at: now,
-        next_open,
+        next_check,
     });
     Ok(prepared)
 }
@@ -420,12 +469,20 @@ pub fn claim_on_checkin(state: &mut PlayerState, pkg: &Package, now: i64) -> Rul
     let mut plan = build_plan(state, pkg, now)?;
     let status = object(partition(state, "status")?, "status")?;
     let level = stored_count(status.get("level"), "status.level")?.unwrap_or(0);
-    let cap = plan.constants.cap(level);
+    // 曲谱随第十五章上线，此前各等级的自然储存上限均为 2，每周只补 1 个。
+    let before_storylines = pkg.activity_info("act2mainss")
+        .and_then(|row| row.i64("StartTime"))
+        .is_some_and(|start| now < start);
+    let (cap, per_week) = if before_storylines {
+        (2, 1)
+    } else {
+        (plan.constants.cap(level), plan.constants.per_week)
+    };
     let coin = stored_count(plan.retro.get("coin"), "retro.coin")?.expect("initialized coin");
     let supplement =
         stored_flag(plan.retro.get("supplement"), "retro.supplement")?.expect("initialized supplement");
     let granted = if !supplement && coin < cap {
-        plan.constants.per_week.min(cap - coin)
+        per_week.min(cap - coin)
     } else {
         0
     };
@@ -433,7 +490,7 @@ pub fn claim_on_checkin(state: &mut PlayerState, pkg: &Package, now: i64) -> Rul
         plan.retro_changed = true;
         plan.retro
             .insert("coin".to_string(), Value::from(coin + granted));
-        plan.retro.insert("supplement".to_string(), Value::Bool(true));
+        write_flag(&mut plan.retro, "supplement", true);
         plan.marker.insert("lastClaimTs".to_string(), Value::from(now));
     }
     let changed = plan.changed();

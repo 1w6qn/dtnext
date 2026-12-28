@@ -5,7 +5,8 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rand::{rngs::OsRng, seq::SliceRandom, RngCore};
+use rand::seq::{IteratorRandom, SliceRandom};
+use rand::{rngs::OsRng, RngCore};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -350,7 +351,7 @@ pub(super) struct Room {
     pub matching: bool,
     pub mentor: i64,
     pub mentor_uid: String,
-    pub stages: BTreeMap<String, Vec<String>>,
+    stages: BTreeMap<String, Vec<String>>,
     owner_stages: BTreeMap<String, Vec<String>>,
     pub mode: String,
     pub stage: String,
@@ -359,7 +360,7 @@ pub(super) struct Room {
     pub reverse: bool,
     pub phase: i8,
     pub deadline: i64,
-    pub created: Instant,
+    created: Instant,
     pub members: BTreeMap<String, Member>,
     pub scenes: Vec<Scene>,
     pub turn: Option<String>,
@@ -456,8 +457,12 @@ impl Room {
         self.activity == multiplay_verify2::ID
     }
 
-    pub fn set_random_difficulty(&mut self) {
-        self.random_stage = random_difficulty(&self.members[&self.owner].profile, &self.mode);
+    pub fn queue_expired(&self) -> bool {
+        self.matching && self.members.len() == 1 && self.created.elapsed() >= MATCH_TIMEOUT
+    }
+
+    fn private_room_expired(&self) -> bool {
+        !self.matching && self.phase < IN_BATTLE && self.created.elapsed() >= ROOM_DURATION
     }
 
     pub fn restrict_stages(&mut self, partner_stages: &BTreeMap<String, Vec<String>>) -> bool {
@@ -477,13 +482,24 @@ impl Room {
         let Some((mode, stages)) = shared.first_key_value() else {
             return false;
         };
-        if !shared
+        let selection = if self.matching {
+            shared.iter()
+                .flat_map(|(mode, stages)| stages.iter().map(move |stage| (mode, stage)))
+                .choose(&mut OsRng)
+        } else if !shared
             .get(&self.mode)
             .is_some_and(|pool| pool.contains(&self.stage))
         {
+            Some((mode, &stages[0]))
+        } else {
+            None
+        };
+        if let Some((mode, stage)) = selection {
             self.mode.clone_from(mode);
-            self.stage.clone_from(&stages[0]);
-            self.random_stage = random_difficulty(&self.members[&self.owner].profile, mode);
+            self.stage.clone_from(stage);
+            let owner = self.members.get_mut(&self.owner).expect("room owner");
+            self.random_stage = random_difficulty(&owner.profile, mode);
+            owner.load(mode);
         }
         self.stages = shared;
         true
@@ -532,8 +548,7 @@ impl Room {
         member.seat = Some(seat);
         self.last_presence = Instant::now();
         if self.deadline == 0 {
-            self.deadline =
-                now + ROOM_DURATION.as_secs() as i64 - self.created.elapsed().as_secs() as i64;
+            self.deadline = now + self.remaining_seconds();
         }
         if self.matching && self.phase == PREPARE && self.both_online() {
             self.start_show(now);
@@ -567,13 +582,7 @@ impl Room {
 
     fn start_show(&mut self, now: i64) {
         self.phase = SHOW;
-        if self.matching {
-            let deadline = *self
-                .preparation
-                .get_or_insert_with(|| Instant::now() + MATCH_PREPARATION);
-            self.deadline =
-                now + deadline.saturating_duration_since(Instant::now()).as_secs() as i64;
-        }
+        self.deadline = now + self.remaining_seconds();
         for member in self.members.values_mut() {
             member.load(&self.mode);
             member.state = 2;
@@ -675,15 +684,7 @@ impl Room {
         self.turn = None;
         self.pick_deadline = None;
         self.pick_end = 0;
-        self.deadline = if let Some(preparation) = self.preparation {
-            now + preparation
-                .saturating_duration_since(Instant::now())
-                .as_secs() as i64
-        } else {
-            now + ROOM_DURATION
-                .saturating_sub(self.created.elapsed())
-                .as_secs() as i64
-        };
+        self.deadline = now + self.remaining_seconds();
         let verify2 = self.verify2();
         let mut players = self.members.values_mut();
         let (Some(a), Some(b)) = (players.next(), players.next()) else {
@@ -817,6 +818,10 @@ impl Room {
         if !member.seat.as_ref().is_some_and(|seat| seat.id == id) {
             return Err(wire::invalid());
         }
+        if self.private_room_expired() {
+            self.expire_room();
+            return Ok(());
+        }
         let is_owner = self.owner == uid;
         match msg {
             Message::Leave => {
@@ -896,7 +901,7 @@ impl Room {
                 }
             }
             Message::ChooseStage(random, stage)
-                if self.phase == PREPARE && is_owner && (0..=3).contains(&random) =>
+                if self.phase == PREPARE && !self.matching && is_owner && (0..=3).contains(&random) =>
             {
                 if self.choose_stage(random, &stage).is_some() {
                     let mut out = Writer::new();
@@ -907,7 +912,7 @@ impl Room {
                 }
             }
             Message::ChoosePos(position)
-                if self.phase == PREPARE && is_owner && (0..=2).contains(&position) =>
+                if self.phase == PREPARE && !self.matching && is_owner && (0..=2).contains(&position) =>
             {
                 self.position = position;
                 let side = if position == 0 {
@@ -1023,7 +1028,7 @@ impl Room {
                 self.expire_room();
             } else {
                 self.phase = PREPARE;
-                self.deadline = now + ROOM_DURATION.saturating_sub(self.created.elapsed()).as_secs() as i64;
+                self.deadline = now + self.remaining_seconds();
                 for member in self.members.values_mut() {
                     member.load(&self.mode);
                     member.state = 0;
@@ -1061,10 +1066,7 @@ impl Room {
             if self.phase != IN_BATTLE {
                 self.expire_room();
             }
-        } else if !self.matching
-            && self.phase < IN_BATTLE
-            && self.created.elapsed() >= ROOM_DURATION
-        {
+        } else if self.private_room_expired() {
             self.expire_room();
         }
     }
@@ -1083,17 +1085,15 @@ impl Room {
         }
         let idle_limit = if self.verify2() && !self.matching { ROOM_DURATION } else { IDLE_TIMEOUT };
         !self.members.is_empty()
-            && !((self.matching
-                && self.members.len() == 1
-                && self.created.elapsed() >= MATCH_TIMEOUT)
+            && !(self.queue_expired()
                 || (self.members.values().all(|member| member.seat.is_none())
                     && self.last_presence.elapsed() >= idle_limit)
                 || (self.phase == END && self.last_presence.elapsed() >= IDLE_TIMEOUT))
     }
 
-    pub fn remaining(&self) -> Option<Duration> {
+    pub fn remaining_seconds(&self) -> i64 {
         if self.matching && self.members.len() < 2 {
-            return None;
+            return 0;
         }
         let remaining = if let Some(scene) = self.active_scene() {
             scene.remaining()
@@ -1104,6 +1104,6 @@ impl Room {
         } else {
             ROOM_DURATION.saturating_sub(self.created.elapsed())
         };
-        (!remaining.is_zero()).then_some(remaining)
+        remaining.as_secs() as i64 + i64::from(remaining.subsec_nanos() != 0)
     }
 }

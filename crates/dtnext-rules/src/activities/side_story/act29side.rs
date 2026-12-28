@@ -587,6 +587,7 @@ pub(crate) mod mission_rules {
         stage: &str,
         rank: i64,
         extra_info: &Value,
+        runs: i64,
     ) -> RuleResult {
         if !rank_passed(rank) || !unlocked(state) {
             return Ok(());
@@ -594,7 +595,7 @@ pub(crate) mod mission_rules {
         let id = some_or!(active_id(pkg, started_at), return Ok(()));
         for meta in &unlocked_missions(state, pkg, id) {
             if meta.count_end_ts < 0 || started_at <= meta.count_end_ts {
-                update(state, pkg, meta, Some((stage, rank, extra_info)))?;
+                update(state, pkg, meta, Some((stage, rank, runs, extra_info)))?;
             }
         }
         Ok(())
@@ -604,7 +605,7 @@ pub(crate) mod mission_rules {
         state: &mut PlayerState,
         pkg: &Package,
         meta: &MissionDef,
-        battle: Option<(&str, i64, &Value)>,
+        battle: Option<(&str, i64, i64, &Value)>,
     ) -> RuleResult<bool> {
         if !mission_active(state, pkg, meta) {
             return Ok(false);
@@ -617,12 +618,12 @@ pub(crate) mod mission_rules {
                 saved.max(daily_completed(state, &meta.mission_group)),
             ),
             ("CompleteAnyStage" | "CompleteStageAct", _) => {
-                let clear = battle.map(|(stage, rank, _)| (stage, rank));
-                let value = some_or!(EditionClears::RankOnce.progress(state, meta, saved, clear), return Ok(false));
+                let clear = battle.map(|(stage, rank, runs, _)| (stage, rank, runs));
+                let value = some_or!(edition_progress(state, meta, saved, clear), return Ok(false));
                 (target_of(meta), value)
             }
             ("CompleteStageCondition", "8" | "10" | "11") => {
-                let reached = battle.is_some_and(|(stage, rank, info)| {
+                let reached = battle.is_some_and(|(stage, rank, _, info)| {
                     stage_records::battle_threshold(meta, stage, rank, info, &Value::Null)
                 });
                 (1, saved.max(i64::from(reached)))
@@ -632,6 +633,6 @@ pub(crate) mod mission_rules {
         if target <= 0 {
             return Ok(false);
         }
-        write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
+        set_node(state, meta, MISSION_STATE_ACTIVE, target, value)
     }
 }

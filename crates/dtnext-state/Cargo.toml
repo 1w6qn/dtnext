@@ -9,4 +9,4 @@ dtnext-json.workspace = true
 anyhow.workspace = true
 lz4_flex.workspace = true
 memchr = "2"
-serde_json = { workspace = true, features = ["preserve_order"] }
+serde_json = { workspace = true, features = ["preserve_order", "float_roundtrip"] }

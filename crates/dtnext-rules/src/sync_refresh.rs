@@ -1,5 +1,3 @@
-// 仅由时间触发的变化最多延迟 GATE_TTL_SECS 秒。
-
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::medal::MedalRefresh;
 use dtnext_state::{ClientStamp, ObjectStamp, PartitionStamp};
@@ -12,8 +10,6 @@ use crate::medal_progress::{refresh_sync_medals, SyncMedals};
 use crate::mission;
 use crate::{recal_rune, tower, RecalRuneTables};
 
-const GATE_TTL_SECS: i64 = 60;
-
 #[derive(Debug, Clone, Default)]
 pub struct SyncRefresh {
     pub medals: MedalRefresh,
@@ -24,6 +20,7 @@ pub struct SyncRefresh {
 pub struct SyncCache {
     recal: Option<Arc<PeriodCheck<RecalRuneTables>>>,
     tower: Option<Arc<PeriodCheck<Package>>>,
+    consumables: Option<Arc<PeriodCheck<Package>>>,
     rogue_6: Option<Arc<CheckedRogue6>>,
     rogue_4: Option<Arc<CheckedRogue4>>,
     medals: SyncMedals,
@@ -73,6 +70,25 @@ struct RosterMissions {
 }
 
 impl SyncCache {
+    pub fn expiring_items(
+        &mut self, state: &mut PlayerState, package: &Arc<Package>, now: i64,
+    ) -> RuleResult<Option<crate::item::ExpiredConsumables>> {
+        if self.consumables.as_ref().is_some_and(|check| check.matches(state, "consumable", package, now)) {
+            return Ok(None);
+        }
+        let (due, next) = crate::item::ExpiredConsumables::scan(state, package, now)?;
+        if due.is_none() {
+            self.consumables = PeriodCheck::capture(state, "consumable", package, now..next);
+        }
+        Ok(due)
+    }
+
+    pub fn refresh_medals(
+        &mut self, state: &mut PlayerState, pkg: &Package, now: i64,
+    ) -> RuleResult<MedalRefresh> {
+        refresh_sync_medals(state, pkg, now, &mut self.medals)
+    }
+
     pub fn refresh_deepsea(
         &mut self,
         state: &mut PlayerState,
@@ -139,6 +155,24 @@ impl SyncCache {
     }
 }
 
+fn refresh_login_rewards(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
+    crate::checkin::refresh_daily(state, package, now)?;
+    crate::open_server::refresh_daily(state, package, now)?;
+    crate::open_server::v3::refresh_daily(state, package, now)
+}
+
+/// 回归判定后才推进在线时间。在线跨日时任务已先推进 lastRefreshTs，签到也须随本次增量更新。
+pub fn refresh_status(state: &mut PlayerState, package: Option<&Package>, now: i64) -> RuleResult {
+    if let Some(package) = package {
+        refresh_login_rewards(state, package, now)?;
+    }
+    let path = &["status", "lastOnlineTs"];
+    if state.get_i64(path).is_none_or(|last| last < now) {
+        state.set_i64(path, now)?;
+    }
+    Ok(())
+}
+
 pub fn refresh_sync(
     state: &mut PlayerState,
     pkg: &Arc<Package>,
@@ -148,9 +182,7 @@ pub fn refresh_sync(
     crate::progression::favor::reconcile_import(state, pkg)?;
     crate::rlv2::expire_preset(state, pkg, now)?;
     crate::char_rotation::initialize_preset(state, pkg)?;
-    crate::checkin::refresh_daily(state, pkg, now)?;
-    crate::open_server::refresh_daily(state, pkg, now)?;
-    crate::open_server::v3::refresh_daily(state, pkg, now)?;
+    refresh_login_rewards(state, pkg, now)?;
     crate::campaign::refresh(state, pkg, now)?;
     if cache
         .gate
@@ -162,12 +194,14 @@ pub fn refresh_sync(
             skipped: true,
         });
     }
+    crate::rlv2::sync_private_records(state)?;
     crate::rlv2::sync_rogue_6(state, pkg, now, &mut cache.rogue_6)?;
     crate::rlv2::sync_rogue_5(state, pkg, now)?;
     crate::rlv2::sync_rogue_4(state, pkg, now, &mut cache.rogue_4)?;
     crate::rlv2::sync_rogue_3(state, pkg, now)?;
+    crate::rlv2::sync_collections(state, pkg, now)?;
     cache.refresh_missions(state, pkg, now)?;
-    let medals = refresh_sync_medals(state, pkg, now, &mut cache.medals)?;
+    let medals = cache.refresh_medals(state, pkg, now)?;
     // The refresh gate is a resident-only proof, not player progress. Publishing
     // it through the staged SyncCache avoids manufacturing a hidden WAL mutation
     // when the full refresh did not change any business state.
@@ -178,15 +212,13 @@ pub fn refresh_sync(
     })
 }
 
-/// 同一份已检查业务态、内容包与有效时间窗口才能复用。老档的 refreshGate
-/// 原样保留，但不再信任跨进程无意义的旧版本号。
+/// 活动整分开放，勋章有自然日门槛，刷新结果只在检查当分钟内复用。
 struct RefreshGate {
     package: Weak<Package>,
     client: ClientStamp,
     extension: Option<PartitionStamp>,
     version: u64,
     checked_at: i64,
-    game_day: i64,
 }
 
 impl RefreshGate {
@@ -197,7 +229,6 @@ impl RefreshGate {
             extension: state.partition_stamp(dtnext_state::EXT_PARTITION),
             version: state.version(),
             checked_at: now,
-            game_day: crate::reset::game_day_key(now),
         }
     }
 
@@ -205,10 +236,8 @@ impl RefreshGate {
         self.version == state.version()
             && self.package.as_ptr() == Arc::as_ptr(package)
             && self.client.matches(state)
-            && self.game_day == crate::reset::game_day_key(now)
-            && now
-                .checked_sub(self.checked_at)
-                .is_some_and(|elapsed| (0..=GATE_TTL_SECS).contains(&elapsed))
+            && now >= self.checked_at
+            && now.div_euclid(60) == self.checked_at.div_euclid(60)
             && match (
                 &self.extension,
                 state.partition_stamp(dtnext_state::EXT_PARTITION),

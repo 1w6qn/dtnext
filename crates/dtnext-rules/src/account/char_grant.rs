@@ -12,7 +12,29 @@ const LGG_VOUCHER_ID: &str = "4005";
 const LGG_VOUCHER_TYPE: &str = "LGG_SHD";
 const CLASSIC_TICKET_ID: &str = "classic_normal_ticket";
 const CLASSIC_TICKET_TYPE: &str = "CLASSIC_SHD";
-const DEFAULT_VOICE_LAN: &str = "CN_MANDARIN";
+
+// 首次获取按渠道分别计算，只有标准渠道的五星和六星在第七次起提高凭证数量。
+fn recruitment_certificate(classic: bool, rarity: i64, copies: i64) -> (&'static str, i64, &'static str) {
+    if classic {
+        let count = match rarity {
+            _ if copies == 1 => 10,
+            5 => 100,
+            4 => 50,
+            3 => 5,
+            2 => 1,
+            _ => 0,
+        };
+        return (CLASSIC_TICKET_ID, count, CLASSIC_TICKET_TYPE);
+    }
+    match rarity {
+        _ if copies == 1 => (HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE),
+        5 => (HGG_VOUCHER_ID, if copies > 6 { 15 } else { 10 }, HGG_VOUCHER_TYPE),
+        4 => (HGG_VOUCHER_ID, if copies > 6 { 8 } else { 5 }, HGG_VOUCHER_TYPE),
+        3 => (LGG_VOUCHER_ID, 30, LGG_VOUCHER_TYPE),
+        2 => (LGG_VOUCHER_ID, 5, LGG_VOUCHER_TYPE),
+        _ => (LGG_VOUCHER_ID, 1, LGG_VOUCHER_TYPE),
+    }
+}
 
 /// 入职补偿只包含信物和凭证，直接写入背包或钱包，避免再次分派干员奖励。
 fn credit_compensation(
@@ -43,6 +65,8 @@ fn create_char(
     char_id: &str,
 ) -> RuleResult<bool> {
     let key = char_key(char_inst_id);
+    let preferred = state.get_str(&["status", "globalVoiceLan"]);
+    let voice = crate::home::initial_voice_language(package, char_id, preferred.as_deref())?;
     let mut changed = false;
     changed |= state.set_i64(&["troop", "chars", key.as_str(), "instId"], char_inst_id)?;
     changed |= set_char_value(
@@ -69,26 +93,12 @@ fn create_char(
         "skin",
         Value::String(format!("{char_id}#1")),
     )?;
-    changed |= set_char_value(
-        state,
-        char_inst_id,
-        "voiceLan",
-        Value::String(DEFAULT_VOICE_LAN.to_string()),
-    )?;
+    changed |= set_char_value(state, char_inst_id, "voiceLan", Value::String(voice))?;
     changed |= set_char_value(state, char_inst_id, "skills", Value::Array(Vec::new()))?;
-    let infos = char_equips(package, char_id);
-    let mut equip = serde_json::Map::new();
-    for info in &infos {
-        equip.insert(
-            info.id.clone(),
-            json!({ "hide": 1, "locked": 1, "level": 1 }),
-        );
-    }
-    changed |= set_char_value(state, char_inst_id, "equip", Value::Object(equip))?;
     changed |= set_char_value(state, char_inst_id, "currentEquip", Value::Null)?;
     changed |= reconcile_skills(state, package, char_inst_id, char_id)?;
-    changed |= reconcile_equips(state, char_inst_id, char_id, &infos)?;
-    dtnext_rules_core::favor::seed_acquired(state, package, char_id)?;
+    changed |= reconcile_equips(state, char_inst_id, char_id, &char_equips(package, char_id))?;
+    dtnext_rules_core::favor::seed_acquired(state, package, &key, char_id)?;
     Ok(changed)
 }
 
@@ -208,7 +218,7 @@ pub(crate) fn grant_char_by_pool(
     let is_new = !state.contains(&["dexNav", "character", char_id]);
     let mut items: Vec<RewardBundle> = Vec::new();
 
-    let char_inst_id = if is_new {
+    let (char_inst_id, copies) = if is_new {
         let inst_id = state
             .get_i64(&["troop", "curCharInstId"])
             .unwrap_or(1)
@@ -221,18 +231,7 @@ pub(crate) fn grant_char_by_pool(
         create_char(state, package, now, inst_id, char_id)?;
         crate::progression::account::char_created(state, package, now, char_id)?;
         state.set_i64(&["troop", "curCharInstId"], inst_id + 1)?;
-        if classic {
-            credit_compensation(
-                state,
-                &mut items,
-                CLASSIC_TICKET_ID,
-                10,
-                CLASSIC_TICKET_TYPE,
-            )?;
-        } else {
-            credit_compensation(state, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE)?;
-        }
-        inst_id
+        (inst_id, 1)
     } else {
         let inst_id = resolve_inst_id(state, char_id, dex_inst)?;
         let count = state.get_i64_or_zero(&["dexNav", "character", char_id, "count"]) + 1;
@@ -255,54 +254,14 @@ pub(crate) fn grant_char_by_pool(
             let ty = item_type_name(package, potent_item).or_internal("干员信物类型无效")?;
             credit_compensation(state, &mut items, potent_item, 1, &ty)?;
         }
-        if classic {
-            let tickets = match rarity {
-                _ if classic_count == 1 => 10,
-                5 => 100,
-                4 => 50,
-                3 => 5,
-                2 => 1,
-                _ => 0,
-            };
-            credit_compensation(
-                state,
-                &mut items,
-                CLASSIC_TICKET_ID,
-                tickets,
-                CLASSIC_TICKET_TYPE,
-            )?;
-        } else {
-            // 标准与中坚获取次数分开计算，即使已经入职也可能是本渠道首次获得。
-            let copies = count.saturating_sub(classic_count);
-            let mul = if copies > 6 { 1.5_f64 } else { 1.0_f64 };
-            match rarity {
-                _ if copies == 1 => {
-                    credit_compensation(state, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE)?
-                }
-                5 => credit_compensation(
-                    state,
-                    &mut items,
-                    HGG_VOUCHER_ID,
-                    (10.0 * mul).ceil() as i64,
-                    HGG_VOUCHER_TYPE,
-                )?,
-                4 => credit_compensation(
-                    state,
-                    &mut items,
-                    HGG_VOUCHER_ID,
-                    (5.0 * mul).ceil() as i64,
-                    HGG_VOUCHER_TYPE,
-                )?,
-                3 => credit_compensation(state, &mut items, LGG_VOUCHER_ID, 30, LGG_VOUCHER_TYPE)?,
-                2 => credit_compensation(state, &mut items, LGG_VOUCHER_ID, 5, LGG_VOUCHER_TYPE)?,
-                _ => credit_compensation(state, &mut items, LGG_VOUCHER_ID, 1, LGG_VOUCHER_TYPE)?,
-            }
-        }
-        inst_id
+        let copies = if classic { classic_count } else { count.saturating_sub(classic_count) };
+        (inst_id, copies)
     };
 
+    let (id, count, ty) = recruitment_certificate(classic, rarity, copies);
+    credit_compensation(state, &mut items, id, count, ty)?;
     if is_new {
-        crate::mission_progress::on_gain_team_char(state, package, char_id)?;
+        crate::mission_progress::on_gain_team_char(state, package)?;
     }
     state.record_rule(if is_new { "首次获得干员并建立档案" } else { "重复获得干员，按来源结算补偿" });
     state.record_grant(char_id, "CHAR", 1);

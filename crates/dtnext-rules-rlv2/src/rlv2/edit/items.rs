@@ -24,7 +24,7 @@ pub(super) fn catalog(pkg: &Package, theme: &str) -> Value {
             }
         }
         if let Some(coins) = pkg.rogue_module(theme).and_then(|m| m.table("Copper")) {
-            for (id, _) in dtnext_data::record::key_values(coins.list("CopperData")) {
+            for id in rogue_5_copper::collectable_ids(&coins) {
                 let name = detail.dict_record("Items", id).and_then(|item| item.nonempty_str("Name"));
                 result["copper"][id] = json!(name.unwrap_or(id));
             }
@@ -122,6 +122,7 @@ pub(super) fn apply(state: &mut PlayerState, pkg: &Package, now: i64, action: &V
         let coin = pkg
             .rogue_module(&theme)
             .and_then(|m| m.table("Copper"))
+            .filter(|m| rogue_5_copper::collectable_ids(m).contains(id))
             .and_then(|m| m.dict_record("CopperData", id))
             .or_bad_request("当前主题没有该通宝")?;
         let old = current["module"]["copper"]["bag"].get(slot).or_bad_request("请选择钱袋中的通宝")?;

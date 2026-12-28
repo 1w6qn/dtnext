@@ -93,15 +93,14 @@ pub struct VoucherTable {
 impl VoucherTable {
     pub fn native_shop_choices(bytes: &[u8]) -> RuleResult<Self> {
         let mut out = Self::from_json(bytes)?;
-        out.map.retain(|id, voucher| {
-            matches!(id.as_str(), "voucher_recruitR3_1" | "voucher_recruitR4_1")
-                || (voucher.voucher_type == "CHAR_VOUCHER"
-                    && voucher.pick_num == 1
-                    && !voucher.items.is_empty()
-                    && voucher.items.iter().all(|item| item.item_type == "CHAR")
-                    && voucher
-                        .valid_time
-                        .is_none_or(|(start, end)| start > 0 && end > start))
+        out.map.retain(|_, voucher| {
+            voucher.voucher_type == "CHAR_VOUCHER"
+                && voucher.pick_num == 1
+                && !voucher.items.is_empty()
+                && voucher.items.iter().all(|item| item.item_type == "CHAR")
+                && voucher.valid_time.is_none_or(|(start, end)| {
+                    (start, end) == (-1, -1) || start > 0 && end > start
+                })
         });
         out.raw.retain(|id, _| out.map.contains_key(id));
         Ok(out)
@@ -195,7 +194,7 @@ pub fn voucher_seed(uid: &str, seq: u64, now: i64, item_id: &str, count: i64) ->
 }
 
 /// 单次请求的资源上限，不推断游戏经济规则；库存检查发生在分配抽样数组之前。
-const MAX_VOUCHER_BATCH: i64 = 10_000;
+const MAX_VOUCHER_BATCH: i64 = MAX_CHAR_GRANTS_PER_BUNDLE;
 
 pub(super) fn explicit_window(raw: &Value) -> Option<(i64, i64)> {
     let (s, e) = (raw.field_i64("startTs")?, raw.field_i64("endTs")?);
@@ -292,7 +291,7 @@ fn named_char_choices(package: &Package, description: &str) -> Option<Option<Vec
         let by_name = package.cached_projection(|| {
             let mut map = HashMap::new();
             for (id, record) in package.records(CHARACTER_TABLE, CHARS_CONTAINER) {
-                if !id.starts_with("char_") || record.bool("IsNotObtainable") == Some(true) {
+                if !record.is_obtainable_operator(id) {
                     continue;
                 }
                 let Some(name) = record.nonempty_str("Name") else {
@@ -316,12 +315,13 @@ fn named_char_choices(package: &Package, description: &str) -> Option<Option<Vec
 
 pub(crate) fn supply_choice_unit(id: &str, ty: &str) -> Option<i64> {
     match (ty, id) {
-        ("OPTIONAL_VOUCHER_PICK", "voucher_chipPackage") => Some(1),
+        ("OPTIONAL_VOUCHER_PICK", "voucher_chip" | "voucher_chipPack" | "voucher_chipPackage") => Some(1),
         ("OPTIONAL_VOUCHER_PICK", "voucher_5chipPackage") => Some(5),
         (
             "MATERIAL_ISSUE_VOUCHER",
             "premium_material_issue_voucher"
             | "advanced_material_issue_voucher"
+            | "precious_material_voucher_perm"
             | "premium_material_voucher_perm"
             | "advanced_material_voucher_perm",
         ) => Some(1),
@@ -379,11 +379,12 @@ fn pick_info(
                 .map(|info| info.extra.clone())
                 .unwrap_or_else(|| json!({})),
             items,
-            // These supply items have no global redemption deadline. For an old monthly edition
-            // stock_instance still enforces the expiry of that particular issued instance.
-            valid_time: linked
-                .and_then(|info| info.valid_time)
-                .or_else(|| supply_choice_unit(id, ty).map(|_| (-1, -1))),
+            // 回望泰拉、夏日赠券和自选物资没有独立的全服截止日，实例期限仍由扣券时校验。
+            valid_time: linked.and_then(|info| info.valid_time).or_else(|| {
+                (supply_choice_unit(id, ty).is_some()
+                    || matches!(id, "voucher_recruitR6_pick7201" | "voucher_recruitR6_pick7601"))
+                .then_some((-1, -1))
+            }),
         });
     }
     let info = supplied?.clone();
@@ -497,7 +498,7 @@ fn expand_reward(
         depth > 8 || out.len() >= MAX_VOUCHER_BATCH as usize,
         "凭证奖励配置过大或非法",
     )?;
-    if !matches!(item.item_type.as_str(), "UNI_COLLECTION" | "ITEM_PACK") {
+    if !item.opens_on_grant(Some(package))? {
         out.push(item.clone());
         return Ok(());
     }
@@ -535,15 +536,8 @@ fn grant_voucher_rewards<'a>(
                 .checked_add(count)
                 .or_bad_request("干员数量溢出")?;
             RuleError::reject_if(char_count > MAX_VOUCHER_BATCH, "单次凭证请求过大")?;
-            let mut remain = count;
-            while remain > 0 {
-                let batch = remain.min(MAX_CHAR_GRANTS_PER_BUNDLE);
-                rewards.push(RewardBundle::new(id, batch, ty));
-                remain -= batch;
-            }
-        } else {
-            rewards.push(RewardBundle::new(id, count, ty));
         }
+        rewards.push(RewardBundle::new(id, count, ty));
     }
     let granted = grant_rewards_with_chars(state, package, now, &rewards)?;
     RuleError::internal_if(granted.items.is_empty(), "凭证没有发出有效奖励")?;

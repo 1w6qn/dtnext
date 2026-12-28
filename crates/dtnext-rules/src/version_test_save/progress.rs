@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{
-    COMPLETE_STATE, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, STAGES_CONTAINER,
+    mainline_open_time, COMPLETE_STATE, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, STAGES_CONTAINER,
 };
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::{DungeonStageEntry, DungeonStageField};
@@ -31,6 +31,7 @@ pub(super) fn seed_stage_access(
                 continue;
             };
             if stage.str("StageId") != Some(id.as_str())
+                || mainline_open_time(package, stage).is_some_and(|start| start > now)
                 || package
                     .record(table, STAGE_VALID_INFO_CONTAINER, &id)
                     .is_some_and(|window| window.i64("StartTs").is_none_or(|start| start > now))
@@ -66,7 +67,6 @@ pub(super) fn seed_stage_access(
             .dungeon_stage_entry(&id)?
             .unwrap_or_else(|| DungeonStageEntry::new(&id));
         entry.set(DungeonStageField::State, COMPLETE_STATE);
-        entry.set(DungeonStageField::NoCostCount, 0);
         state.put_dungeon_stage_entry(entry)?;
     }
     scenes.after(state, package, now)?;

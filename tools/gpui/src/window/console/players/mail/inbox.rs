@@ -14,6 +14,8 @@ impl Console {
             ("已过期", p.muted)
         } else if entry["received"] == true {
             ("已领取", p.good)
+        } else if entry["claim"]["expired"] == true {
+            ("附件已过期", p.muted)
         } else {
             ("未领取", p.accent)
         };
@@ -40,7 +42,14 @@ impl Console {
         {
             let mut meta = format!("#{id}　{}", string(&entry["from"]));
             if entry["expiresAt"].as_i64().is_some_and(|n| n > 0) {
-                meta.push_str(&format!("　截止 {}", date(&entry["expiresAt"])));
+                meta.push_str(&format!("　邮件截止 {}", date(&entry["expiresAt"])));
+            }
+            let claim = &entry["claim"];
+            if claim["deadline"].is_i64() && claim["deadline"] != entry["expiresAt"] {
+                meta.push_str(&format!("　领取截止 {}", date(&claim["deadline"])));
+            }
+            if let Some(error) = claim["error"].as_str() {
+                meta.push_str(&format!("　{error}"));
             }
             line = line.child(label(meta, 13., p.muted)).child(code_block(
                 format!(

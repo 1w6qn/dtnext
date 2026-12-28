@@ -1,6 +1,5 @@
-use crate::reward_claim::{Claim, Medals, Request, Requirement};
+use crate::reward_claim::{claimed, Claim, Medals, Request, Requirement};
 use dtnext_rules_core::prelude::*;
-use super::super::multiplay_battle::claimed_milestones;
 use crate::ext;
 use crate::grant::{grant_rewards_with_chars, reward_item_without_char, unlock_name_card_skin};
 use super::{
@@ -126,7 +125,7 @@ pub(super) fn claim(
     id: Option<&str>,
 ) -> RuleResult<Claim> {
     let point = state.get_i64_or_zero(&POINT);
-    let got = claimed_milestones(state, &GOT)?;
+    let got = claimed(state, &GOT)?;
     let rows = data.mile_stone_list.iter().map(|row| {
         (row.mile_stone_id.as_str(), Requirement::Points(row.need_point_cnt), &row.reward_item)
     });

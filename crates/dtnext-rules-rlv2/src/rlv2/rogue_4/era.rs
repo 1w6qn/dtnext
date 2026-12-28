@@ -75,15 +75,7 @@ fn change(
         pushes.push(notice(false, id));
     }
     if let Some((id, steps)) = next {
-        let path = ["rlv2", "outer", THEME, "collect", "disaster", id];
-        if state
-            .get(&path)
-            .and_then(|entry| entry["state"].as_i64())
-            .unwrap_or(0)
-            < 2
-        {
-            state.set_value(&path, json!({"state":2,"progress":null}))?;
-        }
+        super::super::settle::note_discovery(state, "disaster", id)?;
         current["module"]["disaster"] = json!({"curDisaster":id,"disperseStep":steps});
         if previous.as_deref() != Some(id) {
             pushes.push(notice(true, id));

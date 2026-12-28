@@ -91,11 +91,11 @@ pub fn execute(
             if action == Action::StartMatch && matching_frozen_until(state, now) > 0 {
                 return Ok(json!({"result":1}));
             }
-            Ok(squad::admission(state, &catalog, uid))
+            Ok(squad::admission(state, package, &catalog, uid))
         }
         Action::QueryMatch | Action::GetFriendTeamList => Ok(json!({"result":0})),
         Action::CopySquad | Action::SquadFormation | Action::SetSquadName => {
-            squad::edit(state, &catalog, action, args)
+            squad::edit(state, package, &catalog, action, args)
         }
         _ => unreachable!("handled before entry check"),
     }

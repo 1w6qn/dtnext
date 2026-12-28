@@ -2,15 +2,6 @@ use dtnext_rules_core::prelude::{Package, Record, RewardBundle};
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::stage::COMPLETE_STATE;
 
-pub fn favor_bonus(
-    belongs: bool,
-    active_at_start: impl FnOnce() -> bool,
-    characters: &[&str],
-    char_id: &str,
-) -> bool {
-    belongs && active_at_start() && characters.contains(&char_id)
-}
-
 pub fn stage_favor_bonus(
     characters: &[&str],
     char_id: &str,

@@ -77,19 +77,21 @@ pub(super) fn stage_open(
     now: i64,
 ) -> Option<bool> {
     let window = window(package, activity_id)?;
-    let zone = package
-        .stage(stage)?
-        .str("ZoneId")?;
+    let zone_id = zone_for_edition(package, activity_id, stage)?;
+    let zone = package.zone_valid_info(&zone_id)?;
+    let start = window.start.max(zone.i64("StartTs")?);
+    let end = window.end.min(zone.i64("EndTs")?);
+    Some((start..=end).contains(&now))
+}
+
+pub(super) fn zone_for_edition(package: &Package, activity_id: &str, stage: &str) -> Option<String> {
+    let zone = package.stage(stage)?.str("ZoneId")?;
     let (edition, section) = zone.rsplit_once('_')?;
     if !IDS.contains(&edition) || (edition == COLLAB_SEQUEL) != (activity_id == COLLAB_SEQUEL) {
         return None;
     }
     // 共用关卡记录指向当前包的版本，分区窗口按请求的活动版本查询。
-    let zone_id = format!("{activity_id}_{section}");
-    let zone = package.zone_valid_info(&zone_id)?;
-    let start = window.start.max(zone.i64("StartTs")?);
-    let end = window.end.min(zone.i64("EndTs")?);
-    Some((start..=end).contains(&now))
+    Some(format!("{activity_id}_{section}"))
 }
 
 pub(super) fn load<'a>(package: &'a Package, id: &str) -> RuleResult<Activity<'a>> {

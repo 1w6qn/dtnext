@@ -142,7 +142,11 @@ impl Grant<'_, '_> {
             .i64_or_zero()
             .saturating_sub(reserve)
             .max(0);
-        add_hp(self.player, key, -transfer);
+        if key == "current" {
+            self.change_hp(-transfer);
+        } else {
+            add_hp(self.player, key, -transfer);
+        }
         add_property_i64(self.player, "shield", transfer);
         Ok(())
     }

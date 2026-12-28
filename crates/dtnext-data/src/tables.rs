@@ -126,6 +126,12 @@ record_accessors! {
     zone_valid_info(ZONE_TABLE, "ZoneValidInfo");
 }
 
+impl crate::Record<'_> {
+    pub fn is_obtainable_operator(&self, id: &str) -> bool {
+        id.starts_with("char_") && self.bool("IsNotObtainable") == Some(false)
+    }
+}
+
 impl crate::Package {
     pub fn character_or_patch(&self, id: &str) -> Option<crate::Record<'_>> {
         self.character(id).or_else(|| self.character_patch(id))

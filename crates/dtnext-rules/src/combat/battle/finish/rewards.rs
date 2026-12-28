@@ -1,9 +1,8 @@
-use dtnext_rules_core::item::grant_ap;
+use dtnext_rules_core::item::refund_ap;
 use dtnext_rules_core::prelude::*;
 
 use super::super::{
-    complete_gain_bonus, grant_player_exp, paradox_meta, ParadoxMeta, CAMPAIGN_DIAMOND_ID,
-    CAMPAIGN_DIAMOND_TYPE, GOLD_ID, GOLD_TYPE,
+    complete_gain_bonus, grant_player_exp, paradox_meta, ParadoxMeta, GOLD_ID, GOLD_TYPE,
 };
 use super::cost::Cost;
 use super::{campaign, drop_patterns, Settlement, COMPLETE_STATE};
@@ -25,8 +24,15 @@ impl Settlement<'_, Cost> {
             outcome.exp_gain = gain.exp_gain;
             outcome.gold_gain = gain.gold_gain;
             outcome.ap_fail_return = gain.ap_return.clamp(0, cost.charged);
-            if outcome.ap_fail_return > 0 {
-                grant_ap(state, Some(package), now, outcome.ap_fail_return)?;
+            let paid = self.pending["apCharged"].i64_or_zero();
+            let due = cost.charged - outcome.ap_fail_return;
+            if paid > due {
+                refund_ap(state, Some(package), now, paid - due)?;
+            } else if due > paid {
+                RuleError::reject_if(
+                    !dtnext_rules_core::item::debit_ap(state, Some(package), now, due - paid)?,
+                    "剩余理智不足以结算剿灭委托",
+                )?;
             }
         } else {
             let scale = if complete_state != COMPLETE_STATE {
@@ -39,27 +45,23 @@ impl Settlement<'_, Cost> {
             };
             outcome.exp_scale = scale;
             outcome.gold_scale = scale;
-            outcome.exp_gain =
-                ((stage.exp_gain as f64 * scale).floor() as i64).saturating_mul(runs);
-            let native_gold = (stage.gold_gain as f64 * scale).floor() as i64;
-            // 资源关固定龙门币已含基础收益。
-            let gold = if matches!(
-                stage.complete_drops,
-                dtnext_rules_core::stage::NativeDropGroups::Absent
-            ) {
-                drop_patterns::fixed(
-                    package,
-                    &stage.zone_id,
-                    &stage.stage_id,
-                    complete_state,
-                    false,
-                    GOLD_ID,
-                )
-                .unwrap_or(native_gold)
-            } else {
-                native_gold
-            };
-            outcome.gold_gain = gold.saturating_mul(runs);
+            for stage in std::iter::once(stage).chain(cost.linked.paid()) {
+                let exp = (stage.exp_gain as f64 * scale).floor() as i64;
+                let native_gold = (stage.gold_gain as f64 * scale).floor() as i64;
+                // 固定龙门币已含基础收益。
+                let gold = if !outcome.override_rewards.is_empty() && stage.stage_id == self.stage.stage_id {
+                    native_gold
+                } else if matches!(stage.complete_drops, dtnext_rules_core::stage::NativeDropGroups::Absent) {
+                    drop_patterns::fixed(
+                        package, drop_patterns::sample_zone(package, stage), &stage.stage_id,
+                        complete_state, false, GOLD_ID,
+                    ).unwrap_or(native_gold)
+                } else {
+                    native_gold
+                };
+                outcome.exp_gain = outcome.exp_gain.saturating_add(exp.saturating_mul(runs));
+                outcome.gold_gain = outcome.gold_gain.saturating_add(gold.saturating_mul(runs));
+            }
         }
         Ok(())
     }
@@ -67,7 +69,9 @@ impl Settlement<'_, Cost> {
     pub(super) fn grant_base_gains(&mut self, state: &mut PlayerState) -> RuleResult {
         let (package, now) = (self.package, self.now);
         let outcome = &mut self.outcome;
-        if outcome.gold_gain > 0 {
+        if let Some((_, gain)) = self.campaign_gain {
+            outcome.rewards = gain.grant(state, package, now)?;
+        } else if outcome.gold_gain > 0 {
             dtnext_rules_core::item::grant(
                 state,
                 Some(package),
@@ -78,7 +82,8 @@ impl Settlement<'_, Cost> {
             )?;
             outcome.rewards.push(RewardBundle::new(GOLD_ID, outcome.gold_gain, GOLD_TYPE));
         }
-        grant_player_exp(state, package, now, outcome.exp_gain)
+        outcome.exp_gain = grant_player_exp(state, package, now, outcome.exp_gain)?;
+        Ok(())
     }
 
     pub(super) fn favor_gain(&self, ap_spent: i64) -> i64 {
@@ -90,45 +95,44 @@ impl Settlement<'_, Cost> {
         if let Some((_, gain)) = &self.campaign_gain {
             gain.favor
         } else {
-            match self.outcome.complete_state {
-                COMPLETE_STATE => stage.complete_favor.max(0),
-                2 => stage.pass_favor.max(0),
-                _ => 0,
-            }
-            .saturating_mul(cost.runs)
+            std::iter::once(stage).chain(cost.linked.paid())
+                .map(|stage| match self.outcome.complete_state {
+                    COMPLETE_STATE => stage.complete_favor.max(0),
+                    // 新版包已将旧关卡的 PassFavor 刷为满额，历史作战沿用当时的二星规则。
+                    2 if stage.ap_cost > 0 && stage.pass_favor == stage.ap_cost
+                        && stage.complete_favor == stage.ap_cost => {
+                        let daily = self.package.stage(&stage.stage_id).is_some_and(|record| {
+                            record.enum_name("StageType", dtnext_data::enums::STAGE_TYPE) == Some("DAILY")
+                        });
+                        if daily { stage.ap_cost / 2 } else { stage.ap_cost - 1 }
+                    }
+                    2 => stage.pass_favor.max(0),
+                    _ => 0,
+                })
+                .fold(0i64, i64::saturating_add)
+                .saturating_mul(cost.runs)
         }
     }
 
     pub(super) fn grant_campaign(&mut self, state: &mut PlayerState) -> RuleResult {
-        let Some((kind, _)) = self.campaign_gain else {
+        let Some(result) = self.campaign_gain else {
             return Ok(());
         };
         let (stage, package, now) = (self.stage, self.package, self.now);
         let outcome = &mut self.outcome;
-        outcome.campaign_fee_before = campaign::campaign_budget(state, package, now)?.current;
-        let gained = campaign::accrue_campaign_result(
+        let payout = campaign::accrue_campaign_result(
             state,
             package,
             now,
             &stage.stage_id,
-            kind,
+            result,
             outcome.kills,
-            !outcome.assist_friend && !outcome.auto_replay_cancelled,
+            !outcome.assist_friend
+                && self.started_at >= campaign::sweep_start_time(package).or_internal("剿灭代理开放时间缺失")?,
         )?;
-        outcome.campaign_gained = gained;
-        outcome.campaign_fee_after = outcome.campaign_fee_before + gained;
-        if gained > 0 {
-            grant_rewards(
-                state,
-                Some(package),
-                now,
-                &[RewardBundle::new(
-                    CAMPAIGN_DIAMOND_ID,
-                    gained,
-                    CAMPAIGN_DIAMOND_TYPE,
-                )],
-            )?;
-        }
+        outcome.campaign_gained = payout.gained;
+        outcome.campaign_fee_before = payout.before;
+        outcome.campaign_fee_after = payout.before + payout.gained;
         Ok(())
     }
 

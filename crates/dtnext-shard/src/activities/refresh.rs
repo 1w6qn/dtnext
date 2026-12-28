@@ -143,8 +143,8 @@ pub(crate) const MISSION_PERIOD: Refresh =
     refresh!(OP_MISSION_PERIOD_REFRESH, mission::refresh_mission_period).needed(mission::mission_period_due);
 pub(crate) const COLLECTION: Refresh =
     refresh!(OP_COLLECTION, collection::refresh).needed(collection::needs_refresh);
-const TRAINING: Refresh = refresh!(OP_CAMPAIGN_RETURN_TRAINING, rules::campaign::refresh)
-    .needed(rules::campaign::needs_return_training_refresh);
+const CAMPAIGN: Refresh = refresh!(OP_CAMPAIGN_RETURN_TRAINING, rules::campaign::refresh)
+    .needed(rules::campaign::needs_status_refresh);
 const AUTOCHESS: Refresh = refresh!(OP_AUTOCHESS_VERIFY1, rules::autochess_verify1::refresh)
     .open(rules::autochess_verify1::reward_open);
 
@@ -159,7 +159,7 @@ pub(crate) const LOGIN_START: &[Refresh] = &[ONBOARDING, LOGIN_BACKFLOW];
 pub(crate) const LOGIN_ACTIVITIES: &[Refresh] =
     &[refresh!(OP_FIFTH_ANNIV, rules::fifth_anniv::refresh).needed(rules::fifth_anniv::needs_refresh)];
 pub(crate) const LOGIN_END: &[Refresh] = &[AUTOCHESS, ENEMY_DUEL, MISSIONS, COLLECTION, RECRUIT, PARADE];
-pub(crate) const STATUS_START: &[Refresh] = &[STATUS_BACKFLOW, TRAINING, AUTOCHESS];
+pub(crate) const STATUS_START: &[Refresh] = &[STATUS_BACKFLOW, CAMPAIGN, AUTOCHESS];
 pub(crate) const STATUS_END: &[Refresh] = &[ENEMY_DUEL, RECRUIT, PARADE];
 
 impl ShardWorker {

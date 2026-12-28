@@ -5,9 +5,12 @@ mod processing;
 mod shop;
 use stage_content::stages;
 
-pub(crate) use stages::{live_zone, player_stage_open, retro_stage, stage_open};
+pub(crate) use stages::{live_zone, player_stage_open, stage_open};
 
+use crate::activities::missions::StageMissionActivity;
+use crate::activities::shared::currency::credit_shop_coin;
 use crate::activities::shared::medals::ActivityScope;
+use crate::battle::activity::{DropRound, Drops};
 use crate::medal_progress::settle_activity_medals;
 use crate::PlayerEdit;
 use dtnext_rules_core::prelude::*;
@@ -19,7 +22,38 @@ use content::{Activity, Challenge, ACTIVITY_TYPE};
 use course::{Course, Phase};
 use shop::ShopCounters;
 
-const EXT: &str = "act35side";
+pub(crate) const ORIGINAL: &str = "act35side";
+pub(crate) const RERUN: &str = "act35sre";
+const STAGE_PREFIX: &str = "act35side_";
+const EXT: &str = ORIGINAL;
+const FAVOR: [&str; 4] = ["char_4058_pepe", "char_4138_narant", "char_4140_lasher", "char_4139_papyrs"];
+
+pub(crate) fn stage_belongs(stage: &str) -> bool {
+    stage.starts_with(STAGE_PREFIX)
+}
+
+pub(crate) fn favor_bonus(package: &Package, stage: &str, now: i64, character: &str) -> bool {
+    FAVOR.contains(&character) && stage_belongs(stage) && edition_at(package, now, false).is_some()
+}
+
+crate::activities::shared::currency::edition_shops! {
+    grant_currency, sync_currency;
+    [
+        (ORIGINAL, "shop_act35side", "act35side_token_dust"),
+        (RERUN, "shop_act35sre", "act35side_token_dust_rep_1"),
+    ] => |state, edition, shop, _item, gain| credit_shop_coin(state, ACTIVITY_TYPE, edition, shop, gain)
+}
+
+pub(crate) fn edition_at(pkg: &Package, now: i64, rewards: bool) -> Option<&'static str> {
+    dtnext_rules_core::activity::window::edition_at(pkg, now, rewards, [ORIGINAL, RERUN])
+}
+
+pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
+    drops.authored_edition_currency(round, STAGE_PREFIX, CURRENCIES, || {
+        edition_at(round.package, round.started_at, false)
+    });
+}
+
 pub(crate) const MEDAL_TEMPLATE: &str = "Act35SideFinishCarving";
 
 pub struct Create {
@@ -114,7 +148,10 @@ pub fn refresh(
     now: i64,
     battle: Option<(&str, i64)>,
 ) -> RuleResult<Option<String>> {
-    if battle.is_some_and(|(stage, _)| !stage.starts_with("act35side_")) {
+    if battle.is_none_or(|(stage, _)| stage == crate::MAIN_ENTRY) {
+        StageMissionActivity::Carving.refresh(state, package, now)?;
+    }
+    if battle.is_some_and(|(stage, _)| !stage_belongs(stage)) {
         return Ok(None);
     }
     let activity = some_or!(content::active(package, now)?, return Ok(None));
@@ -160,7 +197,7 @@ fn ready(
         return Err(RuleError::bad_request("宝石铭刻尚未开放"));
     }
     if settling {
-        initialize(state, &activity)?;
+        initialize(state, &activity, now)?;
     } else {
         refresh_courses(state, &activity, now, true)?;
     }
@@ -184,11 +221,6 @@ pub fn create(
     }
     if let Some(course) = saved {
         return RuleError::reject_if(course.id != challenge_id, "请先结算正在进行的课程");
-    }
-    let challenge = challenge(&activity, challenge_id)?;
-    // 原包缺少逐轮里程碑经验，仅已完全通关的课程可直接重玩。
-    if record(state, activity_id, challenge_id) < challenge.round_ids.len() as i64 {
-        return Err(missing_round_experience(activity_id));
     }
     let mut run = RunState::new(uid, activity_id, challenge_id, now);
     let course = Course::start(&activity, challenge_id, &mut run.rng)?;
@@ -364,7 +396,7 @@ pub fn next_round(
     })
 }
 
-fn initialize(state: &mut PlayerState, activity: &Activity) -> RuleResult {
+fn initialize(state: &mut PlayerState, activity: &Activity, now: i64) -> RuleResult {
     let base = ["activity", ACTIVITY_TYPE, &activity.id];
     for (field, initial) in [
         ("carving", Value::Null),
@@ -372,13 +404,13 @@ fn initialize(state: &mut PlayerState, activity: &Activity) -> RuleResult {
         ("record", json!({})),
         ("milestone", json!({"point":0,"got":[]})),
         ("campaignCnt", json!(0)),
-        ("coin", json!(0)),
-        ("favorList", json!([])),
     ] {
         let path = [base[0], base[1], base[2], field];
         state.set_if_missing(&path, || initial)?;
     }
-    Ok(())
+    let favor: &[&str] = if now <= activity.end_ts { &FAVOR } else { &[] };
+    state.set_value(&[base[0], base[1], base[2], "favorList"], json!(favor))?;
+    sync_currency(state, &activity.id)
 }
 
 fn refresh_courses(
@@ -389,7 +421,7 @@ fn refresh_courses(
 ) -> RuleResult<(bool, Vec<String>)> {
     let baseline = state.object_len(&["activity", ACTIVITY_TYPE, &activity.id, "unlock"]);
     let was_unlocked = baseline.is_some_and(|count| count > 0);
-    initialize(state, activity)?;
+    initialize(state, activity, now)?;
     let unlocked = unlock_courses(state, activity, now)?;
     if !unlocked.is_empty() {
         if was_unlocked {
@@ -470,10 +502,15 @@ fn settle_course(
     } else {
         0
     };
-    if new_round > old_round {
-        return Err(missing_round_experience(activity_id));
-    }
-    let point_round = 0;
+    // PRTS《太阳甩在身后》两期的结业进度表相同。PassRoundCoin 只用于课程内购物。
+    let point_round = (old_round..new_round)
+        .map(|completed| match completed + 1 {
+            1 | 2 => 50,
+            3..=6 | 9..=12 => 75,
+            7 | 8 => 100,
+            _ => 15,
+        })
+        .sum::<i64>();
     let path = ["activity", ACTIVITY_TYPE, activity_id, "milestone", "point"];
     let point_before = state.get_i64_or_zero(&path);
     let point_after = point_before
@@ -512,10 +549,6 @@ fn settle_course(
     })
 }
 
-fn missing_round_experience(activity: &str) -> RuleError {
-    RuleError::bad_request(format!("原包未提供宝石铭刻的逐轮里程碑经验：{activity}；PassRoundCoin 是课程内货币"))
-}
-
 pub(crate) fn cleared_courses(
     state: &mut PlayerState,
     package: &Package,
@@ -546,7 +579,7 @@ pub fn claim(
     {
         return Err(RuleError::bad_request("宝石铭刻结业奖励尚未开放"));
     }
-    initialize(state, &activity)?;
+    initialize(state, &activity, now)?;
     if now > activity.end_ts {
         if let Some(course) = read_course(state, activity_id)? {
             settle_course(state, package, now, &activity, course)?;

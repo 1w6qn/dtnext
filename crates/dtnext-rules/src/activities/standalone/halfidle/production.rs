@@ -48,40 +48,14 @@ pub(super) fn accrue(
     if stop <= clock.cursor {
         return Ok(());
     }
-    if stop - clock.cursor > max_age.saturating_add(tick) {
-        // 生产再久也只能积存 max_age，跳过已经必然溢出的早期时段。
-        let floor = stop - max_age;
-        clock.cursor = floor - (floor - production.refresh_ts).rem_euclid(tick);
-        production.refresh_ts = clock.cursor;
-        clock.partial.clear();
-        clock.remainder.clear();
-        clock.interval_rates.clear();
-    }
-
     let next_tick = production.refresh_ts.saturating_add(tick);
     if stop >= next_tick {
         let completed = stop - (stop - next_tick) % tick;
-        clock.add_time(&production.rate, completed - clock.cursor);
-        for (id, amount) in std::mem::take(&mut clock.partial) {
-            let amount = amount.saturating_add(clock.remainder.remove(&id).unwrap_or(0));
-            let cap = clock
-                .interval_rates
-                .get(&id)
-                .copied()
-                .unwrap_or(0)
-                .saturating_mul(max_age)
-                / SECONDS_PER_HOUR;
-            let current = production.product.entry(id.clone()).or_default();
-            // 降低产线效率不会销毁已交付库存。
-            let room = cap.max(*current) - *current;
-            *current += (amount / SECONDS_PER_HOUR).min(room);
-            if *current < cap {
-                clock.remainder.insert(id, amount % SECONDS_PER_HOUR);
-            }
+        // 只有第一个周期可能跨越换线。后续离线产量须按新产线的仓储上限结算。
+        if !clock.partial.is_empty() && next_tick < completed {
+            clock.deliver(production, next_tick, max_age)?;
         }
-        clock.interval_rates.clear();
-        production.refresh_ts = completed;
-        clock.cursor = completed;
+        clock.deliver(production, completed, max_age)?;
     }
     clock.add_time(&production.rate, stop - clock.cursor);
     clock.cursor = stop;
@@ -90,6 +64,25 @@ pub(super) fn accrue(
 }
 
 impl ProductionClock {
+    fn deliver(&mut self, production: &mut Production, until: i64, max_age: i64) -> RuleResult {
+        self.add_time(&production.rate, until - self.cursor);
+        for (id, amount) in std::mem::take(&mut self.partial) {
+            let amount = amount.saturating_add(self.remainder.remove(&id).unwrap_or(0));
+            let rate = self.interval_rates.get(&id).or_internal("次生预案生产周期缺少产线效率")?;
+            let cap = rate.saturating_mul(max_age) / SECONDS_PER_HOUR;
+            let current = production.product.entry(id.clone()).or_default();
+            // 降低产线效率不会销毁已交付库存。
+            *current += (amount / SECONDS_PER_HOUR).min((cap - *current).max(0));
+            if *current < cap {
+                self.remainder.insert(id, amount % SECONDS_PER_HOUR);
+            }
+        }
+        self.interval_rates.clear();
+        production.refresh_ts = until;
+        self.cursor = until;
+        Ok(())
+    }
+
     fn add_time(&mut self, rates: &BTreeMap<String, i64>, elapsed: i64) {
         if elapsed <= 0 {
             return;

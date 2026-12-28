@@ -24,29 +24,6 @@ impl Editions<'_> {
         Some(Derived::Progress { progress, target })
     }
 
-    pub(crate) fn mission_list(
-        &self,
-        raw: &str,
-        claimed_ids: &HashSet<String>,
-    ) -> (i64, i64) {
-        let original = raw.starts_with("13sreActivity_")
-            && crate::act13side::reward_period_id(self.pkg, self.now) == Some(crate::act13side::ORIGINAL);
-        let mut total = 0;
-        let mut hits = 0;
-        for id in raw.split(';').filter(|id| !id.is_empty()) {
-            total += 1;
-            let claimed = if original {
-                id.strip_prefix("13sreActivity_").is_some_and(|suffix| {
-                    claimed_ids.contains(&format!("13sideActivity_{suffix}"))
-                })
-            } else {
-                claimed_ids.contains(id)
-            };
-            hits += i64::from(claimed);
-        }
-        (hits, total)
-    }
-
     pub(crate) fn evaluate(
         &self,
         state: &mut PlayerState,
@@ -70,16 +47,6 @@ impl Editions<'_> {
                 progress: crate::act35side::cleared_courses(state, pkg, param.first()?)?,
                 target: param_num(param, 1, 0),
             }),
-            activity::act44side::MEDAL_TEMPLATE => {
-                let target = param_num(param, 1, 0);
-                let id = param.first()?;
-                let (progress, target) = if crate::act27side::is_activity(id) {
-                    crate::act27side::medal_progress(state, pkg, now, target)?
-                } else {
-                    crate::act44side::medal_progress(state, pkg, now, id, target)?
-                };
-                (target > 0).then_some(Derived::Progress { progress, target })
-            }
             activity::act42side::MEDAL_TEMPLATE => Some(Derived::Progress {
                 progress: crate::act42side::medal_progress(state, pkg, now)?,
                 target: param_num(param, 1, 0),
@@ -96,7 +63,8 @@ impl Editions<'_> {
                 (target > 0).then_some(Derived::Progress { progress, target })
             }
             "Act1ArcadeCollectAllBadge" => {
-                crate::arcade::has_all_badges(state, pkg, now, param.first()?).map(Derived::Flag)
+                crate::arcade::badge_progress(state, pkg, now, param.first()?)
+                    .map(|(progress, target)| Derived::Progress { progress, target })
             }
             dtnext_rules_core::medal::FOOTBALL_TEMPLATE => {
                 let activity = param.first()?;
@@ -116,12 +84,13 @@ impl Editions<'_> {
                 (target > 0).then_some(Derived::Progress { progress, target })
             }
             crate::act55side::MEDAL_ALL => {
-                crate::act55side::completed_all(state, pkg, param.first()?).map(Derived::Flag)
+                crate::act55side::publication_progress(state, pkg, param.first()?)
+                    .map(|(progress, target)| Derived::Progress { progress, target })
             }
             crate::act55side::MEDAL_SCORE => {
                 let score = crate::act55side::high_score(state, param.first()?, param.get(1)?)?;
                 let target = param.get(2)?.parse::<i64>().ok()?;
-                Some(Derived::Flag(score >= target))
+                Some(Derived::Progress { progress: score, target })
             }
             crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY => {
                 let id = param.first()?.as_str();
@@ -140,11 +109,7 @@ impl Editions<'_> {
                 if !matches!(configured, crate::act13side::ORIGINAL | crate::act13side::RERUN) {
                     return None;
                 }
-                let target = if id == crate::act13side::ORIGINAL {
-                    50
-                } else {
-                    param.get(1)?.parse::<i64>().ok()?
-                };
+                let target = param.get(1)?.parse::<i64>().ok()?;
                 let progress = crate::act13side::agenda_spent(state, id)
                     .max(crate::act13side::agenda_spent(state, crate::act13side::ORIGINAL));
                 Some(Derived::Progress { progress, target })
@@ -183,7 +148,7 @@ impl Editions<'_> {
                 Some((progress, target))
             }
             "Act25SideFinInvestigation" => {
-                let edition = self.lone_trail?;
+                let edition = activity::act25side::edition_at(pkg, now, true)?;
                 let target = param_num(param, 0, 0);
                 (target > 0).then(|| (crate::act25side::completed_areas(state, pkg, edition), target))
             }

@@ -249,9 +249,13 @@ fn with_run<T>(
     if config.full_unlock(now) {
         run.meta.full_unlock = true;
     }
+    let playing = !matches!(run.phase(), NONE | ENDED);
     let response = apply(&mut run, state, &config)?;
     if !run.write_back {
         return Ok(response);
+    }
+    if playing && matches!(run.phase(), NONE | ENDED) {
+        state.set_i64(progress::LAST_TS, now)?;
     }
     save_changed(state, &mut CURRENT.to_vec(), &prior, &run.current)?;
     save_changed(state, &mut STABLE.to_vec(), &stable, &run.stable)?;
@@ -293,8 +297,8 @@ pub fn create_game(
 ) -> RuleResult<Updated> {
     with_run(player, package, now, &command.activity_id, |run, state, config| {
         run.require(NONE)?;
+        progress::check_cooldown(state, config, now)?;
         dungeon::create(run, &command.mode, &nonce, state.get_i64_or_zero(LAST_PASSED))?;
-        progress::start(state, config, now)?;
         state.remove_value(RECEIPT)?;
         Ok(Updated::default())
     })

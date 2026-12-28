@@ -11,7 +11,6 @@ mod packs;
 
 pub(super) use offers::NativeOffers;
 
-const OFFSET: i64 = 4 * 3600;
 const DAY: i64 = 86400;
 
 pub(super) fn bind(t: &mut ShopTables, pkg: &Package) -> RuleResult {
@@ -26,24 +25,28 @@ pub(super) fn bind(t: &mut ShopTables, pkg: &Package) -> RuleResult {
 }
 
 pub(super) fn month(now: i64) -> (i64, i64, i64, i64) {
-    let (y, m, _) = civil_from_days(now.saturating_add(OFFSET).div_euclid(DAY));
+    let (y, m, _) = civil_from_days(crate::reset::game_day_key(now));
     let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
     (
         y,
         m,
-        days_from_civil(y, m, 1) * DAY - OFFSET,
-        days_from_civil(ny, nm, 1) * DAY - OFFSET - 1,
+        crate::reset::game_day_start_from_key(days_from_civil(y, m, 1)),
+        crate::reset::game_day_start_from_key(days_from_civil(ny, nm, 1)).saturating_sub(1),
     )
 }
 
 fn date(s: &str) -> Option<i64> {
+    let (s, hour) = match s.split_once(' ') {
+        Some((day, time)) => (day, i64::from(time.strip_suffix(":00")?.parse::<u8>().ok()?)),
+        None => (s, 4),
+    };
     let mut p = s.split('-');
     let d = days_from_civil(
         p.next()?.parse().ok()?,
         p.next()?.parse().ok()?,
         p.next()?.parse().ok()?,
     );
-    Some(d.checked_mul(DAY)?.checked_sub(OFFSET)?)
+    d.checked_mul(DAY)?.checked_add((hour - 8) * 3600)
 }
 
 fn grantable(pkg: &Package, item: &Value) -> bool {
@@ -53,6 +56,9 @@ fn grantable(pkg: &Package, item: &Value) -> bool {
     match ty {
         "CHAR" => pkg.character(id).is_some(),
         "CHAR_SKIN" => skin_exists(Some(pkg), id),
+        "PLAYER_AVATAR" | "STICKER" | "AUTOCHESS_SKIN" => {
+            dtnext_rules_core::gallery::item_definition(pkg, ty, id).is_some()
+        }
         _ => item_type_name(pkg, id).as_deref() == Some(ty),
     }
 }

@@ -214,7 +214,7 @@ impl ShardWorker {
                     .unwrap_or_else(|| serde_json::json!({}));
                 let outcome = dtnext_rules::rlv2::settle::game_settle(&mut staged.player, &rogue_context(package), now)?;
                 let mut outer = dtnext_rules::rlv2::settle::build_settle_outer(
-                    &outer_before, &outcome.outer, outcome.mission_samples, outcome.relic_samples,
+                    &outer_before, &outcome.outer, outcome.mission_samples, outcome.collections,
                 );
                 if !outcome.sp_operator_info.is_empty() {
                     outer["spOperatorInfo"] = serde_json::Value::Array(outcome.sp_operator_info);

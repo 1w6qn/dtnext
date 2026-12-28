@@ -121,18 +121,9 @@ pub mod main_buff {
         }
         let value = match (mission.template.as_str(), param_at(mission, 0)) {
             ("CompleteAnyStage", "0") => evaluate_value(state, package, mission),
-            ("CompleteMainStage", "1") => {
-                let stage = param_at(mission, 1);
-                let passed = stage_cleared(state, stage)
-                    || stage
-                        .strip_prefix("easy_")
-                        .is_some_and(|suffix| stage_cleared(state, &format!("main_{suffix}")))
-                    || stage
-                        .strip_prefix("easy_")
-                        .or_else(|| stage.strip_prefix("main_"))
-                        .is_some_and(|suffix| stage_cleared(state, &format!("tough_{suffix}")));
-                i64::from(passed)
-            }
+            ("CompleteMainStage", "1") => i64::from(
+                dtnext_rules_core::mission::mainline_stage_cleared(state, param_at(mission, 1)),
+            ),
             _ => {
                 return Err(RuleError::internal(format!(
                     "战备支援任务模板无效：{}",

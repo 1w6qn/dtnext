@@ -147,7 +147,7 @@ impl PoolOffers<'_> {
 fn contract_prices(high: bool, now: i64) -> [i64; 2] {
     if high {
         [180, 45]
-    } else if now >= 1_746_072_000 {
+    } else if now >= 1_746_043_200 {
         [1800, 450]
     } else {
         [2000, 500]

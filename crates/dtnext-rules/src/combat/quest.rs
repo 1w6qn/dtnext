@@ -3,7 +3,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{stage_cleared, stage_state};
 use dtnext_rules_core::reward::{merge_items, GrantOutcome};
 use dtnext_rules_core::item::item_type_name;
-use dtnext_rules_core::squad::{parse_slots, slots_json};
+use dtnext_rules_core::squad::{owned_slots, slots_json};
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use dtnext_state::DungeonStageField;
 use crate::activities::shared::medals::ActivityScope;
@@ -27,24 +27,8 @@ pub fn squad_formation(
     squad_id: i64,
     submitted: &Value,
 ) -> RuleResult<bool> {
-    let slots = parse_slots(submitted)?;
     let key = squad_key(state, squad_id)?;
-    let mut seen = HashSet::new();
-    for slot in slots.iter().flatten() {
-        if !seen.insert(slot.char_inst_id) {
-            return Err(RuleError::bad_request(format!(
-                "编队包含重复干员实例: {}",
-                slot.char_inst_id
-            )));
-        }
-        let inst = slot.char_inst_id.to_string();
-        if !state.contains(&["troop", "chars", inst.as_str()]) {
-            return Err(RuleError::bad_request(format!(
-                "未知干员实例: {}",
-                slot.char_inst_id
-            )));
-        }
-    }
+    let slots = owned_slots(state, package, submitted)?;
     let value = slots_json(&slots);
     state.try_update(|draft| {
         draft.set_value(&["troop", "squads", key.as_str(), "slots"], value)?;
@@ -209,8 +193,7 @@ pub fn finish_story_stage(
     }
     let current = stage_state(state, stage_id);
     if current == 3 {
-        let changed = crate::mainss::record_special_story(state, package, stage_id, now)?;
-        return Ok(FinishStoryOutcome { changed, ..Default::default() });
+        return Ok(FinishStoryOutcome::default());
     }
     let mut draft = state.fork();
     if draft.get(&["dungeon", "stages", stage_id]).is_none() {
@@ -220,16 +203,16 @@ pub fn finish_story_stage(
         draft.set_dungeon_stage(stage_id, DungeonStageField::CompleteTimes, 0)?;
         draft.set_dungeon_stage(stage_id, DungeonStageField::StartTimes, 0)?;
         draft.set_dungeon_stage(stage_id, DungeonStageField::HasBattleReplay, 0)?;
-        // 官服存档中的主线和活动剧情关 noCostCnt 均为 0。
-        draft.set_dungeon_stage(stage_id, DungeonStageField::NoCostCount, 0)?;
     }
     draft.set_dungeon_stage(stage_id, DungeonStageField::State, 3)?;
     let unlock_stages = super::stage_progress::on_stage_clear(&mut draft, package, stage_id, 3, now)?;
     crate::mainss::on_clear(&mut draft, package, stage_id, now, now)?;
-    crate::mainss::record_special_story(&mut draft, package, stage_id, now)?;
     crate::story_review::record_completed_activity_plot(&mut draft, package, now, stage_id, &record)?;
     if stage.zone_id == crate::activity_checkin::year5::ZONE_ID {
         crate::fifth_anniv::refresh(&mut draft, package, now)?;
+    } else if stage.zone_id == "main_8" || crate::mainss::is_stage(package, stage_id) {
+        let zone = package.stage(stage_id).and_then(|row| row.str("ZoneId")).or_internal("剧情关卡缺少章节")?;
+        super::special_story::refresh(&mut draft, package, now, Some(zone), None)?;
     }
     crate::mainline_bp::on_story_clear(&mut draft, package, now, &stage)?;
     crate::mission::main_buff::on_clear(&mut draft, package, now, &stage)?;
@@ -245,7 +228,9 @@ pub fn finish_story_stage(
     }
     let mut first_rewards = stage.first_rewards.clone();
     crate::mainss::first_rewards(package, stage_id, now, &mut first_rewards);
-    crate::story_collection::adjust_first_rewards(package, stage_id, &mut first_rewards);
+    if !rank_passed(current) {
+        first_rewards.extend(stage.first_pass_rewards.iter().cloned());
+    }
     first_rewards.retain(|reward| reward.count > 0);
     let rewards = grant_rewards(
         &mut draft,
@@ -286,22 +271,18 @@ pub fn cow_level_reward(
     stage_id: &str,
 ) -> RuleResult<Vec<RewardBundle>> {
     let package = some_or!(package, return Ok(Vec::new()));
-    if crate::mainss::is_special_story(package, stage_id)
-        && (crate::mainss::stage_open(package, stage_id, now) != Some(true)
-            || !crate::mainss::player_stage_open(state, package, stage_id, now))
+    if !stage_id.starts_with("spst_")
+        || crate::battle::resolve_player_stage_at(state, package, stage_id, now).is_none()
     {
         return Ok(Vec::new());
     }
-    // fts 是额外解锁条件已达成的凭据；普通前置关通关不等价于特殊条件达成。
     let Some(Value::Object(mut progress)) = state.get(&["dungeon", "cowLevel", stage_id]) else {
         return Ok(Vec::new());
     };
-    let unlocked = progress.field_i64("fts").unwrap_or(-1);
-    let rewarded = progress.field_i64("rts").unwrap_or(-1);
-    if unlocked <= 0 || rewarded > 0 {
+    if progress.field_i64("rts").is_some_and(|ts| ts > 0) {
         return Ok(Vec::new());
     }
-    let record = some_or!(stage_record(package, stage_id), return Ok(Vec::new()));
+    let record = some_or!(crate::battle::stage_record_at(package, stage_id, now), return Ok(Vec::new()));
     let extra_info = some_or!(record.list("S_extraInfo"), return Ok(Vec::new()));
     let first = some_or!(extra_info.table(0), return Ok(Vec::new()));
     let reward_list = some_or!(first.list("Rewards"), return Ok(Vec::new()));

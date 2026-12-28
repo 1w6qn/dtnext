@@ -155,7 +155,7 @@ impl Roster {
         {
             let inst = key.parse::<i64>().map_err(|_| "干员实例号无效")?;
             let operator = Operator::read(state, &key).ok_or("缺少干员模板")?;
-            let skills = |room| operator.buffs(package, room, false, true);
+            let skills = |room| operator.buffs(package, room, false);
             if opening.locked.contains(&inst) {
                 fixed.insert(inst, skills("POWER"));
             } else {

@@ -34,14 +34,15 @@ pub(super) fn seed(
         // 通用任务刷新不包含常驻别传和主线支援进度。
         crate::mainss::refresh(draft, package, now)?;
         // 常驻章节由 mainss 开放，记录修复须等它和普通回溯都完成初始化。
-        crate::retro::claim_earned_retro_trails(draft, package, now)?;
+        crate::retro::settle_retro_trails(draft, package, now)?;
         crate::mainline_bp::refresh(draft, package, now)?;
         crate::mainline_clue::settle_authored_template(draft, package, now)?;
 
         missions::refresh_act9d0_missions(draft, package, now)?;
         missions::refresh_default_activity_missions(draft, package, now)?;
-        StageMissionActivity::Firework.refresh(draft, package, now)?;
-        StageMissionActivity::Rebuild.refresh(draft, package, now)?;
+        for activity in StageMissionActivity::ALL {
+            activity.refresh(draft, package, now)?;
+        }
 
         settle_standard_missions(draft, package, now, false, 0)?;
         run_needed_public_recruitments(draft, package, now)?;
@@ -263,11 +264,10 @@ fn settle_open_activity_missions(state: &mut PlayerState, package: &Package, now
 
     let mut editions: std::collections::BTreeSet<&str> =
         crate::act9d0::active_ids(package, now, true).collect();
-    if let Some(id) = crate::act38side::edition_at(package, now, true) {
-        editions.insert(id);
-    }
-    if let Some(id) = crate::act46side::edition_at(package, now, true) {
-        editions.insert(id);
+    for activity in StageMissionActivity::ALL {
+        if let Some(id) = activity.open_edition(state, package, now, true) {
+            editions.insert(id);
+        }
     }
     if crate::default_activity::rewarding(package, now) {
         editions.insert(crate::default_activity::ID);
@@ -339,7 +339,7 @@ fn run_needed_public_recruitments(state: &mut PlayerState, package: &Package, no
                     && conditions_met(state, package, &meta))
                 .then(|| {
                     let progress = MissionProgress::saved_or_initial(state, &meta);
-                    progress.required(&meta).saturating_sub(progress.value.max(0))
+                    progress.target.saturating_sub(progress.value.max(0))
                 })
             })
             .max()
@@ -516,8 +516,7 @@ fn seed_private_counter(
     if progress.target <= 0 || progress.target != target_of(meta) {
         return Ok(());
     }
-    let required = progress.required(meta);
-    let initialized = campaign_kills.unwrap_or(required).min(required);
+    let initialized = campaign_kills.unwrap_or(progress.target).min(progress.target);
     if progress.value >= 0 && progress.value < initialized {
         set_node(state, meta, MISSION_STATE_ACTIVE, progress.target, initialized)?;
     }

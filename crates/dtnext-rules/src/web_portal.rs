@@ -18,7 +18,7 @@ pub struct Bulletin {
 }
 impl Bulletin {
     pub fn active(&self, now: i64) -> bool {
-        self.start <= now && now < self.end.max(self.reward_end)
+        (self.start..=self.end.max(self.reward_end)).contains(&now)
     }
 }
 pub fn bulletins(package: &Package) -> Option<Vec<Bulletin>> {

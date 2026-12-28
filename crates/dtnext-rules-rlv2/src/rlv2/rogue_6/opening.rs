@@ -42,8 +42,7 @@ fn played_normal(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, PLAYED_NORMAL) == Some(1)
         || state.get_i64_or_zero(&["rlv2", "outer", THEME, "buff", "score"])
             > 0
-        || state.get_i64_or_zero(&["rlv2", "outer", THEME, "record", "modeCnt", "NORMAL"])
-            > 0
+        || ExplorationCounts::load(state, THEME).played_normal()
 }
 
 fn practitioner_grade(outer: &Value) -> Option<i64> {

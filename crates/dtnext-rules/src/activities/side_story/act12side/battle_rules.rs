@@ -161,13 +161,14 @@ pub mod battle {
 
     pub(crate) fn adjust_drops(
         DropRound { package, stage, rank, .. }: DropRound<'_>,
-        Drops { first, normal, .. }: &mut Drops,
+        Drops { first, normal, additional, .. }: &mut Drops,
         activity_id: Option<&str>,
     ) {
         if !super::super::is_stage(&stage.stage_id) { return; }
         let Some(edition) = activity_id else {
             first.retain(|reward| reward.item_type != "CHARM");
             normal.retain(|reward| reward.item_type != "CHARM");
+            additional.retain(|reward| reward.item_type != "CHARM");
             return;
         };
         if rank != COMPLETE_STATE { return; }

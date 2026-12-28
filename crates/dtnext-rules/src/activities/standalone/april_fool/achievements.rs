@@ -22,24 +22,9 @@ pub(super) fn coin_count(stats: &Value) -> Option<i64> {
 }
 
 fn reached_exit(extra: Option<&Map<String, Value>>, enemies: &[&str], full_hp: bool) -> bool {
-    // Act6FunGameMode._LogEnemyReachExit 记录抵达时的血量，精确到三位小数。
     extra.into_iter().flatten().any(|(key, value)| {
-        let mut fields = key.split(',');
-        let (Some("ATTRIBUTE"), Some(enemy), Some("HP_RATIO"), Some(hp), None) = (
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-        ) else {
-            return false;
-        };
-        let valid_hp = if full_hp {
-            hp == "1.000"
-        } else {
-            hp.parse::<f64>().is_ok_and(|hp| (0.0..=1.0).contains(&hp))
-        };
-        enemies.contains(&enemy) && valid_hp && count(value).is_some_and(|n| n > 0)
+        let Some((enemy, Some(hp))) = dtnext_rules_core::battle_stats::hp_ratio(key) else { return false };
+        enemies.contains(&enemy) && (!full_hp || hp == 1.0) && count(value).is_some_and(|n| n > 0)
     })
 }
 

@@ -1,49 +1,28 @@
-use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::{
     activity::window::ActivityPeriod,
-    medal::{MEDAL_CONTAINER, MEDAL_TABLE},
+    medal::{
+        entry_done, medal_defs, saved_progress, write_medal_progress, MedalDefs, MedalGoal,
+        MedalGroups, MEDAL_CONTAINER, MEDAL_TABLE,
+    },
     reward::ITEM_TYPE_ENUM,
     str_list,
 };
 
 use crate::{medal::reward_medal_v2, medal_progress::refresh_medals};
 
-type ActivityLinks = BTreeMap<String, BTreeSet<String>>;
-
-// 活动勋章须能确认当前开放期次才可预授。
-fn activity_links(package: &Package) -> ActivityLinks {
-    let Some(types) = package
-        .root(MEDAL_TABLE)
-        .and_then(|root| root.list("MedalTypeData"))
-    else {
-        return BTreeMap::new();
-    };
-    let mut links = BTreeMap::<String, BTreeSet<String>>::new();
-    for ty in types.records().filter_map(|row| row.table("Value")) {
-        let Some(groups) = ty.list("GroupData") else { continue };
-        for group in groups.records() {
-            let activity_ids = str_list(&group, "LinkedActIds");
-            for medal in str_list(&group, "MedalId") {
-                links.entry(medal).or_default().extend(activity_ids.iter().cloned());
-            }
-        }
-    }
-    links
-}
-
 fn visible_and_available(
     package: &Package,
     id: &str,
     definition: Record<'_>,
-    links: &ActivityLinks,
+    defs: &MedalDefs,
     now: i64,
 ) -> bool {
-    if definition.i64("DisplayTime").is_none_or(|ts| ts > now) {
+    if !defs.by_id(id).is_some_and(|def| def.available_at(now)) {
         return false;
     }
     if definition.str("MedalType") == Some("activityMedal") {
-        let ids = links.get(id);
+        let ids = defs.groups.activities.get(id);
         let linked = ids.into_iter().flatten().any(|activity| {
             ActivityPeriod::Play.is_open_with_positive_start(package, activity, now)
         });
@@ -54,13 +33,6 @@ fn visible_and_available(
         return str_list(&definition, "UnlockParam").first().is_some_and(|activity| {
             package.activity_info(activity).is_some()
                 && ActivityPeriod::Play.is_open_with_positive_start(package, activity, now)
-        });
-    }
-    if let Some(ranges) = definition.list("ExpireTimes").filter(|ranges| ranges.len() > 0) {
-        return ranges.records().any(|range| {
-            let Some((start, end)) = range.i64("Start").zip(range.i64("End")) else { return false };
-            (start <= 0 || start <= now) && (end <= 0 || now <= end)
-                && (start > 0 || end > 0)
         });
     }
     true
@@ -130,7 +102,7 @@ fn complete_reward_bearing_recruitment_medals(
     state: &mut PlayerState,
     package: &Package,
     ids: &[String],
-    links: &ActivityLinks,
+    defs: &MedalDefs,
     now: i64,
 ) -> RuleResult {
     use dtnext_rules_core::medal::counter_value;
@@ -139,7 +111,7 @@ fn complete_reward_bearing_recruitment_medals(
     let target = ids.iter().filter_map(|id| {
         let def = package.medal(id)?;
         if def.str("Template") != Some("RecruitCount")
-            || !visible_and_available(package, id, def, links, now)
+            || !visible_and_available(package, id, def, defs, now)
             || sole_safe_reward_group(package, def).is_none()
         {
             return None;
@@ -154,9 +126,9 @@ fn complete_reward_bearing_recruitment_medals(
 // 只合并已证实的勋章条目。临时计数、待推送项和其他状态不进入模板。
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some(ids) = package.keys(MEDAL_TABLE, MEDAL_CONTAINER) else { return Ok(()); };
-    let links = activity_links(package);
+    let defs = medal_defs(package, now);
     let mut draft = state.fork();
-    complete_reward_bearing_recruitment_medals(&mut draft, package, &ids, &links, now)?;
+    complete_reward_bearing_recruitment_medals(&mut draft, package, &ids, &defs, now)?;
     // 奖励可触发其他勋章，只有新增勋章或领取记录才需继续。
     loop {
         let mut evaluation = draft.fork();
@@ -168,7 +140,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
             for id in &ids {
                 let path = ["medal", "medals", id];
                 let Some(def) = package.medal(id) else { continue };
-                if !visible_and_available(package, id, def, &links, now)
+                if !visible_and_available(package, id, def, &defs, now)
                     || draft.get_i64(&["medal", "medals", id, "fts"]).unwrap_or(0) > 0
                 {
                     continue;
@@ -189,7 +161,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
         }
         for id in &ids {
             let Some(def) = package.medal(id) else { continue };
-            if !visible_and_available(package, id, def, &links, now)
+            if !visible_and_available(package, id, def, &defs, now)
                 || draft.get_i64(&["medal", "medals", id, "fts"]).unwrap_or(0) <= 0
                 || draft.get_i64(&["medal", "medals", id, "rts"]).unwrap_or(-1) != -1
             {
@@ -207,49 +179,20 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
         }
         if !changed { break; }
     }
-    seed_public_collection(&mut draft, package, &ids, &links, now)?;
+    seed_public_collection(&mut draft, package, &ids, &defs, now)?;
     *state = draft;
     Ok(())
 }
 
-#[derive(Default)]
-struct PublicMedalIndex {
-    categories: BTreeSet<String>,
-    group_dates: BTreeMap<String, i64>,
-}
-
-// 过期活动勋章仍可展示，公开图鉴的范围大于当前可获得的范围。
-fn public_medal_index(package: &Package) -> PublicMedalIndex {
-    let mut index = PublicMedalIndex::default();
-    let Some(types) = package
-        .root(MEDAL_TABLE)
-        .and_then(|root| root.list("MedalTypeData"))
-    else { return index };
-    for entry in types.records() {
-        if let Some(category) = entry.nonempty_str("Key") {
-            index.categories.insert(category.to_owned());
-        }
-        let Some(groups) = entry.table("Value").and_then(|row| row.list("GroupData")) else { continue };
-        for group in groups.records() {
-            let Some(published) = group.i64("GroupGetTime").filter(|&time| time > 0) else { continue };
-            for medal in str_list(&group, "MedalId") {
-                index.group_dates.entry(medal)
-                    .and_modify(|date| *date = (*date).min(published)).or_insert(published);
-            }
-        }
-    }
-    index
-}
-
 fn historical_event_status(
-    package: &Package, id: &str, definition: Record<'_>, links: &ActivityLinks, now: i64,
+    package: &Package, id: &str, definition: Record<'_>, public: &MedalGroups, now: i64,
 ) -> Option<bool> {
     use dtnext_rules_core::activity::window::ActivityWindow;
     let started = |activity: &str| -> Option<bool> {
         let record = package.activity_info(activity)?;
         Some(ActivityWindow::validated(record).is_some_and(|window| window.bounds().0 <= now))
     };
-    if let Some(linked) = links.get(id).filter(|activities| !activities.is_empty()) {
+    if let Some(linked) = public.activities.get(id) {
         return Some(linked.iter().any(|id| started(id) == Some(true)));
     }
     let short = id.strip_prefix("medal_activity_").and_then(|name| {
@@ -273,8 +216,7 @@ fn historically_collectible(
     package: &Package,
     id: &str,
     definition: Record<'_>,
-    links: &ActivityLinks,
-    public: &PublicMedalIndex,
+    public: &MedalGroups,
     now: i64,
 ) -> bool {
     let Some(category) = definition.str("MedalType").filter(|category| public.categories.contains(*category)) else {
@@ -291,7 +233,7 @@ fn historically_collectible(
     let group_date = public.group_dates.get(id).copied().unwrap_or(0);
     if display > now || group_date > now { return false; }
     if category != "activityMedal" { return true; }
-    if let Some(published) = historical_event_status(package, id, definition, links, now) {
+    if let Some(published) = historical_event_status(package, id, definition, public, now) {
         return published;
     }
     // 旧活动可能缺少 ActivityBasicInfo，已发布的组或已过的期限也能证明曾经公开。
@@ -305,39 +247,37 @@ fn historically_collectible(
 }
 
 fn seed_public_collection(
-    state: &mut PlayerState, package: &Package, ids: &[String], links: &ActivityLinks, now: i64,
+    state: &mut PlayerState, package: &Package, ids: &[String], defs: &MedalDefs, now: i64,
 ) -> RuleResult {
-    let public = public_medal_index(package);
     let mut pending: Vec<_> = ids.iter().filter_map(|id| {
         let def = package.medal(id)?;
         // 预载图鉴不能证明领奖资格，带奖励的勋章须由进度规则判定。
         if def.list("MedalRewardGroup").is_some_and(|groups| !groups.is_empty()) {
             return None;
         }
-        historically_collectible(package, id, def, links, &public, now)
-            .then(|| (id, str_list(&def, "PreMedalIdList")))
-    }).filter(|(id, _)| state.get_i64_or_zero(&["medal", "medals", id, "fts"]) <= 0).collect();
-    let mut granted = 0;
+        let rule = defs.by_id(id)?;
+        (rule.published_by(now) && !entry_done(state, id)
+            && historically_collectible(package, id, def, &defs.groups, now)).then_some(rule)
+    }).collect();
+    let mut granted = Vec::new();
     loop {
+        let before = granted.len();
         let mut remaining = Vec::new();
-        let mut added = false;
-        for (id, pre) in pending {
-            if pre.iter().any(|id| state.get_i64_or_zero(&["medal", "medals", id, "fts"]) <= 0) {
-                remaining.push((id, pre));
+        for rule in pending {
+            if !rule.pre.iter().all(|id| entry_done(state, id)) {
+                remaining.push(rule);
                 continue;
             }
-            let path = ["medal", "medals", id];
-            // fts 取模板预载时间，已有领奖记录须保留。
-            let mut row = state.get(&path).filter(serde_json::Value::is_object)
-                .unwrap_or_else(|| serde_json::json!({"id":id,"val":[],"rts":-1}));
-            row["fts"] = serde_json::json!(now.max(1));
-            state.set_value(&path, row)?;
-            added = true;
-            granted += 1;
+            let value = match rule.goal(package) {
+                Some(MedalGoal::Flag) => None,
+                Some(MedalGoal::Count(target)) => Some((saved_progress(state, &rule.id).max(target), target)),
+                None => continue,
+            };
+            write_medal_progress(state, now.max(1), &rule.id, value, true, &mut granted)?;
         }
-        if !added { break; }
+        if granted.len() == before { break; }
         pending = remaining;
     }
-    tracing::debug!(granted, "loaded published medal collection in fresh maxed template; no reward receipt");
+    tracing::debug!(granted = granted.len(), "loaded published medal collection in fresh maxed template; no reward receipt");
     Ok(())
 }

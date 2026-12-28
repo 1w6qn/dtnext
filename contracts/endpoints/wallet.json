@@ -330,7 +330,7 @@
       "source": "client-observed",
       "body": {
         "mode": "strict-object",
-        "fields": ["pool_id", "use_tkt", {"name": "item_list", "wire": ["itemList"], "ty": "json"}]
+        "fields": ["pool_id", "use_tkt", {"name": "item_list", "wire": ["itemList", "itemId"], "ty": "json"}]
       },
       "handler": "gacha::ten_advanced_gacha",
       "response_fields": [

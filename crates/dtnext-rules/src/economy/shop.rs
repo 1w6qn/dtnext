@@ -1,6 +1,7 @@
 // GP 分组沿用客户端字段拼写 condtionTriggerGroup。
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use crate::gacha::GachaTables;
 use crate::ConfigBlobs;
@@ -63,6 +64,7 @@ pub(crate) fn store_key(kind: ShopListKind) -> &'static str {
 #[derive(Debug, Clone, Default)]
 pub struct ShopTables {
     original: bool,
+    pub(super) voucher: Option<Arc<crate::VoucherTable>>,
     exchange_facts: Value,
     low: Value,
     low_local: Value,
@@ -81,7 +83,10 @@ pub struct ShopTables {
 }
 
 impl ShopTables {
-    pub fn from_source(src: &ConfigBlobs) -> RuleResult<Self> {
+    pub fn from_source(
+        src: &ConfigBlobs,
+        voucher: Option<Arc<crate::VoucherTable>>,
+    ) -> RuleResult<Self> {
         let mut cash = load_source(src, FILE_CASH)?;
         sanitize_cash_goods(&mut cash);
         let schedule = load_schedule(src)?;
@@ -91,6 +96,7 @@ impl ShopTables {
         let low_local = load_source(src, low_local::FILE)?;
         Ok(Self {
             original: false,
+            voucher,
             exchange_facts: Value::Null,
             low,
             low_local,
@@ -209,7 +215,7 @@ impl ShopTables {
     ) -> Result<Value, &'static str> {
         let mut out = match kind {
             ShopListKind::Low => {
-                // LS 的分组与截止时间来自官服载荷，期次由 refresh_ls_shop 切换。
+                let now = shelf_time(state, now);
                 let mut out = self.low_at(now).into_owned();
                 availability::low_catalog(&out, now)?;
                 ensure_array(&mut out, "newFlag");
@@ -261,9 +267,9 @@ impl ShopTables {
             ShopListKind::Skin => {
                 let mut out =
                     copy_good_list(&self.skin, |rows| skin_goods(rows, package, false, now));
-                let voucher = crate::shop_buy::review_skin_voucher_detail(package, self, now);
                 let mut blindboxes = Vec::new();
                 if let Some(rows) = self.skin.field_array("gachaGoodList") {
+                    let voucher = crate::shop_buy::review_skin_voucher_detail(package, self, now);
                     for row in rows
                         .iter()
                         .filter(|row| crate::shop_buy::blindbox_open(package, row, now))
@@ -288,9 +294,6 @@ impl ShopTables {
                             blindboxes.push(row);
                         }
                     }
-                }
-                if let Some(fields) = out.as_object_mut() {
-                    fields.remove("reviewVoucherPeriods");
                 }
                 set_field(&mut out, "gachaGoodList", Value::Array(blindboxes));
                 out
@@ -340,10 +343,6 @@ impl ShopTables {
         )
     }
 
-    pub(crate) fn low_shop_unavailable(&self, now: i64) -> bool {
-        availability::low_catalog(self.low_at(now).as_ref(), now).is_err()
-    }
-
     fn apply_list_window(
         &self,
         kind: ShopListKind,
@@ -385,7 +384,8 @@ impl ShopTables {
 
     /// 客户端要求 PeriodicityGroup 非空，回归条件组仅展示可售配置。
     pub fn gp_list(&self, package: Option<&Package>, state: &mut PlayerState, now: i64) -> Value {
-        let mut out = self.gp_at(now).into_owned();
+        let at = shelf_time(state, now);
+        let mut out = self.gp_at(at).into_owned();
         if !out.is_object() {
             out = json!({});
         }
@@ -393,15 +393,14 @@ impl ShopTables {
             let group = &mut out[group_key];
             ensure_gp_group(group);
             let group_id = group["groupId"].str_or_empty().to_owned();
-            let open = gp_window_open(group, now);
+            let time = if sub == "monthly" { at } else { now };
+            let open = gp_window_open(group, time);
             let packages = group["packages"]
                 .as_object_mut()
                 .expect("normalized GP packages");
             packages.retain(|good_id, pack| {
-                open && self.gp_pack_sellable(package, state, now, good_id, pack, sub)
-                    && pack
-                        .field_str("groupId")
-                        .is_none_or(|id| group_id.is_empty() || id == group_id)
+                open && matches_gp_group(pack, &group_id)
+                    && self.gp_pack_sellable(package, state, time, good_id, pack, sub)
             });
         }
         for (key, sub) in GP_LISTS {
@@ -690,10 +689,16 @@ fn gp_window_open(value: &Value, now: i64) -> bool {
     in_window(value, &["startDateTime"], &["endDateTime"], now)
 }
 
+fn matches_gp_group(pack: &Value, group_id: &str) -> bool {
+    group_id.is_empty() || pack.field_str("groupId").is_none_or(|id| id == group_id)
+}
+
 pub(super) fn find_gp_pack<'a>(gp: &'a Value, id: &str) -> Option<(&'a Value, &'static str)> {
     for (key, sub) in GP_PERIODS {
-        if let Some(pack) = gp[key]["packages"].get(id) {
-            return Some((pack, sub));
+        let group = &gp[key];
+        if let Some(pack) = group["packages"].get(id) {
+            let group_id = group["groupId"].str_or_empty();
+            return matches_gp_group(pack, group_id).then_some((pack, sub));
         }
     }
     GP_LISTS.into_iter()
@@ -735,14 +740,36 @@ pub fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {
     Some(id.to_string())
 }
 
+// LS 和 GP 只保存当期账本，回拨时沿用已结算的月份。HS、CLASSIC 和 ES 按期次编号保留历史购买记录。
+const SHELF_MONTH: &[&str] = &["shop", "lsResetMonth"];
+
+pub(super) fn shelf_time(state: &mut PlayerState, now: i64) -> i64 {
+    let baseline = state.get_i64(&["status", "lastRefreshTs"]).unwrap_or(now).max(now);
+    let (year, month, start, _) = recurring::month(baseline);
+    let stored = crate::ext::ext_get_i64(state, SHELF_MONTH).unwrap_or_default();
+    if stored > year * 100 + month {
+        let day = crate::calendar::days_from_civil(stored / 100, stored % 100, 1);
+        crate::reset::game_day_start_from_key(day)
+    } else {
+        now.max(start)
+    }
+}
+
+fn advance_shelf(state: &mut PlayerState, now: i64) -> RuleResult<(i64, bool)> {
+    let at = shelf_time(state, now);
+    let (year, month, _, _) = recurring::month(at);
+    let changed = crate::ext::ext_set_i64(state, SHELF_MONTH, year * 100 + month)?;
+    Ok((at, changed))
+}
+
 /// 官服 playerDataDelta 显示，周/月礼包仅在新组开放且组 ID 改变时清空对应限购记录。
 pub fn refresh_gp_shop(state: &mut PlayerState, tables: &ShopTables, now: i64) -> RuleResult<bool> {
-    let mut changed = false;
-    let effective = tables.gp_at(now);
+    let (at, mut changed) = advance_shelf(state, now)?;
+    let effective = tables.gp_at(at);
     for (group_key, sub) in GP_PERIODS {
         let group = some_or!(effective.get(group_key), continue);
         let group_id = some_or!(group.field_str("groupId"), continue);
-        if group_id.is_empty() || !gp_window_open(group, now) {
+        if group_id.is_empty() || !gp_window_open(group, if sub == "monthly" { at } else { now }) {
             continue;
         }
         let current = state
@@ -765,6 +792,7 @@ pub(crate) fn active_unlocked_low_groups(
     tables: &ShopTables,
     now: i64,
 ) -> Vec<String> {
+    let now = shelf_time(state, now);
     let low = tables.low_at(now);
     if shop_window_ended(&low, now) {
         return Vec::new();
@@ -793,23 +821,14 @@ pub(crate) fn active_unlocked_low_groups(
 /// 官服 getLowGoodList 的 playerDataDelta 在换期时清空购买记录和累计消费。
 /// 首组 ID 中 _Group_ 之前的部分是期次，过期载荷不能触发轮转。
 pub fn refresh_ls_shop(state: &mut PlayerState, tables: &ShopTables, now: i64) -> RuleResult<bool> {
+    let (now, changed) = advance_shelf(state, now)?;
     let effective = tables.low_at(now);
     if availability::low_catalog(&effective, now).is_err() {
-        return Ok(false);
+        return Ok(changed);
     }
-    let low = some_or!(effective.as_object(), return Ok(false));
-    let Some(group_id) = low
-        .field_array("groups")
-        .and_then(|groups| groups.first())
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-    else {
-        return Ok(false);
-    };
-    let (shop_id, _) = some_or!(group_id.split_once("_Group_"), return Ok(false));
-    if shop_id.is_empty() {
-        return Ok(false);
-    }
+    let group_id = effective["groups"][0].str_or_empty();
+    let shop_id = group_id.split_once("_Group_").map(|(id, _)| id)
+        .filter(|id| !id.is_empty()).or_internal("资质凭证首组缺少期次")?;
     let cur_shop = state
         .get_str(&["shop", "LS", "curShopId"])
         .unwrap_or_default();
@@ -822,7 +841,7 @@ pub fn refresh_ls_shop(state: &mut PlayerState, tables: &ShopTables, now: i64) -
             .array_items()
             .any(|id| id.as_str() == Some(cur_group.as_str()))
         {
-            return Ok(false);
+            return Ok(changed);
         }
         let spent = state.get_i64_or_zero(&["shop", "LS", "lggCostTotal"]);
         let restored =
@@ -864,6 +883,7 @@ fn copy_good_list(table: &Value, mut project: impl FnMut(&[Value]) -> Vec<Value>
     Value::Object(
         fields
             .iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "recall" | "reviewVoucherPeriods"))
             .map(|(key, value)| {
                 let out = match (key.as_str(), value) {
                     ("goodList", Value::Array(rows)) => Value::Array(project(rows)),
@@ -1014,5 +1034,5 @@ fn retain_local_gp(body: &mut Value, prices: &[(String, i64)]) {
 }
 
 pub(crate) fn next_material_expiry(now: i64) -> i64 {
-    recurring::month(now).3.saturating_add(1 + 9 * 86_400)
+    recurring::month(now).3.saturating_add(9 * 86_400)
 }

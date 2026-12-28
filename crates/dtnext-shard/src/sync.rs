@@ -19,6 +19,7 @@ impl ShardWorker {
             }
             AccountSync::Status => {
                 self.refresh_group(uid, ts, refresh::STATUS_START)?;
+                self.refresh_retro(uid, ts)?;
                 self.refresh_online_activities(uid, ts, &[])?;
                 self.refresh_group(uid, ts, refresh::STATUS_END)?;
             }
@@ -52,7 +53,7 @@ impl ShardWorker {
         self.request(uid, now, persist::OP_SANDBOX_V3).commit_refresh(
             "rules::sandbox_v3::refresh",
             resources.sandbox_v3.as_ref(),
-            |player, content| dtnext_rules::sandbox_v3::refresh(&mut player.player, content).map_err(anyhow_to_shard),
+            |player, content| dtnext_rules::sandbox_v3::refresh(&mut player.player, content, now).map_err(anyhow_to_shard),
         )
     }
 }
@@ -79,11 +80,14 @@ impl PlayerRequest<'_> {
             }
             if !matches!(kind, AccountSync::Push) {
                 dtnext_rules::refresh_ap_clock(state, package, ts)?;
+                if let Some(gacha) = resources.gacha.as_deref() {
+                    gacha.refresh_player(state, ts)?;
+                }
             }
             dtnext_rules::clue::refresh_received_clue_day(state, ts)?;
-            // An already-open client may return home before a full login.
-            // Reconcile the same completed-room slots in its normal status delta.
             let project_friend_assist = if matches!(kind, AccountSync::Status) {
+                dtnext_rules::sync_refresh::refresh_status(state, package, ts)?;
+                // 客户端可能在全量同步前回到主页。
                 dtnext_rules::initialize_friend_assist_slots(state, package)?;
                 let contract = package
                     .and_then(|p| p.root("gamedata_const"))
@@ -93,19 +97,21 @@ impl PlayerRequest<'_> {
                 should_project_friend_assist(state, contract)
             } else { false };
             let mut messages = Vec::new();
+            use dtnext_rules::activity_checkin::{self, CheckinSync};
             let read_shared_totals = std::cell::Cell::new(false);
+            let refresh_checkins = |state: &mut PlayerState, package, sync| {
+                activity_checkin::refresh(state, package, ts, sync, |id| {
+                    read_shared_totals.set(true);
+                    resources.checkin_totals.totals(id)
+                }, &resources.switch_releases)
+            };
             if matches!(kind, AccountSync::Data { .. }) {
                 dtnext_rules::story_review::ensure_initialized(state)?;
                 dtnext_rules::settings::initialize_building_assist_slots(state)?;
                 dtnext_rules::initialize_friend_assist_slots(state, package)?;
                 player.sync_cache.refresh_recal_rune(state, &resources.recal_rune, ts)?;
                 if let Some(package) = package {
-                    dtnext_rules::activity_checkin::refresh(
-                        state, package, ts, |id| {
-                            read_shared_totals.set(true);
-                            resources.checkin_totals.totals(id)
-                        }, &resources.switch_releases,
-                    )?;
+                    refresh_checkins(state, package, CheckinSync::Login)?;
                 }
                 if !player.sent_server_notice {
                     let notice: Vec<Value> = dtnext_json::from_slice(&resources.server_notice)?;
@@ -120,10 +126,12 @@ impl PlayerRequest<'_> {
                 messages.extend(unlocks.messages());
             }
             if matches!(kind, AccountSync::Status) {
-                if let Some(package) = package.filter(|p| {
-                    dtnext_rules::activity_checkin::needs_status_refresh(state, p, ts, &resources.switch_releases)
-                }) {
-                    dtnext_rules::activity_checkin::refresh_status(state, package, ts, &resources.switch_releases)?;
+                if let Some(package) = package {
+                    dtnext_rules::retro_refresh::sync_status(state, ts)?;
+                    refresh_checkins(state, package, CheckinSync::Status)?;
+                    let medals = player.sync_cache.refresh_medals(state, package, ts)?;
+                    messages.extend(dtnext_rules::system_push::take_status(state)?);
+                    messages.extend(crate::activities::push::medal_finish(&medals.finished_ids));
                 }
             } else {
                 collect_account_push(state, &mut player.sync_cache, resources, ts, &mut messages)?;

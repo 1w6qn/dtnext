@@ -160,8 +160,6 @@ pub(crate) mod mission_rules {
         };
         let saved = known.unwrap_or_else(|| saved_value(state, meta).max(0));
         let matching_battle = battle.filter(|ctx| stage_clear::stage_matches(meta, &ctx.stage_id));
-        // 代理指挥+只上报一场。使用结算实际增加的通关数，接管或二星仍按一场计。
-        let clears = matching_battle.map_or(0, |ctx| ctx.complete_times.max(1));
         let number = |index| param_at(meta, index).parse::<i64>().ok();
         let (target, value) = match (meta.template.as_str(), param_at(meta, 0)) {
             ("CompleteAnyStage", "0") => {
@@ -170,7 +168,7 @@ pub(crate) mod mission_rules {
                     return Ok(false);
                 }
                 let cleared = if battle.is_some() {
-                    matching_battle.is_some_and(|ctx| stage_clear::meets_rank(meta, ctx.complete_state, None))
+                    matching_battle.is_some_and(|ctx| stage_clear::meets_rank(meta, ctx.complete_state))
                 } else {
                     playing && stage_progress(state, meta) > 0
                 };
@@ -178,18 +176,18 @@ pub(crate) mod mission_rules {
             }
             ("CompleteStageAct", "0") => (
                 number(2),
-                saved.saturating_add(clears),
+                saved.saturating_add(matching_battle
+                    .filter(|ctx| rank_passed(ctx.complete_state))
+                    .map_or(0, BattleMissionCtx::runs)),
             ),
             ("CompleteStageAct", "1") => {
                 // 复刻继承关卡存档，但这些任务要求本期重新通关。
-                let cleared = matching_battle.is_some_and(|ctx| stage_clear::meets_rank(meta, ctx.complete_state, None));
+                let cleared = matching_battle.is_some_and(|ctx| stage_clear::meets_rank(meta, ctx.complete_state));
                 (number(2), saved.saturating_add(i64::from(cleared)))
             }
             ("EnemyKill", "0") => (
                 number(2),
-                saved.saturating_add(matching_battle.map_or(0, |ctx| {
-                    ctx.kills.max(0).saturating_mul(clears)
-                })),
+                saved.saturating_add(matching_battle.map_or(0, BattleMissionCtx::total_kills)),
             ),
             _ => return Ok(false),
         };
@@ -197,7 +195,7 @@ pub(crate) mod mission_rules {
         if target == 1 && known == Some(value) {
             return Ok(false);
         }
-        write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
+        set_node(state, meta, MISSION_STATE_ACTIVE, target, value)
     }
 
     pub(crate) fn claim_open(

@@ -294,7 +294,6 @@ pub fn apply_workshop_projection(state: &mut PlayerState, package: &Package) -> 
     let slot_keys = state
         .object_keys(&["building", "rooms", WORKSHOP_ROOM])
         .unwrap_or_default();
-    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let fixed_ap_cost = fixed_workshop_ap_cost_enabled(state);
     let decode_bonus = crate::workshop_synth::workshop_bonus_decode_enabled(state);
     let charge_projection = fixed_workshop_charge_enabled(state) || decode_bonus;
@@ -303,7 +302,7 @@ pub fn apply_workshop_projection(state: &mut PlayerState, package: &Package) -> 
     let mut changed = 0_usize;
     for slot_id in slot_keys {
         let projection = if let Some((_, operator, ap)) = workshop_operator(state, &slot_id) {
-            let buffs = operator.buffs(package, WORKSHOP_ROOM, false, highest_per_slot);
+            let buffs = operator.buffs(package, WORKSHOP_ROOM, false);
             let active_bonus = if charge_projection && (!decode_bonus || ap > 0.0) {
                 active_bonus_projection(package, &operator.id, &buffs)
             } else {

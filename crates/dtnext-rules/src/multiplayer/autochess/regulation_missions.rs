@@ -5,7 +5,7 @@ use dtnext_rules_core::mission::{
 };
 
 use super::data::{ACTIVITY_ID, is_regulation_version};
-use super::progression::{append_reward, claim_missions, season_missions};
+use super::progression::{append_reward, claim_missions};
 use super::season::state_path;
 
 // 任务确认走通用活动入口，直接按业务时间定位当期奖励，避免重建完整棋局目录。
@@ -55,8 +55,7 @@ pub(crate) fn confirm(
     }
     let mut next = state.fork();
     let mut points = next.get(&path).unwrap_or_default();
-    let missions = season_missions(&missions, ACTIVITY_ID);
-    let mut out = claim_missions(&mut next, ACTIVITY_ID, claim, missions, |_, out, rewards| {
+    let mut out = claim_missions(&mut next, ACTIVITY_ID, claim, &missions, |_, out, rewards| {
         let [reward] = rewards else {
             return Err(RuleError::internal("卫戍协议目标奖励缺失"));
         };

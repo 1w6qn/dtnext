@@ -48,15 +48,6 @@ pub(super) mod activity {
             let package = some_or!(package, return Ok(Some(false)));
             return crate::halfidle::grant_activity_item(state, package, now, reward).map(Some);
         }
-        if ty == "ITEM_PACK" && id == crate::halfidle::ELITE_PACK {
-            let package = some_or!(package, return Ok(Some(false)));
-            for item in crate::halfidle::elite_pack_contents(package, reward)? {
-                if !crate::halfidle::grant_activity_item(state, package, now, &item)? {
-                    return Err(RuleError::internal("次生预案精英进阶信物内容无法发放"));
-                }
-            }
-            return Ok(Some(true));
-        }
         if ty == "CHARM" {
             return crate::act12side::grant_charm(state, package, now, reward).map(Some);
         }
@@ -94,9 +85,11 @@ pub(super) mod activity {
                 || crate::act32side::grant_currency(state, package, now, reward)?
                 || crate::act36side::grant_recipe(state, reward)?
                 || crate::act42side::economy::grant_currency(state, reward)?
+                || crate::act35side::grant_currency(state, reward)?
                 || crate::act38side::grant_currency(state, reward)?
                 || crate::act44side::grant_currency(state, reward)?
                 || SideStory::grant(state, reward)?
+                || crate::arkhub::grant_currency(state, reward)?
                 || crate::multiplayer::interlock::grant_points(state, package, now, reward)?
                 || crate::activity_checkin::year5::grant_currency(state, reward)?
                 || crate::mainss::grant_currency(state, package, reward)?
@@ -146,7 +139,7 @@ pub(crate) mod gallery {
         if depth > MAX_PACK_DEPTH || reward.count <= 0 || reward.count > i32::MAX as i64 || reward.id.is_empty() {
             return Err(RuleError::internal("形艺奖励数量或礼包嵌套无效"));
         }
-        if reward.item_type != "ITEM_PACK" {
+        if !reward.opens_on_grant(Some(package))? {
             out.push(reward.clone());
             return Ok(());
         }
@@ -169,30 +162,19 @@ pub(crate) mod gallery {
         }
         let mut granted = Vec::new();
         for reward in expanded {
-            match reward.item_type.as_str() {
-                "MAGAZINE_LEAF" | "STICKER" => {
-                    grant_gallery_item(state, Some(package), now, &reward)?;
-                    state.record_grant(&reward.id, &reward.item_type, reward.count);
-                }
-                _ => {
-                    RuleError::internal_if(!grant_reward(state, Some(package), now, &reward)?, "形艺奖励未实际发放")?;
-                }
-            }
+            RuleError::internal_if(!grant_reward(state, Some(package), now, &reward)?, "形艺奖励未实际发放")?;
             dtnext_rules_core::reward::merge_item(&mut granted, reward);
         }
         Ok(granted)
     }
 
     // 重复授予唯一物品时不能重置获得时间或版本。
-    fn grant_gallery_item(
+    pub(in super::super) fn grant_gallery_item(
         state: &mut PlayerState,
         package: Option<&Package>,
         now: i64,
         reward: &crate::RewardBundle,
-    ) -> RuleResult<bool> {
-        if !matches!(reward.item_type.as_str(), "MAGAZINE_LEAF" | "STICKER") {
-            return Ok(false);
-        }
+    ) -> RuleResult {
         RuleError::internal_if(reward.count != 1, "特辑封面和收藏贴是唯一物品")?;
         let package = package.or_internal("形艺唯一物品发放缺少内容包")?;
         state.try_update(|draft| {
@@ -217,7 +199,7 @@ pub(crate) mod gallery {
                 }
                 _ => unreachable!(),
             }
-            Ok(true)
+            Ok(())
         })
     }
 }

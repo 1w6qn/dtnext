@@ -65,11 +65,7 @@ pub(super) fn battle_finish_checked(
         }
         return finish_simulation(state, package, &pending, stage_id, complete_state);
     }
-    if activities
-        .restore_retro_stage(stage_id, &mut stage)
-        .is_none()
-        || stage.is_campaign() != campaign_entry
-    {
+    if stage.is_campaign() != campaign_entry {
         return Ok(Outcome::rejected());
     }
     if let Some(outcome) = activities.finish_escort(state, stage_id, complete_state, &report)? {
@@ -208,11 +204,17 @@ impl<'a> Settlement<'a, cost::Cost> {
         battle_id: &'a str,
         drop_patterns: Option<&drop_patterns::DropPatterns>,
     ) -> RuleResult<Outcome> {
+        let mut activity = activities.battle(
+            self.stage,
+            self.report,
+            battle_id,
+            self.outcome.complete_state,
+        );
         if self.outcome.is_practice {
-            self.outcome.evidence.hit("演习只处理未通关记录和适用任务");
+            self.outcome.evidence.hit("演习只处理未通关记录、适用任务和勋章");
+            activity.record_medals(state, &self.outcome, 1)?;
             self.outcome
                 .record_incomplete_stage(state, &self.stage.stage_id, false)?;
-            // 演习也计入 CompleteStage 和 CompleteStageAnyType。
             if self.passed() {
                 crate::mission::on_battle_finish(
                     state,
@@ -224,15 +226,13 @@ impl<'a> Settlement<'a, cost::Cost> {
             return Ok(self.outcome);
         }
 
-        let mut activity = activities.battle(
-            self.stage,
-            self.report,
-            battle_id,
-            self.outcome.complete_state,
-        );
-        activity.record_encounters(state, &mut self.outcome)?;
+        activity.record_encounters(state, &mut self.outcome, self.phase.runs)?;
+        if let Some(permit) = self.pending.get("permit") {
+            super::permit::settle(state, self.package, permit, self.started_at, self.now, &mut self.outcome)?;
+        }
         if self.outcome.complete_state == FAIL_STATE && !self.outcome.campaign {
             self.on_failure(state, &activity)?;
+            activity.record_medals(state, &self.outcome, 1)?;
             return Ok(self.outcome);
         }
 
@@ -248,25 +248,9 @@ impl<'a> Settlement<'a, cost::Cost> {
             self.phase.total,
             self.phase.runs,
             first_pass,
+            &self.phase.linked,
             drop_patterns,
         )?;
-        if self.outcome.complete_state == COMPLETE_STATE
-            && !self.outcome.campaign
-            && !self.outcome.is_replay
-            && self.phase.single()
-            && !continuous::flag(self.report, "giveUp")
-            && !continuous::flag(self.report, "interrupt")
-        {
-            compatibility::sync_completed(
-                state,
-                self.package,
-                self.stage,
-                self.pending,
-                self.started_at,
-                self.now,
-                &mut self.outcome,
-            )?;
-        }
 
         // 此时剿灭和联锁竞赛的退款已确定，代理指挥+只计实际结算场次。
         let ap_spent = self.phase.total.saturating_sub(self.outcome.ap_fail_return);

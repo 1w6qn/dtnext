@@ -316,6 +316,18 @@ pub(in crate::rlv2) mod routes {
         if theme == "rogue_2" {
             return engine::rogue_2_events::feeding_branch(menus, detail, scene, row, roll);
         }
+        if theme == "rogue_3" && matches!(row.id.as_str(), "choice_ro3_ent1_1" | "choice_ro3_ent1_4") {
+            // 官表给出结果幕与奖项，抽取比例见 PRTS「探索者的银凇止境/事件一览」。
+            let mut rng = engine::SeededRng::new(roll);
+            let result = match engine::rng_below(&mut rng, 100) {
+                0..=19 => 1,
+                20..=39 => 2,
+                40..=54 => 3,
+                55..=59 => 4,
+                _ => 5,
+            };
+            return Ok(Some(format!("scene_ro3_ent1_{result}")));
+        }
         if row.id == "choice_ro6_bat5_8" {
             return Ok(Some(engine::rogue_6_story::lake_outcome(roll)));
         }
@@ -408,7 +420,7 @@ pub(in crate::rlv2) mod routes {
     };
     pub(in crate::rlv2) use engine::rogue_5_combat::record_hp_cost as record_copper_hp_cost;
     pub(in crate::rlv2) use engine::rogue_1_endings::event_battle as route_battle;
-    pub(in crate::rlv2) use engine::rogue_2_archive::{lose_hp as record_archive_hp_loss, printer_roll as printer_followup};
+    pub(in crate::rlv2) use engine::rogue_2_archive::printer_roll as printer_followup;
     pub(in crate::rlv2) use engine::rogue_2_commission::{
         accept as accept_commission, resource as commission_resource, gold_spent as commission_gold_spent,
     };

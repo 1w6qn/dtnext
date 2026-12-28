@@ -4,15 +4,14 @@ use super::{Grant, RunRewards};
 use crate::rlv2::{
     add_inventory_relic, content, push,
     random::{active_pool_config, pool_index},
-    rng_below, rogue_2_archive, rogue_2_modes, rogue_3_chaos, rogue_4_mechanics, rogue_6,
-    rogue_6_relics, roguelike_item_type, PoolKind, SeededRng,
+    rng_below, rogue_2_modes, rogue_3_chaos, rogue_4_mechanics, rogue_6,
+    rogue_6_relics, PoolKind, SeededRng,
 };
 
 // 原包没有给出池成员和权重。沿用黑流树海档案 2026-10-25 的观测名单，
 // 按 2.7.91 各主题 Items 中名称、描述均唯一匹配的 legacy 编号等权抽取。
 pub(in crate::rlv2) fn draw_small_gift(
     state: &mut PlayerState,
-    pkg: &Package,
     theme: &str,
     detail: &Record<'_>,
     current: &Value,
@@ -33,18 +32,15 @@ pub(in crate::rlv2) fn draw_small_gift(
         ],
         _ => return Err(RuleError::internal(format!("{theme} 未配置古地树实奖励池"))),
     };
-    let available =
-        (theme == "rogue_6").then(|| rogue_6_relics::random_pool(state, detail, current));
+    let available = if theme == "rogue_6" {
+        rogue_6_relics::random_pool(state, detail, current)
+    } else {
+        crate::rlv2::archive::relics::pool(state, detail, current, theme)
+    };
     let candidates = numbers
         .iter()
         .map(|number| format!("{theme}_relic_legacy_{number}"))
-        .filter(|id| roguelike_item_type(detail, id) == Some("RELIC"))
-        .filter(|id| {
-            available.as_ref().map_or_else(
-                || !content::has_relic_family(pkg, current, id),
-                |pool| pool.contains(id),
-            )
-        })
+        .filter(|id| available.contains(id))
         .collect::<Vec<_>>();
     candidates
         .get(rng_below(rng, candidates.len()))
@@ -68,12 +64,12 @@ impl Grant<'_, '_> {
         for _ in 0..count {
             let id = match (theme, pool) {
                 (_, "pool_small_gift") => {
-                    draw_small_gift(self.state, pkg, theme, detail, self.current, rng)?
+                    draw_small_gift(self.state, theme, detail, self.current, rng)?
                 }
                 ("rogue_2", "pool_meide" | "pool_meide_challenge") => {
                     // 原包只给出随机收藏品数量，沿用本局解锁资格与收藏品池权重。
                     let mut candidates =
-                        rogue_2_archive::pool(self.state, pkg, detail, self.current, "relic");
+                        crate::rlv2::archive::relics::pool(self.state, detail, self.current, theme);
                     let config = active_pool_config(self.state, theme)?;
                     let index = pool_index(rng, &candidates, config.as_ref(), PoolKind::ItemRelic)
                         .or_internal("萨尔贡的慷慨没有可发放的收藏品")?;
@@ -86,8 +82,8 @@ impl Grant<'_, '_> {
                     .or_internal("密文板奖励池为空")?,
                 ("rogue_4", "pool_sacrifice_n" | "pool_sacrifice_r") => {
                     let rarity = if pool.ends_with("_r") { 3 } else { 2 };
-                    let items =
-                        rogue_4_mechanics::reward_candidates(pkg, self.current, rarity, 1, rng)?;
+                    let locked = crate::rlv2::archive::relics::unavailable(self.state, detail, self.current, theme);
+                    let items = rogue_4_mechanics::reward_candidates(pkg, self.current, &locked, rarity, 1, rng)?;
                     let Some(item) = items.first() else { break };
                     item.field_str("id")
                         .or_internal("献祭奖励缺少藏品编号")?

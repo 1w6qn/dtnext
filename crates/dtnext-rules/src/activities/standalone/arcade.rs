@@ -312,28 +312,25 @@ fn badge_unlocked(row: ObjectRow<'_>) -> bool {
     row.get_i64("status") == Some(UNLOCKED) || row.get_str("status").as_deref() == Some("Unlocked")
 }
 
-pub(crate) fn has_all_badges(
+pub(crate) fn badge_progress(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     activity_id: &str,
-) -> Option<bool> {
+) -> Option<(i64, i64)> {
     let schedule = content::schedule(package, activity_id)?;
     if !schedule.rewarding(now) {
         return None;
     }
     let activity = content::load(package, activity_id).ok()?;
-    Some(
-        activity
-            .badges
-            .iter()
-            .flat_map(|badge| &badge.tiers)
-            .all(|tier| {
-                state
-                    .object_row(&["activity", TYPE, activity_id, "badge", &tier.id])
-                    .is_some_and(badge_unlocked)
-            }),
-    )
+    // 两期均为八枚珐琅，多档升级只计同一枚。
+    let unlocked = activity.badges.iter().filter(|badge| {
+        badge.tiers.iter().any(|tier| {
+            state.object_row(&["activity", TYPE, activity_id, "badge", &tier.id])
+                .is_some_and(badge_unlocked)
+        })
+    }).count();
+    Some((unlocked as i64, activity.badges.len() as i64))
 }
 
 pub fn claim(

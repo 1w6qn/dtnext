@@ -134,18 +134,17 @@ fn candidates(
     Ok(pool)
 }
 
-fn available_traits(content: &Content<'_>) -> u32 {
-    // TraitData 的键是位序，首条虽未入表，官方道具掩码仍包含第 0 位。
-    content
-        .module
-        .records("TraitData")
-        .fold(1_u32, |mask, row| {
-            mask | row
-                .i64("Key")
-                .and_then(|key| u32::try_from(key).ok())
-                .and_then(|bit| 1_u32.checked_shl(bit))
-                .unwrap_or(0)
-        })
+fn available_traits(content: &Content<'_>) -> RuleResult<u32> {
+    let mut mask = 0;
+    for row in content.module.records("TraitData") {
+        mask |= row
+            .i64("Key")
+            .and_then(|key| u32::try_from(key).ok())
+            .and_then(|bit| 1_u32.checked_shl(bit))
+            .or_internal("奇象特性位序无效")?;
+    }
+    RuleError::internal_if(mask == 0, "缺少奇象特性配置")?;
+    Ok(mask)
 }
 
 fn random_persona(rng: &mut SeededRng, allowed: u32) -> u32 {
@@ -172,7 +171,7 @@ pub(super) fn create(
     if pool.is_empty() {
         return Ok(None);
     }
-    let trait_bits = available_traits(content);
+    let trait_bits = available_traits(content)?;
     let mask = effect.map_or(0, |effect| effect.trait_mask) & trait_bits;
     let mut rng = request_rng(args, now, dex.sequence, uid)?;
     let count = if summon {
@@ -201,12 +200,13 @@ pub(super) fn create(
             alter_of,
         } = candidate;
         encounters.push(Creature {
-            unique_id: dex.next_capture_id()?,
+            unique_id: dex.next_creature_id()?,
             template_id,
             persona,
             rarity,
             liked: false,
-            source_uid: uid.to_owned(),
+            gain_time: 0,
+            source: String::new(),
         });
         species.push(Species {
             template_id,
@@ -214,6 +214,7 @@ pub(super) fn create(
             alter_of,
             active,
             personas: BTreeSet::from([persona]),
+            caught_count: 0,
         });
     }
     Ok(Some(Encounter {
@@ -246,19 +247,31 @@ pub(super) fn lure_effect(dex: &Dex, content: &Content<'_>) -> RuleResult<Option
         .transpose()
 }
 
+impl Content<'_> {
+    pub(super) fn species(&self, template_id: i64, persona: u32, now: i64) -> RuleResult<Species> {
+        let row = int_value(self.module, "CreatureData", template_id)
+            .or_internal("奇象生物缺少内容包定义")?;
+        Ok(Species {
+            template_id,
+            rarity: row.require_i64("Rarity")?,
+            alter_of: values(self.module, "CreatureData")
+                .find(|base| base.i64("AlterNumId") == Some(template_id))
+                .and_then(|base| base.i64("CreatureNumId")),
+            active: now >= PHASE_TWO && row.require_bool("UpWeightTagIsShow")?,
+            personas: BTreeSet::from([persona]),
+            caught_count: 0,
+        })
+    }
+}
+
 pub(super) fn from_pheromone(
     dex: &mut Dex,
     content: &Content<'_>,
     now: i64,
-    uid: &str,
     pheromone: Pheromone,
 ) -> RuleResult<Encounter> {
     let (_, stage) = capture_map(pheromone.map_id)?;
-    let template_id = pheromone.template_id;
-    let row = int_value(content.module, "CreatureData", template_id)
-        .or_internal("信息素奇象生物缺少内容包定义")?;
-    let persona = pheromone.persona;
-    let rarity = row.require_i64("Rarity")?;
+    let species = content.species(pheromone.template_id, pheromone.persona, now)?;
     Ok(Encounter {
         map_id: pheromone.map_id,
         area_id: None,
@@ -267,22 +280,15 @@ pub(super) fn from_pheromone(
         capture_type: CAPTURE_PHEROMONE,
         battle_id: None,
         creatures: vec![Creature {
-            unique_id: dex.next_capture_id()?,
-            template_id,
-            persona,
-            rarity,
+            unique_id: dex.next_creature_id()?,
+            template_id: species.template_id,
+            persona: pheromone.persona,
+            rarity: species.rarity,
             liked: false,
-            source_uid: uid.to_owned(),
+            gain_time: 0,
+            source: String::new(),
         }],
-        species: vec![Species {
-            template_id,
-            rarity,
-            alter_of: values(content.module, "CreatureData")
-                .find(|base| base.i64("AlterNumId") == Some(template_id))
-                .and_then(|base| base.i64("CreatureNumId")),
-            active: now >= PHASE_TWO && row.require_bool("UpWeightTagIsShow")?,
-            personas: BTreeSet::from([persona]),
-        }],
+        species: vec![species],
         uses_lure: false,
         bag_limit: content.limit("ArkdexCreatureBagMaxNum")?,
         pheromone: Some(pheromone),

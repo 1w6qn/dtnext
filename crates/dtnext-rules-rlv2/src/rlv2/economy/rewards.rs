@@ -10,7 +10,7 @@ use super::{credit_gold, record_capacity, wallet, GrantOrigin, RunRewards};
 use crate::rlv2::{
     add_property_i64, apply_resource_gain,
     buffs::{configured_item, RewardTarget},
-    random, rogue_1_opening, rogue_2_modes, rogue_2_progress, roguelike_item_type, runtime,
+    random, rogue_1_opening, rogue_2_modes, roguelike_item_type, runtime,
     sample_cap, RelicBuff, SeededRng,
 };
 pub(in crate::rlv2) use pools::draw_small_gift;
@@ -157,7 +157,7 @@ impl<'a, 's> Grant<'a, 's> {
         let before = self.balance(kind, id);
         match kind {
             "GOLD" => credit_gold(self.state, self.player, theme, count, false),
-            "HP" if theme == "rogue_1" && matches!(origin, GrantOrigin::Effect) => {
+            "HP" if count > 0 && theme == "rogue_1" && matches!(origin, GrantOrigin::Effect) => {
                 apply_resource_gain(&mut self.player["property"], detail, id, count)
             }
             "HP" => self.change_hp(count),
@@ -166,7 +166,7 @@ impl<'a, 's> Grant<'a, 's> {
             "EXP" => self.gain_experience(count)?,
             "SQUAD_CAPACITY" => {
                 add_property_i64(self.player, "capacity", count);
-                record_capacity(self.state, theme, self.player)?;
+                record_capacity(self.state, theme, &self.player["property"])?;
             }
             "SHIELD" => add_property_i64(self.player, "shield", count),
             "RELIC" | "LEGACY" => {
@@ -177,7 +177,7 @@ impl<'a, 's> Grant<'a, 's> {
             "LOCKED_TREASURE" => self.open_chest(actual)?,
             "CUSTOM_TICKET" => self.custom_ticket(id, count, origin)?,
             "RECRUIT_TICKET" | "UPGRADE_TICKET" => self.recruit_tickets(id, count, origin)?,
-            "ACTIVE_TOOL" if count > 0 => self.active_tool(id, count)?,
+            "ACTIVE_TOOL" if count > 0 => self.active_tool(id)?,
             "DICE_POINT" => self.dice_points(count),
             "CAPSULE" => self.capsule(id, count, actual)?,
             "BP_POINT" => self.battle_pass_points(count)?,
@@ -201,8 +201,8 @@ impl<'a, 's> Grant<'a, 's> {
         if self.rogue_1_exploring {
             rogue_1_opening::refresh_mission(self.state, pkg, self.player);
         }
-        if theme == "rogue_2" && matches!(kind, "RELIC" | "CAPSULE") {
-            rogue_2_progress::note_symbols(self.state, self.current)?;
+        if matches!(theme, "rogue_2" | "rogue_6") && matches!(kind, "RELIC" | "CAPSULE") {
+            crate::rlv2::archive::collections::note_symbols(self.state, self.current)?;
         }
         Ok(())
     }

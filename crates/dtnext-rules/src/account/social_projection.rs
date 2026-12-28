@@ -6,7 +6,7 @@ pub mod social_profile {
     use std::collections::{BTreeMap, BTreeSet};
     use crate::reset::game_day_key;
     use crate::social_ops::{
-        custom_medal_layout, owned_template_medals, MedalBoard, MEDAL_BOARD, MEDAL_BOARD_FIELDS,
+        custom_medal_layout, owned_template_medals, MedalBoard, MEDAL_BOARD,
         MEDAL_BOARD_LIST,
     };
     use dtnext_rules_core::prelude::*;
@@ -23,8 +23,21 @@ pub mod social_profile {
         pub now: i64,
         pub phase_now: i64,
         pub visited_friend_ids: Vec<String>,
-        /// 请求者当前有效库存中，按赠送者 uid 统计的线索张数，不是历史赠送总量。
+        pub visited_shares: BTreeMap<String, i64>,
         pub received_clue_count: BTreeMap<String, i64>,
+        pub sent_clue_types: BTreeMap<String, BTreeSet<String>>,
+    }
+
+    pub(crate) fn sent_clue_types(
+        state: &mut PlayerState,
+        now: i64,
+    ) -> RuleResult<BTreeMap<String, BTreeSet<String>>> {
+        let day = crate::ext::ext_get_i64(state, &["clue", "sent", "day"]);
+        if day != Some(game_day_key(now)) {
+            return Ok(BTreeMap::new());
+        }
+        crate::ext::ext_read(state, &["clue", "sent", "friends"])?
+            .or_internal("当天线索赠送记录缺失")
     }
 
     pub fn social_profile_context(
@@ -32,56 +45,46 @@ pub mod social_profile {
         viewer_uid: &str,
         now: i64,
         phase_now: i64,
-    ) -> SocialProfileContext {
-        // 旧名单只有 UTC 日编号。UTC 20:00 后同日访问可能属于上个游戏日，无法推断今日已访。
-        let mut visited_friend_ids = if now.rem_euclid(86_400) < 20 * 3600
-            && viewer.get_i64(&["dnExt", "meetingBoard", "visitCreditDay"])
-                == Some(now.div_euclid(86_400))
-        {
-            viewer.get(&["dnExt", "meetingBoard", "visitCreditIds"])
-                .as_ref().and_then(Value::as_array).into_iter().flatten()
-                .filter_map(account_id)
-                .filter(|id| !id.is_empty() && id != viewer_uid)
-                .collect::<BTreeSet<_>>()
-        } else {
-            BTreeSet::new()
-        };
-        if let Some(Value::Object(last_visits)) =
-            viewer.get(&["dnExt", "socialRelations", "lastVisits"])
-        {
-            let business_day = game_day_key(now);
-            for (friend_uid, visit) in last_visits {
-                // 新的逐好友时间戳优先；已知过期/无效时间也不得被旧名单重新判真。
-                visited_friend_ids.remove(&friend_uid);
-                if friend_uid.is_empty() || friend_uid == viewer_uid {
-                    continue;
-                }
-                let ts = some_or!(visit.as_i64(), continue);
-                if ts > 0 && ts <= now && game_day_key(ts) == business_day {
-                    visited_friend_ids.insert(friend_uid);
-                }
-            }
-        }
+        clue: Option<&crate::ClueConstants>,
+    ) -> RuleResult<SocialProfileContext> {
+        let business_day = game_day_key(now);
+        let visited_friend_ids = viewer.object_rows(&["dnExt", "socialRelations", "lastVisits"])
+            .into_iter().flatten()
+            .filter(|(_, visit)| visit.as_i64()
+                .is_some_and(|ts| ts > 0 && ts <= now && game_day_key(ts) == business_day))
+            .map(|(friend_uid, _)| friend_uid.to_string())
+            .collect();
+        let visited_shares = viewer.object_rows(&["dnExt", "meetingBoard", "visitedShare"])
+            .into_iter().flatten()
+            .filter_map(|(friend_uid, deadline)| {
+                let deadline = deadline.as_i64().filter(|ts| *ts > now)?;
+                Some((friend_uid.to_string(), deadline))
+            })
+            .collect();
         let mut received_clue_count = BTreeMap::<String, i64>::new();
-        if !viewer_uid.is_empty() {
-            if let Some(room) = meeting_room(viewer) {
-                for clue in live_clues(&room, now) {
-                    let sender = some_or!(clue.get("uid").and_then(account_id), continue);
-                    if sender.is_empty() || sender == viewer_uid {
-                        continue;
-                    }
-                    let count = received_clue_count.entry(sender).or_default();
-                    *count = (*count + 1).min(i32::MAX as i64);
-                }
+        // “最近”未见独立配置，按线索有效期统计投递回执。上板、消耗或领取不改变赠送事实。
+        for (id, receipt) in viewer.object_rows(&["dnExt", "socialReceipts"]).into_iter().flatten() {
+            let Some(rest) = id.strip_prefix("clue:") else { continue };
+            let Some((sender, rest)) = rest.split_once(':') else { continue };
+            let Some((recipient, _)) = rest.split_once(':') else { continue };
+            if recipient != viewer_uid || sender == viewer_uid {
+                continue;
+            }
+            let clue = clue.or_internal("内容包缺少线索有效期")?;
+            if receipt.as_i64().is_some_and(|ts| ts <= now && clue.gift_expiry(ts) > now) {
+                let count = received_clue_count.entry(sender.to_owned()).or_default();
+                *count = (*count + 1).min(i64::from(i32::MAX));
             }
         }
-        SocialProfileContext {
+        Ok(SocialProfileContext {
             viewer_uid: viewer_uid.to_string(),
             now,
             phase_now,
-            visited_friend_ids: visited_friend_ids.into_iter().collect(),
+            visited_friend_ids,
+            visited_shares,
             received_clue_count,
-        }
+            sent_clue_types: sent_clue_types(viewer, now)?,
+        })
     }
 
     pub fn social_profile_for(
@@ -89,26 +92,27 @@ pub mod social_profile {
         target_uid: &str,
         context: &SocialProfileContext,
         package: Option<&Package>,
-    ) -> Value {
+    ) -> RuleResult<Value> {
         let mut profile = social_profile_with_package(target, target_uid, package);
+        profile["board"] = json!(crate::clue::held_clue_types(target, context.now)?.unwrap_or_default());
         // 没有请求者身份时不猜测关系，自查询也不能将自产/旧版自环线索算作好友赠送。
         if context.viewer_uid.is_empty() || context.viewer_uid == target_uid {
-            return profile;
+            return Ok(profile);
         }
-        let room = meeting_room(target);
-        let info_share_visited = room.as_ref().and_then(|room| room["visitedUser"].as_array())
-            .is_some_and(|users| users.iter().filter_map(account_id).any(|uid| uid == context.viewer_uid));
-        let clue_receive_from_me = room.iter()
-            .flat_map(|room| live_clues(room, context.now))
-            .filter(|clue| account_id(&clue["uid"]).as_deref() == Some(context.viewer_uid.as_str()))
-            .filter_map(|clue| clue_type(&clue["type"]))
-            .collect::<BTreeSet<_>>();
+        let info_share_visited = context.visited_shares.get(target_uid)
+            .is_some_and(|deadline| profile["infoShare"].as_i64() == Some(*deadline))
+            || meeting_slot_id(target)
+                .and_then(|slot| target.get(&["building", "rooms", "MEETING", &slot, "visitedUser"]))
+                .is_some_and(|users| users.as_array().is_some_and(|users| users.iter()
+                    .filter_map(account_id).any(|uid| uid == context.viewer_uid)));
         profile["infoShareVisited"] = json!(i32::from(info_share_visited));
         profile["clueSendToMe"] = json!(context.received_clue_count
             .get(target_uid).copied().unwrap_or(0).clamp(0, i32::MAX as i64));
-        profile["clueReceiveFromMe"] = json!(clue_receive_from_me);
+        if let Some(types) = context.sent_clue_types.get(target_uid) {
+            profile["clueReceiveFromMe"] = json!(types);
+        }
         profile["recentVisited"] = json!(context.visited_friend_ids.iter().any(|uid| uid == target_uid));
-        profile
+        Ok(profile)
     }
 
     pub fn set_friend_private(state: &mut PlayerState, enabled: bool) -> RuleResult<bool> {
@@ -302,30 +306,8 @@ pub mod social_profile {
         }
     }
 
-    /// 客户端按阵营名称查 clue_data.ClueTypes 后转换成编号；协议仍传 RHINE 等 type 名称。
-    fn clue_type(value: &Value) -> Option<&str> {
-        value.as_str().filter(|text| !text.is_empty())
-    }
-
     fn meeting_slot_id(state: &mut PlayerState) -> Option<String> {
         state.object_keys(&["building", "rooms", "MEETING"])?.into_iter().next()
-    }
-
-    fn meeting_room(state: &mut PlayerState) -> Option<Value> {
-        let slot = meeting_slot_id(state)?;
-        state.get(&["building", "rooms", "MEETING", &slot])
-    }
-
-    // 上板线索仍在 ownStock。待接收和已入库的线索都算持有，只对未过期项去重。
-    fn live_clues(room: &Value, now: i64) -> impl Iterator<Item = &Value> {
-        let mut ids = BTreeSet::new();
-        ["ownStock", "receiveStock"].into_iter()
-            .filter_map(move |key| room[key].as_array())
-            .flatten()
-            .filter(move |&clue| {
-                clue["ts"].as_i64().is_none_or(|expiry| expiry > now)
-                    && clue["id"].as_str().is_some_and(|id| !id.is_empty() && ids.insert(id))
-            })
     }
 
     pub fn nickname(state: &mut PlayerState) -> String {
@@ -509,22 +491,6 @@ pub mod social_profile {
             _ => legacy.legacy_selection().and_then(entry).into_iter().collect(),
         };
         (board, boards)
-    }
-
-    // 本人名片使用 PlayerMedalBoard 的 JSON 别名，请求和存档仍用原字段名。
-    pub fn own_medal_boards_for_wire(state: &mut PlayerState) -> Option<Value> {
-        let mut projected = state.get(MEDAL_BOARD_LIST)?;
-        let mut changed = false;
-        for row in projected.as_array_mut()? {
-            let Some(row) = row.as_object_mut() else { continue };
-            for (stored, wire) in MEDAL_BOARD_FIELDS {
-                if let Some(reference) = row.remove(stored) {
-                    row.entry(wire).or_insert(reference);
-                    changed = true;
-                }
-            }
-        }
-        changed.then_some(projected)
     }
 }
 

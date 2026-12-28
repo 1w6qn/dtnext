@@ -7,7 +7,7 @@ use super::super::{
 use super::choices::{qualifies_for_yan_gate, shield_trade, trial_choice, trial_payment};
 use super::Settlement;
 use crate::rlv2::economy::{ResourceQuote, SpendKind};
-use crate::rlv2::{difficulty_effects, random, rogue_5_combat, rogue_5_mechanics, run_counter_add};
+use crate::rlv2::{difficulty_effects, random, rogue_5_mechanics, run_counter_add};
 
 pub(in crate::rlv2) fn followup(
     state: &mut PlayerState,
@@ -227,14 +227,10 @@ impl Settlement<'_> {
                 "pool_reroll_copper_high"
             }
             "choice_ro5_spband_35" | "choice_ro5_spband1_29" => {
-                let before = self.player["property"]["hp"]["current"].i64_or_zero();
                 self.grant("rogue_5_hp", -5)?;
-                let paid =
-                    before.saturating_sub(self.player["property"]["hp"]["current"].i64_or_zero());
-                rogue_5_combat::record_hp_cost(self.pkg, self.current, paid);
                 "pool_reroll_copper_low"
             }
-            _ => "",
+            _ => "pool_reroll_copper",
         };
         let gained = agent::reroll_coins(
             self.state,

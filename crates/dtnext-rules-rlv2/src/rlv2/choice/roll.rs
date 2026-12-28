@@ -33,7 +33,7 @@ impl SceneChoice<'_> {
         let result = &mut dice["result"];
         let roll = result["diceRoll"].i64_or_zero();
         result["reward"] = Value::Array(rolls::wish_rewards(
-            draft.state, self.pkg, self.detail, &draft.current, &chosen, roll, id,
+            draft.state, self.detail, &draft.current, &chosen, roll, id,
         ));
         crate::ext::ext_set(draft.state, &["rlv2", "run", "wish", id], Value::Array(chosen))?;
         if roll == 1 && native_growth::run(draft.state, self.pkg, self.theme, Growth::WishReroll) > 0 {

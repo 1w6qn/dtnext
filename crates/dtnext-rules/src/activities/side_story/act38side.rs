@@ -277,9 +277,10 @@ pub fn get_info(
     let mut puzzle_data = BTreeMap::new();
     let mut puzzle_info_map = BTreeMap::new();
     for (id, schedule) in activity.puzzles.into_iter().filter(|(_, s)| s.start <= now) {
-        let board = plates.board(schedule.order);
+        let board = plates.board(schedule.order)?;
+        let solve_plate_id = format!("puzzle_plate_{}", schedule.order);
         puzzle_data.insert(
-            id.clone(),
+            solve_plate_id.clone(),
             PuzzlePattern {
                 plate_content: board.target.cells(),
             },
@@ -287,7 +288,7 @@ pub fn get_info(
         let details = PuzzleDetails {
             start_time: schedule.start,
             plate_group_id_list: board.groups,
-            solve_plate_id: id.clone(),
+            solve_plate_id,
             slot_num: board.slots,
             hint_times: board.hints,
             hint_plate_list: progress.hints(&id).slots,
@@ -312,7 +313,7 @@ fn submitted_board(
     let schedule = activity
         .puzzles
         .get(puzzle_id).filter(|s| s.start <= now).or_bad_request("烟花委托尚未开放")?;
-    let board = plates.board(schedule.order);
+    let board = plates.board(schedule.order)?;
     let submitted = board.submitted(solution)?;
     Ok((board, submitted))
 }

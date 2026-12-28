@@ -103,7 +103,7 @@ fn cap_skill_profile(
         }
         skill.insert("specializeLevel".into(), json!(0));
     }
-    let unlocked = |skill: &Value| skill["unlock"] == 1 || skill["unlock"] == true;
+    let unlocked = dtnext_rules_core::character::skill_unlocked;
     let selected = preferred
         .filter(|&index| skills.get(index).is_some_and(unlocked))
         .or_else(|| skills.iter().position(unlocked))
@@ -111,7 +111,7 @@ fn cap_skill_profile(
     profile["defaultSkillIndex"] = json!(selected);
     if let Some(id) = profile["currentEquip"].as_str().filter(|id| !id.is_empty()) {
         let unlocked = dtnext_rules_core::equipment::lookup(pkg, id)
-            .is_some_and(|(equip, _)| effective_level >= (equip.unlock_phase, equip.unlock_level));
+            .is_some_and(|(equip, _)| equip.available_at(effective_level.0, effective_level.1));
         if !unlocked {
             profile["currentEquip"] = Value::Null;
         }
@@ -296,14 +296,6 @@ pub(super) fn mark_candle_ticket(result: &mut Value, pkg: &Package, theme: &str,
     true
 }
 
-/// 存档里的数值可能是整数或浮点（favorPoint 历史数据有过小数）；客户端只接受 int。
-fn value_round_i64(value: &Value) -> i64 {
-    value
-        .as_i64()
-        .or_else(|| value.as_f64().map(|number| number.round() as i64))
-        .unwrap_or(0)
-}
-
 fn value_to_string(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -331,7 +323,7 @@ fn candidate_profile(
     let mut candidate = json!({
         "instId": index.to_string(),
         "charId": source["charId"].str_or_empty(),
-        "favorPoint": value_round_i64(&source["favorPoint"]),
+        "favorPoint": dtnext_rules_core::favor::whole_points(source["favorPoint"].as_f64().unwrap_or(0.0)),
         "potentialRank": source["potentialRank"].i64_or_zero(),
         "mainSkillLvl": source["mainSkillLvl"].as_i64().unwrap_or(1),
         "level": level,
@@ -583,6 +575,7 @@ pub(in crate::rlv2) mod assist {
                     false,
                 );
                 recruit["population"] = json!(cost.max(0));
+                apply_assist_skills(source, &mut recruit);
                 project_capped_skills(pkg, &mut recruit);
                 crate::rlv2::training_effects::project_char(state, &theme, char_id, &mut recruit);
                 let mut shown = orig.clone();
@@ -614,6 +607,17 @@ pub(in crate::rlv2) mod assist {
         Ok(offered)
     }
 
+    fn apply_assist_skills(source: &Value, operator: &mut Value) {
+        operator["defaultSkillIndex"] = json!(source["skillIndex"].i64_or_zero());
+        if let Some(templates) = operator.get_mut("tmpl").and_then(Value::as_object_mut) {
+            for (id, profile) in templates {
+                if let Some(selected) = source["tmpl"][id]["skillIndex"].as_i64() {
+                    profile["defaultSkillIndex"] = json!(selected);
+                }
+            }
+        }
+    }
+
     fn build_assist_recruit_candidate(
         index: usize,
         source: &Value,
@@ -624,7 +628,6 @@ pub(in crate::rlv2) mod assist {
         candidate["type"] = json!("ASSIST");
         candidate["skin"] = source["skinId"].clone();
         candidate["exp"] = json!(0);
-        candidate["defaultSkillIndex"] = json!(0);
         candidate["upgradeLimited"] = json!(capped);
         candidate["charBuff"] = json!([]);
         candidate["troopInstId"] = json!("0");
@@ -707,20 +710,18 @@ pub(in crate::rlv2) mod assist {
         let source = orig["assistSlotIndex"].as_u64()
             .and_then(|slot| orig["assistCharList"].get(slot as usize))
             .filter(|source| source["charId"] == assist_char_id && source["evolvePhase"] == 2);
-        if activation::native_ticket_direct_upgrade(&detail, &theme, ticket_id) {
-            if let Some(source) = source {
-                project_direct_upgrade(source, &mut result);
-            }
-        }
         let candle = mark_candle_ticket(&mut result, pkg, &theme, ticket_id);
         result["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);
         crate::rlv2::training_effects::project_char(state, &theme, assist_char_id, &mut result);
         project_capped_skills(pkg, &mut result);
         let RecruitEntry { mut player, cost, mut troop, mut troop_chars } =
             prepare_recruit(&mut current, &result)?;
-        let troop_index = next_troop_inst(state, &troop_chars)?.to_string();
+        let instance = next_troop_inst(state, &troop_chars)?;
+        let troop_index = instance.to_string();
         if result["upgradeLimited"] == true {
-            let mut upgrade = source.or_internal("助战进阶快照缺失")?.clone();
+            let source = source.or_internal("助战进阶快照缺失")?;
+            let mut upgrade = source.clone();
+            apply_assist_skills(source, &mut upgrade);
             upgrade["skin"] = result["skin"].clone();
             upgrade["favorPoint"] = result["favorPoint"].clone();
             upgrade["exp"] = json!(0);
@@ -731,44 +732,21 @@ pub(in crate::rlv2) mod assist {
             let upgrade = result["isUpgrade"] == true;
             bind(pkg, &mut current, ticket_id, upgrade, &mut result, &troop_index, &mut pushes);
         }
-        let mut troop_char = result.clone();
-        if let Some(object) = troop_char.as_object_mut() {
-            for key in [
-                "population",
-                "troopInstId",
-                "isUpgrade",
-                "isCure",
-                "currentEquip",
-                "equip",
-            ] {
-                object.remove(key);
-            }
-            object.insert("instId".into(), json!(troop_index));
-        }
-        troop_chars.insert(troop_index, troop_char);
+        troop_chars.insert(troop_index, recruited_member(&result, json!(instance)));
         troop["chars"] = Value::Object(troop_chars);
 
         ticket["state"] = json!(2);
         ticket["list"] = json!([]);
         ticket["assistList"] = json!({});
         ticket["starFriendAssistList"] = json!({});
-        record_recruit(state, &current, &ticket, &result, cost)?;
+        crate::rlv2::settle::record_recruit(state, &theme, &player, &ticket, &result, cost)?;
         let upgrade = result["isUpgrade"].as_bool() == Some(true);
         ticket["result"] = result.clone();
         current["inventory"]["recruit"][ticket_index] = ticket;
         current["troop"] = troop;
         let module_before = current["module"].clone();
         if let Some(opening)=rules.opening {
-            opening(
-                state,
-                pkg,
-                &mut player,
-                &result,
-                cost,
-                upgrade,
-                true,
-                false,
-            );
+            opening(state, pkg, &mut player, &result);
         }
         if let Some(track)=rules.recruited.filter(|_|!upgrade){track(pkg,&current,&mut player,&result);}
         if let Some(roster)=rules.roster{roster(state,pkg,&current,&mut player,upgrade)?;}
@@ -781,11 +759,13 @@ pub(in crate::rlv2) mod assist {
         state.save_part("player", player)?;
         state.save_part("inventory", &current["inventory"])?;
         state.save_part("troop", &current["troop"])?;
-        crate::rlv2::rogue_1::endings::note_archive_roster(state, pkg, &current["game"], &current["troop"]["chars"])?;
+        crate::rlv2::archive::relics::note_roster(state, pkg, &current["game"], &current["troop"]["chars"])?;
         if let Some(refresh)=rules.troop_refresh{refresh(state,pkg)?;}
-        scrap::on_recruit(state)?;
+        if !upgrade {
+            scrap::on_recruit(state)?;
+            crate::rlv2::collection::recruit(state, pkg, now, assist_char_id)?;
+        }
         crate::rlv2::training::recruit(state, &current, &result, candle)?;
-        crate::rlv2::collection::recruit(state, pkg, now, assist_char_id)?;
         finish_ticket_recruit_effects(
             state,
             ticket_index,

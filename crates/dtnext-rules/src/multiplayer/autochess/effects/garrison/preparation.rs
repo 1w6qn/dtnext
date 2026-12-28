@@ -23,11 +23,8 @@ pub(in super::super) fn preparation_bonds(
         bonds,
         next_round_coin: 0,
     };
-    for unit in economy.characters.values().flat_map(|unit| {
-        let repeats = effects.preparation_bond_triggers(event, unit.inst_id);
-        std::iter::repeat_n(unit, repeats)
-    }) {
-        for effect in preparation_effects(season, economy, unit, event) {
+    for unit in economy.characters.values() {
+        for effect in preparation_effects(season, economy, effects, unit, event) {
             preparation.apply(unit, event, &effect)?;
         }
     }
@@ -223,12 +220,12 @@ impl Preparation<'_> {
 pub(in super::super) fn end_sale_prices(
     season: &Value,
     economy: &Economy,
+    effects: &EffectState,
 ) -> RuleResult<Vec<(i32, i32)>> {
     let mut prices = Vec::new();
     for unit in economy.deployed() {
         let mut price = unit.sold_price;
-        for effect in preparation_effects(season, economy, unit, "SERVER_PREP_FIN")
-            .into_iter()
+        for effect in preparation_effects(season, economy, effects, unit, "SERVER_PREP_FIN")
             .filter(|row| row.key == "SERVER_SELF_SELL_PRICE_DELTA")
         {
             let base = character_prices(season, &unit.chess_id)?["chessSoldPrice"]
@@ -248,9 +245,10 @@ pub(in super::super) fn end_sale_prices(
 fn preparation_effects<'a>(
     season: &'a Value,
     economy: &Economy,
+    effects: &EffectState,
     unit: &Character,
     event: &'a str,
-) -> Vec<Buff<'a>> {
+) -> impl Iterator<Item = Buff<'a>> + use<'a> {
     let mut selected = Vec::new();
     for effect in garrison_effects(season, unit, event) {
         if effect.key == "SERVER_FRONT_SAME_EFFECT_PREP_FIN" {
@@ -264,5 +262,6 @@ fn preparation_effects<'a>(
             selected.push(effect);
         }
     }
-    selected
+    let repeats = effects.preparation_triggers(event, unit.inst_id);
+    std::iter::repeat_n(selected.into_iter(), repeats).flatten()
 }

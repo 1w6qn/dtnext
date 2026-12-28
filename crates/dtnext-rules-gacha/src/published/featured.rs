@@ -22,8 +22,14 @@ impl HistoricalRules {
         let mut projection =
             Projection::new(Scope::Standard, self.standard(ts, EntryDate::Admission));
         let mut rates = match (pool.rule_type.as_str(), six.len(), five.len(), four.len()) {
-            ("NORMAL", 4, 6, _) => [Exclusive, Exclusive, Shared(0.2)],
-            ("NORMAL", 3, 3, 3) => [Exclusive, Shared(0.6), Shared(0.45)],
+            ("NORMAL", 4, 6, _) => {
+                projection.rule.kind = Kind::Joint;
+                [Exclusive, Exclusive, Shared(0.2)]
+            }
+            ("NORMAL", 3, 3, 3) => {
+                projection.rule.kind = Kind::Front;
+                [Exclusive, Shared(0.6), Shared(0.45)]
+            }
             _ => [Shared(0.5), Shared(0.5), Shared(0.2)],
         };
 
@@ -41,7 +47,9 @@ impl HistoricalRules {
             rates[0] = Shared(0.7);
             projection.rule.scope = Scope::Pool;
             // 首期限定沿用 NORMAL 类型，没有后续限定池的契约及往期名单。
-            if pool.pool_id != FIRST_LIMITED_POOL {
+            if pool.pool_id == FIRST_LIMITED_POOL {
+                projection.limited.push("char_2014_nian".to_owned());
+            } else {
                 self.add_limited(&mut projection, pool, six, limited)?;
             }
         }
@@ -49,30 +57,29 @@ impl HistoricalRules {
         self.add_debuts(&mut projection.members, pool.open_time, ts, &featured);
         for (i, (ids, rate)) in featured.into_iter().zip(rates).enumerate() {
             let rank = SIX_STAR - i as i64;
-            let share = match rate {
+            match rate {
                 Exclusive => {
                     projection
                         .members
                         .insert(rank, ids.iter().map(|id| (*id).to_owned()).collect());
-                    1.0
                 }
                 Shared(share) => {
                     for id in ids {
                         join(&mut projection.members, rank, id);
                     }
-                    share
+                    projection.rate_up(rank, ids, share);
                 }
-            };
-            projection.rate_up(rank, ids, share);
+            }
         }
         Some(projection)
     }
 
     fn add_debuts(&self, members: &mut Members, open_time: i64, ts: i64, featured: &[&[&str]; 3]) {
-        // 首发池同步纳入整批登场干员，包括没有 UP 位的低星干员。
+        // 空爆随「银灰色的荣耀」单独首发，同批没有 UP 新人。非整点对齐的首发仍以 UP 核实。
         let debut_issue = self.introductions.iter().any(|(debut, _, _, id)| {
-            (*debut - open_time).abs() <= DEBUT_WINDOW
-                && featured.iter().any(|tier| tier.contains(&id.as_str()))
+            *debut == open_time
+                || ((*debut - open_time).abs() <= DEBUT_WINDOW
+                    && featured.iter().any(|tier| tier.contains(&id.as_str())))
         });
         if debut_issue {
             for (debut, _, rank, id) in &self.introductions {
@@ -111,7 +118,6 @@ impl HistoricalRules {
         returning.sort_by(|a, b| b.0.cmp(&a.0));
         for (index, (_, id)) in returning.into_iter().enumerate() {
             join(&mut projection.members, SIX_STAR, id);
-            projection.limited.push(id.clone());
             if index < 3 {
                 projection.weights.push(json!({
                     "rarityRank": SIX_STAR,

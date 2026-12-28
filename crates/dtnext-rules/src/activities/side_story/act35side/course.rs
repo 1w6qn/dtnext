@@ -54,7 +54,7 @@ impl Course {
                 .collect(),
             _ => BTreeMap::new(),
         };
-        let round = round_data(activity, &activity.challenges[id], 1)?;
+        let round = round_data(activity, super::challenge(activity, id)?, 1)?;
         let material = round_material(round, rng);
         let shop = Shop::new(activity, id, 1, 0, activity.initial_slots, &card, rng);
         Ok(Self {

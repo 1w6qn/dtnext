@@ -242,6 +242,7 @@ pub fn target_of(meta: &MissionDef) -> i64 {
         },
         // 「任意一关达成即完成」：Param[2] 是星数门槛，target 恒 1。
         "CompleteAnyStage" => 1,
+        "CompleteMainStage" if branch == "1" => 1,
         "CompleteMainStage" | "CompleteStageAct" | "EnemyKill" | "BattleWithEnemyKill"
         | "StageWithAssistChar" | "NormalGacha" | "SquadFormation" | "CostETStageItem"
         | "Rlv2ShopRecycle" => param(2),
@@ -259,8 +260,8 @@ pub fn target_of(meta: &MissionDef) -> i64 {
                 param(1)
             }
         }
-        // 专精分支 1 是「等级达到即完成 1 次」，target 恒 1。
-        "UpgradeSpecialization" if branch == "1" => 1,
+        // 等级是达标条件，进度记录是否已有干员满足该条件。
+        "UpgradeSkill" | "UpgradeSpecialization" if branch == "1" => 1,
         "Rlv2PassZoneSpec" | "Rlv2CandleTimes" | "Rlv2SpZoneSteps" | "Rlv2MeetBandit"
         | "Rlv2MoveCostAp" => param(4),
         "Rlv2PassNodeSpec" => param(5),
@@ -268,7 +269,7 @@ pub fn target_of(meta: &MissionDef) -> i64 {
         | "Rlv2UpgradeSpecificChar" => param(3),
         "Rlv2StageSimpleEventMore" => param(6),
         "Rlv2GainItem" if branch == "1" => param(1),
-        "Rlv2SettleGameTimes" | "GainTeamChar" => 1,
+        "Rlv2SettleGameTimes" | "GainTeamChar" => param(1),
         "Act3d0GainPoint"
         | "Act3d0Gacha"
         | "BuyShopItem"

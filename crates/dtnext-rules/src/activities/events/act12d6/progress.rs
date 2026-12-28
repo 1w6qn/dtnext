@@ -10,7 +10,7 @@ const ACTIVITY: &[&str] = &["activity", FAMILY, ID];
 const SAVED: &[&str] = &["dnExt", ID, "activity"];
 const BUFF_TOKEN: &[&str] = &["activity", FAMILY, ID, "buffToken"];
 const MILESTONE_TOKEN: &[&str] = &["activity", FAMILY, ID, "milestone", "token"];
-const LAST_TS: &[&str] = &["activity", FAMILY, ID, "game", "lastTs"];
+pub(super) const LAST_TS: &[&str] = &["activity", FAMILY, ID, "game", "lastTs"];
 
 pub(super) struct Config<'a> {
     detail: Record<'a>,
@@ -110,11 +110,9 @@ pub(super) fn refresh(state: &mut PlayerState, config: &Config<'_>, now: i64) ->
     Ok(())
 }
 
-pub(super) fn start(state: &mut PlayerState, config: &Config<'_>, now: i64) -> RuleResult {
+pub(super) fn check_cooldown(state: &mut PlayerState, config: &Config<'_>, now: i64) -> RuleResult {
     let last = state.get_i64_or_zero(LAST_TS);
-    RuleError::reject_if(now < last.saturating_add(config.cooldown), "请等待灰蕈迷境开局冷却结束")?;
-    state.set_i64(LAST_TS, now)?;
-    Ok(())
+    RuleError::reject_if(now < last.saturating_add(config.cooldown), "请等待灰蕈迷境开局冷却结束")
 }
 
 pub(super) fn settle(

@@ -13,7 +13,7 @@ mod candidate;
 pub(in crate::rlv2) mod effects;
 mod initial;
 
-use initial::{rogue_6_initial_ticket_ready, ROGUE_6_RANDOM_TICKET};
+use initial::rogue_6_initial_ticket_ready;
 pub(super) use initial::{
     battle_recruit_ticket_pool, initial_tickets_processed, require_initial_tickets,
     profession_tickets,
@@ -70,15 +70,13 @@ struct SpecialTicket {
 type DirectRecruit=fn(&mut PlayerState,&Package,&Value,&mut Value)->RuleResult;
 type BindRecruit=fn(&Package,&mut Value,&str,bool,&mut Value,&str,&mut Vec<Value>);
 type TrackRoster=fn(&mut PlayerState,&Package,&Value,&mut Value,bool)->RuleResult;
-type TrackOpening=fn(&mut PlayerState,&Package,&mut Value,&Value,i64,bool,bool,bool);
+type TrackOpening=fn(&mut PlayerState,&Package,&mut Value,&Value);
 
 #[derive(Clone,Copy)]
 pub(in crate::rlv2) struct RecruitRules {
     pub wait_for_initial_group:bool,
     allow_stash_assist:bool,
     monthly_troop:bool,
-    forced_starting_ticket:Option<(&'static str,i64)>,
-    qualified_temporary:Option<fn(&Value,bool,&str)->bool>,
     artifice_rarities:Option<fn(&Package,&Value)->BTreeSet<i64>>,
     operator_discount:Option<fn(&str,&Value)->i64>,
     challenge_upgrade_cost:Option<fn(&Value,bool)->i64>,
@@ -144,14 +142,12 @@ fn prepare_band_recruit(state:&mut PlayerState,pkg:&Package,current:&Value,resul
 
 fn record_commission_roster(state:&mut PlayerState,pkg:&Package,current:&Value,player:&mut Value,upgrade:bool)->RuleResult {
     super::rogue_2_commission::recruited(player,upgrade);
-    let counter = if upgrade { "caerulaUpgrades" } else { "recruits" };
-    run_counter_add(state, &[counter], 1);
     super::rogue_2_archive::record_roster(state,pkg,&current["troop"]["chars"])
 }
 
 const PLAIN_RECRUIT:RecruitRules=RecruitRules{
     wait_for_initial_group:false,allow_stash_assist:true,monthly_troop:false,
-    forced_starting_ticket:None,qualified_temporary:None,artifice_rarities:None,operator_discount:None,
+    artifice_rarities:None,operator_discount:None,
     challenge_upgrade_cost:None,refresh_progress:None,special:None,prepare_direct:None,
     bind:None,recruited:None,roster:None,opening:None,troop_refresh:None,
 };
@@ -172,7 +168,6 @@ pub(in crate::rlv2) const RECRUIT_3:RecruitRules=RecruitRules {
 };
 pub(in crate::rlv2) const RECRUIT_4:RecruitRules=RecruitRules{
     troop_refresh:Some(super::rogue_4_mechanics::refresh_troop),
-    qualified_temporary:Some(super::rogue_4_challenge::guaranteed_temporary),
     operator_discount:Some(super::rogue_4_mechanics::tinman_recruit_hope_delta),
     challenge_upgrade_cost:Some(super::rogue_4_challenge::upgrade_hope),..PLAIN_RECRUIT
 };
@@ -184,7 +179,6 @@ pub(in crate::rlv2) const RECRUIT_5:RecruitRules=RecruitRules{
 };
 pub(in crate::rlv2) const RECRUIT_6:RecruitRules=RecruitRules{
     wait_for_initial_group:true,prepare_direct:Some(prepare_band_recruit),
-    forced_starting_ticket:Some((ROGUE_6_RANDOM_TICKET,4)),
     bind:Some(super::rogue_6_relics::bind_recruit),..PLAIN_RECRUIT
 };
 
@@ -382,33 +376,6 @@ pub struct RecruitOutcome {
     pub changed: bool,
 }
 
-fn record_recruit(
-    state: &mut PlayerState,
-    current: &Value,
-    ticket: &Value,
-    result: &Value,
-    cost: i64,
-) -> RuleResult {
-    super::settle::record_recruit(state, current, ticket, result, cost)?;
-    let upgrade = result["isUpgrade"] == true;
-    if upgrade {
-        run_counter_add(state, &["upgradeChar"], 1);
-    }
-    if matches!(current["game"]["theme"].as_str(), Some("rogue_4" | "rogue_5" | "rogue_6")) {
-        run_counter_add(state, &["hopeSpent"], cost);
-        if !upgrade {
-            run_counter_add(state, &["hiredChars"], 1);
-            if result["type"] == "ASSIST" {
-                run_counter_add(state, &["assistRecruits"], 1);
-            }
-            if matches!(result["type"].as_str(), Some("FREE" | "THIRD")) || ticket["id"].as_str().is_some_and(|id| id.contains("_temp_")) {
-                run_counter_add(state, &["tempRecruits"], 1);
-            }
-        }
-    }
-    Ok(())
-}
-
 struct RecruitEntry {
     player: Value,
     cost: i64,
@@ -459,6 +426,17 @@ fn resolve_recruit(
         }
         Ok(Decision::Commit(outcome))
     })
+}
+
+fn recruited_member(result: &Value, instance: Value) -> Value {
+    let mut member = result.clone();
+    if let Some(fields) = member.as_object_mut() {
+        for key in ["isUpgrade", "isCure", "population", "troopInstId"] {
+            fields.remove(key);
+        }
+        fields.insert("instId".into(), instance);
+    }
+    member
 }
 
 pub fn recruit_char(
@@ -553,25 +531,18 @@ fn recruit_char_inner(
     if let Some(bind) = rules.bind {
         bind(pkg, &mut current, ticket["id"].str_or_empty(), upgrade, &mut result, &troop_no, &mut pushes);
     }
-    let mut troop_char = result.clone();
-    if let Some(object) = troop_char.as_object_mut() {
-        for key in ["isUpgrade", "isCure", "population", "troopInstId"] {
-            object.remove(key);
-        }
-        let instance = if cure_only {
-            troop_chars[&troop_no]["instId"].clone()
-        } else {
-            json!(troop_no.parse::<i64>().unwrap_or_default())
-        };
-        object.insert("instId".into(), instance);
-    }
-    troop_chars.insert(troop_no, troop_char);
+    let instance = if cure_only {
+        troop_chars[&troop_no]["instId"].clone()
+    } else {
+        json!(troop_no.parse::<i64>().unwrap_or_default())
+    };
+    troop_chars.insert(troop_no, recruited_member(&result, instance));
     troop["chars"] = Value::Object(troop_chars);
     current["troop"] = troop;
     ticket["state"] = json!(2);
     ticket["list"] = json!([]);
     if !custom_only {
-        record_recruit(state, &current, &ticket, &result, cost)?;
+        super::settle::record_recruit(state, &theme, &player, &ticket, &result, cost)?;
     }
     ticket["result"] = result.clone();
     current["inventory"]["recruit"][ticket_index] = ticket;
@@ -590,10 +561,7 @@ fn recruit_char_inner(
         )?;
     }
     if let Some(opening)=rules.opening {
-        opening(
-            state, pkg, &mut player, &result, cost,
-            upgrade, false, matches!(result["type"].as_str(), Some("FREE" | "THIRD" | "THIRD_LOW")),
-        );
+        opening(state, pkg, &mut player, &result);
     }
     if current["module"] != module_before {
         state.save_part("module", &current["module"])?;
@@ -603,7 +571,7 @@ fn recruit_char_inner(
     finish_pending_ticket(state, pkg, &mut current, ticket_index)?;
     state.save_present(&current, &["player", "inventory", "troop"])?;
     if !custom_only && !upgrade {
-        super::rogue_1::endings::note_archive_roster(state, pkg, &current["game"], &current["troop"]["chars"])?;
+        super::archive::relics::note_roster(state, pkg, &current["game"], &current["troop"]["chars"])?;
     }
     if let Some(refresh)=rules.troop_refresh {refresh(state,pkg)?;}
     if !custom_only && !upgrade {

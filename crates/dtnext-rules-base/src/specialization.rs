@@ -3,8 +3,8 @@ mod room;
 mod training_reductions;
 mod upgrade;
 
-use crate::building_skills::active_buffs_with_slot_selection;
-use dtnext_rules_core::character::{char_row, ProfileRow, SkillEdit};
+use crate::building_skills::Operator;
+use dtnext_rules_core::character::{char_key, char_row, ProfileRow, SkillEdit};
 use dtnext_rules_core::prelude::*;
 use room::{
     is_dispersed, room_chars, trainee_inst, trainee_state, trainer_inst, training_rooms,
@@ -131,7 +131,7 @@ pub fn spec_cond(
     })
 }
 
-fn has_max_main_skill(package: &Package, char_id: &str, level: i64) -> bool {
+pub fn has_max_main_skill(package: &Package, char_id: &str, level: i64) -> bool {
     // 主技能升级由基础干员记录控制、不随升变职业切换。第一等级没有升级条目。
     let Some(upgrades) = package
         .character(char_id)
@@ -151,6 +151,9 @@ pub(crate) fn can_select_trainee(
     inst: i64,
     room_level: i64,
 ) -> bool {
+    let Some(limit) = room::skill_level_limit(package, room_level) else {
+        return false;
+    };
     let Some(operator) = char_row(state, inst) else {
         return false;
     };
@@ -178,7 +181,7 @@ pub(crate) fn can_select_trainee(
     profile.skills().is_some_and(|skills| {
         skills.iter().enumerate().any(|(index, skill)| {
             skill.is_object()
-                && skill.field_i64("specializeLevel").unwrap_or(0) < room_level
+                && skill.field_i64("specializeLevel").unwrap_or(0) < limit
                 && definitions
                     .table(index)
                     .and_then(|definition| definition.list("SpecializeLevelUpData"))
@@ -232,18 +235,8 @@ fn wisdom_profession(
     if inst <= 0 {
         return None;
     }
-    let running = crate::accrue::building_clock(state).is_some();
-    let troop = char_row(state, inst)?;
-    let char_id = troop.get_str("charId")?;
-    let buffs = active_buffs_with_slot_selection(
-        package,
-        &char_id,
-        troop.get_i64("level").unwrap_or(0),
-        troop.get_i64("evolvePhase").unwrap_or(0),
-        TRAINING_ROOM_TYPE,
-        false,
-        running,
-    );
+    let operator = Operator::read(state, &char_key(inst))?;
+    let buffs = operator.buffs(package, TRAINING_ROOM_TYPE, false);
     let buff = buffs
         .iter()
         .find(|buff| buff.buff_id.starts_with("train_spd_bd&reduceTime"))?;

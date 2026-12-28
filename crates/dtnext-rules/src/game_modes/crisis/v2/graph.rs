@@ -165,11 +165,9 @@ impl<'a> RuneGraph<'a> {
             let count = strings(&target["requestBagIdList"])
                 .filter(|id| packs.contains(*id))
                 .count() as i64;
-            if count > json_i64(current, "progress") {
-                progress[id] = json!({
-                    "state": if count >= need { CRISIS_V2_STATE_READY } else { 0 },
-                    "progress": count,
-                });
+            // 晶块陈列室要求同场完成指定指标集。只完成其中一组时原服没有该奖励节点。
+            if count >= need {
+                progress[id] = json!({"state": CRISIS_V2_STATE_READY, "progress": count});
             }
         }
     }

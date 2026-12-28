@@ -207,9 +207,9 @@ pub fn local_quest_assist_catalog(package: Option<&Package>) -> LocalQuestAssist
     let mut catalog = LocalQuestAssistCatalog { display_limit, professions: BTreeMap::new() };
     let mut ids = package.keys(CHARACTER_TABLE, CHARS_CONTAINER).unwrap_or_default();
     ids.sort_unstable();
-    for id in ids.into_iter().filter(|id| id.starts_with("char_")) {
+    for id in ids {
         let Some(definition) = package.character(&id) else { continue; };
-        if definition.bool("IsNotObtainable") == Some(true)
+        if !definition.is_obtainable_operator(&id)
             || definition.i64("Rarity").and_then(|n| package.enum_name(RARITY_ENUM, n)) != Some("TIER_4")
         {
             continue;
@@ -323,6 +323,7 @@ pub struct SocialState {
 
 #[derive(PartialEq, Eq)]
 enum FriendStatus {
+    SelfPlayer = -1,
     Other = 0,
     RequestSent = 1,
     Friends = 2,
@@ -433,10 +434,8 @@ impl SocialState {
     pub fn check_send_request(
         &self, from: &str, to: &str, now: i64, rules: FriendRules,
     ) -> Result<(), SocialReject> {
-        if from == to {
-            return Err(SocialReject::SelfRequest);
-        }
         match self.relation(from, to) {
+            FriendStatus::SelfPlayer => return Err(SocialReject::SelfRequest),
             FriendStatus::Friends => return Err(SocialReject::AlreadyFriend),
             FriendStatus::RequestSent => return Err(SocialReject::AlreadyRequested),
             FriendStatus::Other => {}
@@ -553,7 +552,9 @@ impl SocialState {
 
     // 已发申请以对方的收件箱为准，申请日志在处理后仍用于冷却。
     fn relation(&self, uid: &str, other_uid: &str) -> FriendStatus {
-        if self.has_friend(uid, other_uid) {
+        if uid == other_uid {
+            FriendStatus::SelfPlayer
+        } else if self.has_friend(uid, other_uid) {
             FriendStatus::Friends
         } else if self.has_request(other_uid, uid) {
             FriendStatus::RequestSent

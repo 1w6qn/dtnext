@@ -43,13 +43,27 @@ impl Draw<'_, '_> {
     }
 
     // 原包未列出零件进货权重。普通行商加一格，秘境行商将整架（含票位）用于零件。
-    pub(super) fn scraps(&mut self, count: usize) {
+    pub(super) fn scraps(&mut self, count: usize) -> RuleResult {
         let mut pool = scrap::shop_candidates(self.shelf.pkg);
         pool.sort_unstable();
         for _ in 0..count.min(pool.len()) {
             let index = rng_below(&mut self.rng, pool.len());
-            self.specs.push((pool.swap_remove(index), self.shelf.rules.relic_price));
+            let id = pool.swap_remove(index);
+            // PRTS《引擎配件目录》逐件列出购入价。原包 SellPrice 仅用于估价。
+            let price = match id.strip_prefix("rogue_6_scrap_") {
+                Some("M_01" | "M_02" | "M_15") => 2,
+                Some("M_03" | "M_05" | "M_06" | "M_07" | "M_13"
+                    | "G_01" | "G_02" | "G_03" | "G_15"
+                    | "P_01" | "P_02" | "P_03" | "P_07" | "P_08") => 4,
+                Some("M_04" | "G_05" | "G_13" | "G_14" | "G_19") => 6,
+                Some("M_08" | "M_09" | "G_04" | "G_17" | "P_04" | "P_05" | "P_06" | "P_09") => 8,
+                Some("M_10" | "M_14" | "G_06" | "G_07") => 12,
+                Some("M_16") => 16,
+                _ => return Err(RuleError::internal(format!("黑流树海零件缺少购入价：{id}"))),
+            };
+            self.specs.push((id, price));
         }
+        Ok(())
     }
 
     pub(super) fn ticket(&mut self) {
@@ -252,7 +266,6 @@ impl Draw<'_, '_> {
             if let Some(fill) = merchant.graded_fill {
                 fill(
                     pkg,
-                    current,
                     rules,
                     &mut self.rng,
                     &mut self.specs,

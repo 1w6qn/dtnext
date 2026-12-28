@@ -5,7 +5,6 @@ pub mod content {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::stage::STAGE_TABLE;
     pub(crate) use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared as stage_clear};
-    use crate::activities::shared::sidestory::{self, Archive};
     use dtnext_rules_core::stage::StandardBattleStage;
 
     pub use dtnext_rules_core::activity::act25side::{ORIGINAL, RERUN, edition_at};
@@ -20,15 +19,10 @@ pub mod content {
     ];
 
     crate::activities::shared::sidestory::story_stages! {
-        STAGE_PREFIX, [ORIGINAL, RERUN], Archive::Activity(RETRO);
+        STAGE_PREFIX, RETRO;
         active: |pkg, now| edition_at(pkg, now, false),
-        entered: main_entry_cleared,
         allowed: |state, stage, archived| {
-            if archived {
-                sidestory::archive_unlocked(state, RETRO)
-            } else {
-                !is_fog_stage(stage) || state.contains(&["dungeon", "stages", stage])
-            }
+            archived || !is_fog_stage(stage) || state.contains(&["dungeon", "stages", stage])
         },
         entries: [
             "act25side_st01", "act25side_ex01", "act25side_s01_a", "act25side_s01_b",
@@ -81,9 +75,6 @@ pub mod content {
             return;
         }
         if edition_at(package, now, false) == Some(ORIGINAL) {
-            if let Some(suffix) = stage.zone_id.strip_prefix(RERUN) {
-                stage.zone_id = format!("{ORIGINAL}{suffix}");
-            }
             // 首开突袭关失败返还、通关信赖均按理智消耗的一半计算。
             if stage.stage_id.ends_with("#f#") {
                 stage.ap_fail_return = stage.ap_cost / 2;

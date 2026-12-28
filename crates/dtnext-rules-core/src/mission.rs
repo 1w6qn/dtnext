@@ -173,6 +173,16 @@ pub fn stage_complete_times(state: &mut PlayerState, stage_id: &str) -> i64 {
     state.get_i64_or_zero(&["dungeon", "stages", stage_id, "completeTimes"])
 }
 
+// 兼容通关只同步评级，低难度可以从未实际出战。
+pub fn mainline_stage_cleared(state: &mut PlayerState, stage: &str) -> bool {
+    if stage_cleared(state, stage) {
+        return true;
+    }
+    let Some((difficulty, suffix)) = stage.split_once('_') else { return false };
+    (difficulty == "easy" && stage_cleared(state, &format!("main_{suffix}")))
+        || (matches!(difficulty, "easy" | "main") && stage_cleared(state, &format!("tough_{suffix}")))
+}
+
 /// 独立累计值优先于关卡存档。演习、突袭等无法区分场次的目标保留原进度。
 pub fn counter_or_stage_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<i64> {
     if let Some(value) = act3d0_daily::cumulative(state, meta) {
@@ -180,7 +190,9 @@ pub fn counter_or_stage_progress(state: &mut PlayerState, meta: &MissionDef) -> 
     }
     let stages = meta.param.get(1)?;
     match meta.template.as_str() {
-        "CompleteMainStage" => Some(stage_complete_times(state, stages).min(target_of(meta))),
+        "CompleteMainStage" if param_at(meta, 0) == "1" => {
+            Some(i64::from(mainline_stage_cleared(state, stages)))
+        }
         "CompleteStage" if param_at(meta, 0) == "0" => {
             let times = stages
                 .split('^')
@@ -270,18 +282,32 @@ impl MissionProgress {
         first_progress(state, meta).unwrap_or_else(|| Self { target: target_of(meta), value: 0 })
     }
 
-    pub fn required(self, meta: &MissionDef) -> i64 {
-        MissionTarget::new(meta, self.target).required()
+    fn normalized(mut self, meta: &MissionDef) -> Self {
+        let threshold = match meta.template.as_str() {
+            "UpgradeSkill" | "UpgradeSpecialization" if param_at(meta, 0) == "1" => Some(1),
+            "ActAutoChessForceDamage" | "ActMultiV3CompleteSimpleEvent" => Some(3),
+            "ActAutoChessSeasonBondEffectCnt" | "ActAutoChessSeasonBondEffectCntWithoutPassGame" => Some(4),
+            _ => None,
+        };
+        if let Some(index) = threshold {
+            // 旧进度可能存的是最佳单场数值。只在达到相应门槛时转换为已完成。
+            let required = if self.target == 1 { 1 } else { int_or(param_at(meta, index), self.target) };
+            self.value = i64::from(self.value >= required);
+            self.target = 1;
+        } else if meta.template == "GainTeamChar" {
+            self.target = target_of(meta);
+            self.value = self.value.clamp(0, self.target);
+        }
+        self
     }
 
-    fn reached(self, meta: &MissionDef) -> bool {
-        MissionTarget::new(meta, self.target).reached(self.value)
+    fn reached(self) -> bool {
+        self.target > 0 && self.value >= self.target
     }
 
     pub fn write(self, state: &mut PlayerState, meta: &MissionDef, phase: i64) -> RuleResult<bool> {
-        let target = MissionTarget::new(meta, self.target);
-        let value = target.team_requirement.map_or(self.value, |cap| self.value.clamp(0, cap));
-        write_mission_node(state, &meta.ty, &meta.id, phase, target.display, value)
+        let progress = self.normalized(meta);
+        write_mission_node(state, &meta.ty, &meta.id, phase, progress.target, progress.value)
     }
 
     fn from_entry(entry: &Value) -> Self {
@@ -350,11 +376,11 @@ fn progress_at(state: &mut PlayerState, bucket: &str, id: &str) -> Option<SavedP
 }
 
 pub fn first_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<MissionProgress> {
-    progress_at(state, &meta.ty, &meta.id)?.first()
+    progress_at(state, &meta.ty, &meta.id)?.first().map(|entry| entry.normalized(meta))
 }
 
 pub fn single_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<MissionProgress> {
-    progress_at(state, &meta.ty, &meta.id)?.single()
+    progress_at(state, &meta.ty, &meta.id)?.single().map(|entry| entry.normalized(meta))
 }
 
 pub fn saved_value_at(state: &mut PlayerState, bucket: &str, id: &str) -> i64 {
@@ -369,12 +395,12 @@ pub fn saved_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
 
 fn completed_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<MissionProgress> {
     let progress = progress_at(state, &meta.ty, &meta.id)?;
-    let first = progress.first()?;
-    if !first.reached(meta) {
+    let first = progress.first()?.normalized(meta);
+    if !first.reached() {
         return None;
     }
     if let SavedProgress::Other(entries) = progress {
-        if entries.iter().skip(1).any(|entry| !MissionProgress::from_entry(entry).reached(meta)) {
+        if entries.iter().skip(1).any(|entry| !MissionProgress::from_entry(entry).normalized(meta).reached()) {
             return None;
         }
     }
@@ -395,7 +421,7 @@ pub fn repair_mission_progress(state: &mut PlayerState, meta: &MissionDef) -> Ru
         return Ok(false);
     };
     let saved = SavedProgress::read(&row);
-    if saved.single().is_some_and(|entry| entry.target > 0 && entry.value >= 0) {
+    if saved.single().is_some_and(|entry| entry.target > 0 && entry.value >= 0 && entry == entry.normalized(meta)) {
         return Ok(false);
     }
     // 只能合并完全相同的重复条目，不把不同子目标压成第一项。
@@ -404,44 +430,13 @@ pub fn repair_mission_progress(state: &mut PlayerState, meta: &MissionDef) -> Ru
             return Ok(false);
         }
     }
-    let mut progress = saved.first().unwrap_or_default();
+    let mut progress = saved.first().unwrap_or_default().normalized(meta);
     if progress.target <= 0 {
         progress.target = target_of(meta).max(1);
     }
-    let minimum = if phase == MISSION_STATE_CLAIMED { progress.required(meta) } else { 0 };
+    let minimum = if phase == MISSION_STATE_CLAIMED { progress.target } else { 0 };
     progress.value = progress.value.max(minimum);
     progress.write(state, meta, phase)
-}
-
-pub struct MissionTarget {
-    display: i64,
-    team_requirement: Option<i64>,
-}
-
-impl MissionTarget {
-    pub fn new(meta: &MissionDef, display: i64) -> Self {
-        if meta.template == "GainTeamChar" {
-            // 官服 guide_48 完成时 value=3、target=1。势力数按 Param[1] 封顶并判定领奖。
-            Self {
-                display: 1,
-                team_requirement: Some(int_or(param_at(meta, 1), 1).max(1)),
-            }
-        } else {
-            Self {
-                display,
-                team_requirement: None,
-            }
-        }
-    }
-
-    pub fn required(&self) -> i64 {
-        self.team_requirement.unwrap_or(self.display)
-    }
-
-    pub fn reached(&self, value: i64) -> bool {
-        let required = self.required();
-        required > 0 && value >= required
-    }
 }
 
 /// 历史存档可能重复保存同一条 progress，写回时归一。
@@ -452,15 +447,8 @@ pub fn set_node(
     target: i64,
     value: i64,
 ) -> RuleResult<bool> {
-    let target = MissionTarget::new(meta, target.max(1));
-    write_mission_node(
-        state,
-        &meta.ty,
-        &meta.id,
-        node_state,
-        target.display,
-        value.clamp(0, target.required()),
-    )
+    let target = target.max(1);
+    MissionProgress { target, value: value.clamp(0, target) }.write(state, meta, node_state)
 }
 
 pub fn write_node(
@@ -676,6 +664,17 @@ pub struct BattleMissionCtx {
     pub auto_replay_cancelled: bool,
     pub campaign: bool,
     pub complete_times: i64,
+}
+
+impl BattleMissionCtx {
+    // 代理指挥+只上报一场。没有新增通关记录的演习、接管等战报按一次处理。
+    pub fn runs(&self) -> i64 {
+        self.complete_times.max(1)
+    }
+
+    pub fn total_kills(&self) -> i64 {
+        self.kills.max(0).saturating_mul(self.runs())
+    }
 }
 
 pub fn battle_stat_count(value: &Value) -> i64 {

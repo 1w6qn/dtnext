@@ -33,6 +33,7 @@ impl GridRoute<'_> {
         )?;
         if self.ordinary_zone {
             mechanics::weather_move(
+                state,
                 pkg,
                 &mut current,
                 &mut player,

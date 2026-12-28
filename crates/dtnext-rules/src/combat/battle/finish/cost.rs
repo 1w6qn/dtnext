@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 
 use dtnext_rules_core::prelude::*;
-use dtnext_state::DungeonStageField;
 
 use super::super::policy;
 use super::{activity, continuous, Settlement, COMPLETE_STATE, FAIL_STATE, PENDING_BATTLE};
@@ -12,6 +11,7 @@ pub(super) struct Cost {
     pub(super) runs: i64,
     pub(super) total: i64,
     pub(super) net_ap_favor: bool,
+    pub(super) linked: super::compatibility::Links,
     full_failure_refund: bool,
     continuous: bool,
     multiple: Option<i64>,
@@ -40,6 +40,7 @@ impl<'a> Settlement<'a, super::Pending> {
             .as_i64()
             .filter(|&amount| amount >= 0)
             .or_internal("开战凭证的理智消耗缺失或无效")?;
+        let ap_charged = if campaign_entry && !is_practice { self.stage.ap_cost } else { ap_charged };
         let continuous = pending.get("continuous").is_some();
         let multiple = pending
             .get("multipleTimes")
@@ -110,6 +111,7 @@ impl<'a> Settlement<'a, super::Pending> {
             outcome.evidence.hit("代理指挥+按实际场次结算");
         }
         let phase = Cost {
+            linked: super::compatibility::restore(self.package, pending, self.started_at)?,
             charged: ap_charged,
             runs,
             total: total_won_ap,
@@ -165,9 +167,6 @@ impl<'a> Settlement<'a, super::Pending> {
             !continuous::debit_ap(state, Some(self.package), self.now, deferred)?,
             "剩余理智不足以结算本场连续代理",
         )?;
-        if self.pending["continuousApShield"].as_bool() == Some(true) {
-            state.set_dungeon_stage(&self.stage.stage_id, DungeonStageField::NoCostCount, 1)?;
-        }
         Ok(())
     }
 
@@ -197,13 +196,10 @@ impl Settlement<'_, Cost> {
         let outcome = &mut self.outcome;
         let ap_charged = cost.charged;
         let single = cost.single();
-        let mut refund = activity.failure_refund(cost.full_failure_refund, ap_charged, !single);
+        let refund = activity.failure_refund(cost.full_failure_refund, ap_charged);
         outcome.evidence.hit("未通关，按失败规则结算返还");
-        outcome.record_incomplete_stage(state, &stage.stage_id, single)?;
-        if outcome.no_cost_cnt.is_some() {
-            outcome.evidence.hit("本次不消耗理智");
-            refund = stage.ap_cost;
-        }
+        let legacy_shield = self.started_at < policy::FREE_PRACTICE_AND_REFUND && ap_charged > 0;
+        outcome.record_incomplete_stage(state, &stage.stage_id, legacy_shield)?;
         if outcome.state_after == FAIL_STATE {
             outcome.enemies = record_failed_encounters(state, &stage.stage_id, self.report)?;
             outcome.write_dex = !outcome.enemies.is_empty();

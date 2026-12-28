@@ -15,17 +15,14 @@ fn out_of_order() -> RuleError {
     RuleError::bad_request("请先完成当前古堡开局步骤")
 }
 
-fn highest_clear(outer: &Value) -> Option<i64> {
-    let clears = common::band_grades(outer)
-        .filter(|(ending, grade)| ending.starts_with("ro_ending_") && *grade >= 0)
-        .map(|(_, grade)| grade);
-    common::recorded_normal_grades(outer).chain(clears).max()
+fn highest_clear(state: &mut PlayerState, outer: &Value) -> Option<i64> {
+    common::completed_grade(outer, "ro_ending_", &ExplorationCounts::load(state, THEME))
+        .filter(|grade| *grade >= 0)
 }
 
 fn played_normal(state: &mut PlayerState, outer: &Value) -> bool {
     crate::ext::ext_get_i64(state, PLAYED) == Some(1)
-        || outer["record"]["modeCnt"]["NORMAL"].i64_or_zero()
-            > 0
+        || ExplorationCounts::load(state, THEME).played_normal()
         || outer["record"]["stageCnt"].as_object()
             .is_some_and(|rows| !rows.is_empty())
         || outer["bp"]["point"].i64_or_zero()
@@ -58,7 +55,7 @@ pub(in crate::rlv2) fn check_entry(
     match mode {
         "EASY" if id.is_empty() && grade == 0 => Ok(()),
         "NORMAL" if id.is_empty() => {
-            let enabled = grade <= 3 || common::normal_available(&outer, grade, highest_clear(&outer));
+            let enabled = grade <= 3 || common::normal_available(&outer, grade, highest_clear(state, &outer));
             RuleError::reject_if(!enabled, "请先通关相应难度的正式调查")
         }
         "MONTH_TEAM" if grade == 0 && played_normal(state, &outer) => {
@@ -68,7 +65,7 @@ pub(in crate::rlv2) fn check_entry(
         "CHALLENGE"
             if grade == 0
                 && common::enrollment_open(detail, Some("rogue_1_enroll_1"), now)
-                && (highest_clear(&outer).is_some()
+                && (highest_clear(state, &outer).is_some()
                     || outer["record"]["bandCnt"].as_object()
                         .is_some_and(|rows| !rows.is_empty())
                     || outer["collect"]["mode"]["CHALLENGE"]["state"].as_i64()
@@ -96,9 +93,9 @@ pub(crate) fn record_normal_exploration(
     Ok(())
 }
 
-pub(crate) fn sync_modes(pkg: &Package, outer: &mut Value, now: i64) {
+pub(crate) fn sync_modes(state: &mut PlayerState, pkg: &Package, outer: &mut Value, now: i64) {
     let detail = some_or!(pkg.rogue_detail(THEME), return);
-    let clear = highest_clear(outer);
+    let clear = highest_clear(state, outer);
     for (mode, enabled) in [
         (
             "MONTH_TEAM",
@@ -334,7 +331,7 @@ pub(in crate::rlv2) fn choose_support(
     pending.remove_at(0);
     pending.install(&mut player);
     let mut draw = || {
-        let pool = item_pool(detail, THEME, "relic");
+        let pool = crate::rlv2::archive::relics::pool(state, detail, &current, THEME);
         pick_pool_n(
             random::keyed(state, &current, "castle-support", choice),
             &pool,
@@ -425,21 +422,8 @@ pub(in crate::rlv2) fn recruit(
     pkg: &Package,
     player: &mut Value,
     member: &Value,
-    cost: i64,
-    upgraded: bool,
-    assist: bool,
-    temporary: bool,
 ) {
-    run_counter_add(state, &["hopeSpent"], cost);
-    if upgraded {
-        run_counter_add(state, &["upgradedChars"], 1);
-    } else {
-        super::super::monthly::note_recruit_hope(state, pkg, cost);
-        let counter = if assist { "assistRecruits" } else { "hiredChars" };
-        run_counter_add(state, &[counter], 1);
-        if temporary {
-            run_counter_add(state, &["tempRecruits"], 1);
-        }
+    if member["isUpgrade"] != true {
         if let Some(profession) = common::member_profession(pkg, member) {
             run_counter_add(state, &["recruitedProfessions", &profession], 1);
         }

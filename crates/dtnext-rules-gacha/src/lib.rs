@@ -109,7 +109,7 @@ impl FreeEntry {
 
 pub struct GachaTables {
     pools: BTreeMap<String, PoolInfo>,
-    free: HashMap<String, FreeEntry>,
+    free: BTreeMap<String, FreeEntry>,
     limit_ten: Vec<(String, i64)>,
     bound_tickets: HashMap<String, BoundTicket>,
     /// 精确限定商店档期：(卡池, 契约币) → EndTime；0 表示配置冲突。
@@ -201,6 +201,12 @@ impl GachaTables {
             .collect();
         // Package indexes enumerate pool IDs in key order; retain that order for simultaneous starts.
         pools.sort_by_key(|pool| pool.open_time);
+        pools
+    }
+
+    pub fn pending_limited_gifts(&self, state: &mut PlayerState, now: i64) -> Vec<&PoolInfo> {
+        let mut pools = self.limited_pools();
+        pools.retain(|pool| now > pool.end_time && pool.limited_gift_pending(state));
         pools
     }
 
@@ -595,65 +601,8 @@ fn ensure_pool_rule_detail(pool: &PoolInfo, detail: &mut Value) {
         .iter()
         .any(|entry| entry.field_str("gachaObject") == Some("ATTAIN_CHAR"));
     if !has_attain {
-        list.push(json!({
-            "gachaObject": "ATTAIN_CHAR",
-            "type": 0,
-            "imageType": 0,
-            "param": "首次获得的6★干员必为以下干员之一（仅限一次）",
-        }));
+        list.push(native_text::attain_char());
     }
-}
-
-/// 中坚甄选客户端还按索引读取展示分组。
-fn ensure_kernel_selection_display(detail: &mut Value, ranks: &[SelectionRank]) {
-    let Some(detail) = detail.as_object_mut() else {
-        return;
-    };
-    if detail
-        .field_array("gachaObjList")
-        .is_some_and(|rows| !rows.is_empty())
-    {
-        return;
-    }
-    let selection = |rank| {
-        ranks
-            .iter()
-            .find(|row| row.rank == rank)
-            .map(|row| row.count)
-    };
-    let (Some(six), Some(five)) = (selection(SIX_STAR), selection(FIVE_STAR)) else {
-        return;
-    };
-    let text =
-        |ty, content: &str| json!({"gachaObject":"TEXT","type":ty,"imageType":0,"param":content});
-    let render = |kind, param| json!({"gachaObject":kind,"type":0,"imageType":0,"param":param});
-    let mut objects = vec![
-        text(0, "中坚甄选卡池介绍"),
-        text(
-            5,
-            &format!("本期可选择并锁定 {six} 名六星干员及 {five} 名五星干员作为出率提升干员。"),
-        ),
-        text(1, "本期可选干员列表"),
-        render("FES_CLASSIC_CHAR", Value::Null),
-    ];
-    let chosen_index = objects.len();
-    objects.extend([
-        text(0, "卡池干员列表"),
-        render("RATE_UP_6", json!("中坚寻访")),
-        text(2, "出现概率上升"),
-        render("FES_CLASSIC_UP_CHAR", Value::Null),
-        text(1, "全部可能出现的干员"),
-        render("AVAIL_CHAR", Value::Null),
-        text(5, "本池的六星保底计数与中坚寻访共享。"),
-    ]);
-    detail.insert(
-        "gachaObjGroups".into(),
-        json!([
-            {"groupType":1,"startIndex":0,"endIndex":chosen_index},
-            {"groupType":2,"startIndex":chosen_index,"endIndex":objects.len()}
-        ]),
-    );
-    detail.insert("gachaObjList".into(), json!(objects));
 }
 
 pub struct PoolDetail {
@@ -676,11 +625,6 @@ pub fn pool_detail(
     let mut out = detail.clone();
     ensure_pool_rule_detail(pool, &mut out);
     let selections = tables.selections.get(pool_id);
-    if pool.rule_type == "FESCLASSIC" {
-        if let Some(ranks) = selections {
-            ensure_kernel_selection_display(&mut out, ranks);
-        }
-    }
     let object = out.as_object_mut().or_internal("卡池详情格式异常")?;
     let up = selected_up(tables, state, pool);
     // 未锁定时展示可选范围，锁定后只显示实际可抽的六星。
@@ -808,7 +752,26 @@ pub fn choose_pool_up(
     Ok(true)
 }
 
-/// 限定赠送与普通抽取分开：只发干员，不产出契约币，也不触碰保底。
+impl PoolInfo {
+    fn limited_gift_pending(&self, state: &mut PlayerState) -> bool {
+        self.rule_type == "LIMITED"
+            && self.has_free_char
+            && self.free_count > 0
+            && state.get_i64_or_zero(&["gacha", "limit", &self.pool_id, "poolCnt"]) >= self.free_count
+            && !state
+                .get(&["gacha", "limit", &self.pool_id, "recruitedFreeChar"])
+                .is_some_and(|flag| flag.as_bool() == Some(true) || flag.as_i64() == Some(1))
+    }
+
+    pub fn mark_limited_gift_claimed(&self, state: &mut PlayerState) -> RuleResult<bool> {
+        Ok(state.set_value(
+            &["gacha", "limit", &self.pool_id, "recruitedFreeChar"],
+            Value::Bool(true),
+        )?)
+    }
+}
+
+/// 限定赠送只发干员，不产出契约币，也不触碰保底。
 pub fn claim_free_char_v4(
     state: &mut PlayerState,
     package: &Package,
@@ -821,27 +784,13 @@ pub fn claim_free_char_v4(
     let pool = tables
         .pool(pool_id)
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
-    if pool.rule_type != "LIMITED" || !pool.has_free_char || pool.free_count <= 0 {
-        return Ok(None);
-    }
-    // 卡池结束时赠送计数失效；交换所的额外开放时间不延长此入口。
-    if now < pool.open_time || now > pool.end_time {
+    // 卡池结束后由邮件补发，交换所的额外开放时间不延长手领窗口。
+    if now < pool.open_time || now > pool.end_time || !pool.limited_gift_pending(state) {
         return Ok(None);
     }
     if pool.limited_char_id.is_empty() || package.character(&pool.limited_char_id).is_none() {
         return Err(RuleError::internal("限定赠送干员配置缺失或无效"));
     }
-    let count = state.get_i64_or_zero(&["gacha", "limit", pool_id, "poolCnt"]);
-    let recruited = state
-        .get(&["gacha", "limit", pool_id, "recruitedFreeChar"])
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false);
-    if count < pool.free_count || recruited {
-        return Ok(None);
-    }
-    state.set_value(
-        &["gacha", "limit", pool_id, "recruitedFreeChar"],
-        json!(true),
-    )?;
+    pool.mark_limited_gift_claimed(state)?;
     grant_char(state, package, now, &pool.limited_char_id, "LIMITED").map(Some)
 }

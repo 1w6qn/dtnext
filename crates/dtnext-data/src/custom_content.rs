@@ -149,6 +149,13 @@ impl CustomContent {
     }
 
     pub(super) fn validate_references(&self, package: &Package) -> Result<()> {
+        if let Some(stages) = self.rows(STAGE.0, STAGE.1) {
+            for (_, stage) in package.records(crate::tables::HANDBOOK_TABLE, "HandbookStageData") {
+                if let Some(id) = stage.nonempty_str("StageId") {
+                    ensure!(!stages.contains_key(id), "关卡 ID {id} 已用于悖论模拟");
+                }
+            }
+        }
         let mut review_ids = BTreeSet::new();
         if self.rows(REVIEW.0, REVIEW.1).is_some() {
             for (_, group) in package.indexed_records(REVIEW.0, REVIEW.1) {
@@ -184,6 +191,10 @@ impl CustomContent {
     ) -> Result<()> {
         match kind {
             CHARACTER => {
+                ensure!(
+                    package.character_patch(id).is_none(),
+                    "干员 ID 已用于职业切换"
+                );
                 required_string(row, "Name")?;
                 let first_phase = row.list("Phases").and_then(|phases| phases.table(0));
                 ensure!(
@@ -207,8 +218,18 @@ impl CustomContent {
                     ensure!(condition.str("StageId") != Some(id), "前置关卡指向自身");
                     require_reference(package, STAGE, condition, "StageId")?;
                 }
+                validate_character_rewards(package, row, "SixStarDisplayRewardList")?;
                 if let Some(drops) = row.table("StageDropInfo") {
-                    validate_character_rewards(package, drops, "DisplayDetailRewards")?;
+                    for field in [
+                        "FirstPassRewards",
+                        "FirstCompleteRewards",
+                        "PassRewards",
+                        "CompleteRewards",
+                        "DisplayRewards",
+                        "DisplayDetailRewards",
+                    ] {
+                        validate_character_rewards(package, drops, field)?;
+                    }
                 }
             }
             STAGE_WINDOW | STAGE_START => {
@@ -217,6 +238,24 @@ impl CustomContent {
                         .is_some_and(|stages| stages.contains_key(id)),
                     "附属记录只能用于同一文件中的自定义关卡"
                 );
+                if kind == STAGE_WINDOW {
+                    let start = row.i64("StartTs").context("缺少 StartTs")?;
+                    let end = row.i64("EndTs").context("缺少 EndTs")?;
+                    ensure!(end <= 0 || start <= end, "关卡结束时间早于开始时间");
+                } else {
+                    let required = row.list("RequireChars").context("缺少 RequireChars")?;
+                    row.bool("IsNotPass").context("缺少 IsNotPass")?;
+                    for entry in required.records() {
+                        require_reference(package, CHARACTER, entry, "CharId")?;
+                        entry.enum_value("EvolvePhase").context("缺少 EvolvePhase")?;
+                    }
+                    for id in crate::record::strings(row.list("ExcludeAssists")) {
+                        ensure!(
+                            package.character(id).is_some(),
+                            "ExcludeAssists 引用不存在的干员 {id}"
+                        );
+                    }
+                }
             }
             STORY => {
                 if let Some(condition) = row.table("Condition") {
@@ -276,14 +315,18 @@ fn validate_required_stages(package: &Package, row: Record<'_>) -> Result<()> {
 }
 
 fn validate_character_rewards(package: &Package, row: Record<'_>, field: &str) -> Result<()> {
-    for item in row.records(field) {
-        if item
-            .i64("Type")
-            .and_then(|value| package.enum_name(crate::enums::ITEM_TYPE, value))
-            == Some("CHAR")
-        {
+    let validate = |item: Record<'_>| -> Result<()> {
+        if item.enum_name("Type", crate::enums::ITEM_TYPE) == Some("CHAR") {
             require_reference(package, CHARACTER, item, "Id").with_context(|| field.to_owned())?;
         }
+        Ok(())
+    };
+    if let Some(groups) = row.nested_lists(field) {
+        groups
+            .into_iter()
+            .flat_map(crate::List::records)
+            .try_for_each(validate)
+    } else {
+        row.records(field).try_for_each(validate)
     }
-    Ok(())
 }

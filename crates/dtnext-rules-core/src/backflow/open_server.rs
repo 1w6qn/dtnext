@@ -1,3 +1,4 @@
+use crate::reset::game_day_start_from_key;
 use crate::stage::STAGE_TABLE;
 use dtnext_data::{Package, Record};
 
@@ -41,4 +42,24 @@ pub fn force_open_at(periods: &[(i64, i64)], now: i64) -> bool {
     periods
         .iter()
         .any(|&(start, end)| start <= now && now <= end)
+}
+
+pub fn remaining_open_days(
+    mut remaining: i64,
+    from_day: i64,
+    today: i64,
+    granted_at: Option<i64>,
+    paused: impl Fn(i64) -> bool,
+) -> i64 {
+    // 公共全开可在中午或下午开始。当天才取得个人资格时，只看资格生效后的时段。
+    for day in from_day..today {
+        if remaining <= 0 {
+            break;
+        }
+        let start = game_day_start_from_key(day);
+        if !paused(granted_at.map_or(start, |ts| ts.max(start))) {
+            remaining -= 1;
+        }
+    }
+    remaining
 }

@@ -9,7 +9,7 @@ pub mod drops {
     use crate::act46side::battle as snow_mountain;
     use crate::activity_checkin::year5;
     use crate::grant::grant_rewards;
-    use dtnext_rules_core::item::grant_ap;
+    use dtnext_rules_core::item::refund_ap;
     use dtnext_rules_core::stage::COMPLETE_STATE;
 
     /// 首通候选和主线信赖加成均依赖关卡进度写入前的状态。
@@ -49,9 +49,6 @@ pub mod drops {
                 .then(|| year5::stages::temporary_drops(package, &stage.stage_id, started_at))
                 .flatten();
             crate::mainss::first_rewards(package, &stage.stage_id, started_at, &mut first_reward_bundles);
-            if activities.kind == BattleStage::Act19Side {
-                crate::act19side::hidden::adjust_first_clear_rewards(&stage.stage_id, &mut first_reward_bundles);
-            }
             Rewards {
                 first: first_reward_bundles,
                 charged,
@@ -74,7 +71,7 @@ pub mod drops {
                 outcome.ap_fail_return = settlement.refund.min(rewards.charged);
                 outcome.interlock = settlement.drops.clone();
                 if outcome.ap_fail_return > 0 {
-                    grant_ap(state, Some(package), now, outcome.ap_fail_return)?;
+                    refund_ap(state, Some(package), now, outcome.ap_fail_return)?;
                 }
                 let points = settlement.trial_points();
                 if points > 0 {
@@ -100,6 +97,7 @@ pub mod drops {
             total_won_ap: i64,
             runs: i64,
             first_pass: bool,
+            linked: &super::super::compatibility::Links,
             drop_patterns: Option<&drop_patterns::DropPatterns>,
         ) -> RuleResult {
             let activities = &self.activities;
@@ -142,6 +140,14 @@ pub mod drops {
                 drops.additional.extend(rolled.additional);
                 drops.furniture.extend(rolled.furniture);
             }
+            if activities.mainss() && rank_passed(victory_state) {
+                if let Some(plot) = crate::mainss::plot_reward(
+                    state, package, &stage.stage_id, started_at, &self.report["battleData"]["stats"],
+                ) {
+                    drops.unusual.push(plot);
+                    outcome.mainss = true;
+                }
+            }
             if outcome.first_clear && activities.shared == SharedStage::Retro {
                 crate::act9d0::retro_pass::record_clear(state, package, &stage.stage_id, started_at)?;
             }
@@ -150,6 +156,34 @@ pub mod drops {
             }
             if !outcome.first_clear { drops.first.clear(); }
             if first_pass { drops.first.extend(stage.first_pass_rewards.iter().cloned()); }
+            for lower in &linked.stages {
+                let stage_id = &lower.stage_id;
+                let before = crate::combat::stage_progress::inherit_rating(state, stage_id, victory_state)?;
+                for unlocked in crate::combat::stage_progress::on_stage_clear(state, package, stage_id, victory_state, now)? {
+                    if !outcome.unlock_stages.contains(&unlocked) {
+                        outcome.unlock_stages.push(unlocked);
+                    }
+                }
+                if victory_state == COMPLETE_STATE && before < COMPLETE_STATE {
+                    let first = drops.first.len();
+                    drops.first.extend(lower.first_rewards.iter().cloned());
+                    crate::mainss::first_rewards(package, stage_id, started_at, &mut drops.first[first..]);
+                }
+                if !rank_passed(before) {
+                    drops.first.extend(lower.first_pass_rewards.iter().cloned());
+                }
+                if linked.first_only {
+                    continue;
+                }
+                // 付费兼容环境各自抽取一次，代理记录仅属于所选难度。
+                let (normal, unusual, additional, furniture) = drop_patterns::stage_drops(
+                    drop_patterns, package, lower, self.battle_id, started_at, outcome,
+                )?;
+                drops.normal.extend(normal);
+                drops.unusual.extend(unusual);
+                drops.additional.extend(additional);
+                drops.furniture.extend(furniture);
+            }
             if !drops.first.is_empty() {
                 if drops.first.iter().any(|reward| reward.count <= 0) {
                     outcome.drop_coverage.get_or_insert_with(Default::default).unavailable += 1;
@@ -192,38 +226,20 @@ pub mod drops {
             let victory_state = self.rank;
             let ap_charged = rewards.charged;
             let round = DropRound { package, stage, started_at, ap_charged, rank: victory_state };
-            let (normal, unusual, additional, furniture) = if outcome.campaign {
+            let (normal, unusual, additional, furniture) = if outcome.campaign || !outcome.override_rewards.is_empty() {
                 Default::default()
             } else {
-                let groups = if victory_state == COMPLETE_STATE { &stage.complete_drops } else { &stage.pass_drops };
-                if let Some(native) = drop_patterns::native_roll(groups, &stage.stage_id, battle_id)? {
-                    outcome.evidence.hit("采用关卡原生掉落组");
-                    native
-                } else if victory_state == COMPLETE_STATE {
-                    let rolled = drop_patterns::roll(drop_patterns, package, stage, battle_id, started_at, &mut outcome.drop_coverage);
-                    if rolled.is_some() {
-                        outcome.evidence.hit("采用关卡掉落样本");
-                    }
-                    rolled.unwrap_or_default()
-                } else {
-                    if !stage.drop_entries.is_empty() {
-                        outcome.drop_coverage.get_or_insert_with(Default::default).unavailable += 1;
-                    }
-                    Default::default()
-                }
+                drop_patterns::stage_drops(drop_patterns, package, stage, battle_id, started_at, outcome)?
             };
             let mut drops = Drops { first: std::mem::take(&mut rewards.first), normal, unusual, additional, furniture };
             if !outcome.campaign {
                 crate::activities::shared::apply_native_settlement(round, &mut drops)?;
             }
-            if let Some(drop_info) = rewards.year5_drops.filter(|_| victory_state == COMPLETE_STATE) {
-                let (first, regular) = year5::stages::token_rewards(package, drop_info);
-                if first > 0 {
-                    drops.first.push(RewardBundle::new(year5::COIN_ID, first, "ACTIVITY_ITEM"));
-                }
-                if regular > 0 {
-                    drops.unusual.push(RewardBundle::new(year5::COIN_ID, regular, "ACTIVITY_ITEM"));
-                }
+            if rewards.year5_drops.is_some() && victory_state == COMPLETE_STATE && ap_charged > 0
+                && year5::stages::repeat_tokens(package, stage)
+            {
+                // 兼容作战的理智已包含关联环境，只按本轮实扣总数发一次。
+                drops.unusual.push(RewardBundle::new(year5::COIN_ID, ap_charged, "ACTIVITY_ITEM"));
             }
             if !outcome.campaign {
                 if victory_state == COMPLETE_STATE {
@@ -240,6 +256,7 @@ pub mod drops {
                     crate::story_collection::refresh(state, package, now)?;
                     outcome.story_collection = true;
                 }
+                crate::act35side::adjust_drops(round, &mut drops);
                 crate::act38side::adjust_drops(round, &mut drops);
                 crate::act44side::adjust_drops(round, &mut drops);
                 snow_mountain::adjust_drops(round, &mut drops);
@@ -254,7 +271,7 @@ pub mod drops {
                     SharedStage::DefaultActivity => crate::default_activity::adjust_drops(round, &mut drops),
                     _ => crate::act9d0::adjust_drops(round, &mut drops),
                 }
-                crate::act29side::adjust_stage_drops(round, &mut drops, battle_id)?;
+                crate::act29side::adjust_stage_drops(round, &mut drops);
                 crystal_arrow::adjust_drops(round, &mut drops);
                 crate::act11d0::adjust_drops(round, &mut drops);
                 if activities.kind == BattleStage::Act19Side {
@@ -294,9 +311,8 @@ pub mod favor {
     use dtnext_rules_core::prelude::*;
     use super::super::drops::Rewards;
     use super::super::SharedStage;
-    use super::super::{crystal_arrow, obsidian, volcano, Battle, StandardBattleFinishOutcome};
+    use super::super::{obsidian, volcano, Battle, StandardBattleFinishOutcome};
     use crate::act20side::{self, battle as cart};
-    use crate::act32side;
     use crate::multiplayer::interlock;
     use crate::act46side::battle as snow_mountain;
     use crate::activities::shared::sidestory::SideStory;
@@ -308,9 +324,9 @@ pub mod favor {
     const STAGE_BONUSES: &[(fn(&str) -> bool, FavorBonus)] = &[
         (act20side::stage_belongs, cart::favor_bonus),
         (crate::act29side::stage_belongs, crate::act29side::favor_bonus),
-        (crate::act19side::stage_belongs, crate::act19side::favor_bonus),
+        (crate::act21side::stage_belongs, crate::act21side::economy::favor_bonus),
         (interlock::stage_belongs, interlock::favor_bonus),
-        (act32side::stage_belongs, crystal_arrow::favor_bonus),
+        (crate::act35side::stage_belongs, crate::act35side::favor_bonus),
         (crate::act36side::is_stage, crate::act36side::favor_bonus),
         (crate::act38side::stage_belongs, crate::act38side::favor_bonus),
         (crate::act44side::stage_belongs, crate::act44side::favor_bonus),
@@ -327,7 +343,6 @@ pub mod favor {
             let activities = &self.activities;
             let (package, started_at) = (activities.package, activities.started_at);
             let stage = self.stage;
-            let casimir_boost = crate::act13d5::battle_favor(Some(package), started_at, &stage.stage_id)?;
             let collection_boost = if !outcome.campaign && crate::story_collection::entered(state) {
                 crate::story_collection::battle_favor(Some(package), started_at, &stage.stage_id)?
             } else {
@@ -350,15 +365,19 @@ pub mod favor {
                 crate::act12side::FAVOR.as_slice()
             } else if self.act13side_victory {
                 crate::act13side::FAVOR_CHARS
-            } else if !year5_favor.is_empty() {
-                year5_favor
             } else {
-                casimir_boost.as_slice()
+                year5_favor
             };
-            let stage_activity_boost = match activities.shared {
-                SharedStage::DefaultActivity => crate::default_activity::battle_favor(package, &stage.stage_id, started_at),
-                SharedStage::Act9d0 => crate::act9d0::battle_favor(package, &stage.stage_id, started_at)?,
-                _ => Vec::new(),
+            let stage_activity_boost = if let Some(entry) = activities.obsidian_entry {
+                obsidian::battle_favor(package, entry.edition, started_at)?
+            } else {
+                match activities.shared {
+                    SharedStage::DefaultActivity => crate::default_activity::battle_favor(package, &stage.stage_id, started_at),
+                    SharedStage::Retro => Vec::new(),
+                    SharedStage::Act9d0 | SharedStage::Other => {
+                        crate::act9d0::battle_favor(package, &stage.stage_id, started_at)?
+                    }
+                }
             };
             let boosts = [boosted_chars, &collection_boost, &stage_activity_boost];
             if let Some(deep_sea) = &activities.deep_sea {
@@ -375,24 +394,17 @@ pub mod favor {
             let stage = stage.stage_id.as_str();
             let Some(cap) = dtnext_rules_core::character::load_max_favor(package) else { return Ok(()) };
             let story = SideStory::for_stage(stage);
-            let gain_override: Option<fn(&Package, &str, i64, &str, i64) -> f64> =
-                if crate::act11d0::stage_belongs(stage) {
-                    Some(crate::act11d0::favor_gain)
-                } else if crate::act21side::stage_belongs(stage) {
-                    Some(crate::act21side::economy::favor_gain)
-                } else {
-                    None
-                };
+            let stage_bonus = STAGE_BONUSES.iter()
+                .find(|(belongs, _)| belongs(stage))
+                .map(|(_, bonus)| *bonus)
+                .or_else(|| story.map(|story| story.favor_bonus));
             let event_bonus: Option<fn(&Package, i64, &str) -> bool> = if crate::act45side::stage_belongs(stage) {
                 Some(crate::act45side::favor_bonus)
             } else {
                 crate::act25side::content::stage_belongs(stage).then_some(crate::act25side::content::favor_bonus)
             };
-            let has_event_bonus = gain_override.is_some() || event_bonus.is_some()
-                || activities.gunsmith.is_some() || story.is_some()
-                || STAGE_BONUSES.iter().any(|(belongs, _)| belongs(stage));
-            let needs_char = has_event_bonus
-                || activities.obsidian_entry.is_some()
+            let needs_char = stage_bonus.is_some() || event_bonus.is_some()
+                || activities.gunsmith.is_some()
                 || boosts.iter().any(|group| !group.is_empty())
                 || !mainss_favored.is_empty()
                 || mainline_bp.is_some()
@@ -404,32 +416,12 @@ pub mod favor {
                     .then(|| state.get_str(&["troop", "chars", &inst, "charId"]))
                     .flatten()
                 {
-                    if activities
-                        .obsidian_entry
-                        .is_some_and(|entry| obsidian::favor_boost(package, entry.edition, started_at, &char_id))
+                    if event_bonus.is_some_and(|check| check(package, started_at, &char_id))
+                        || activities.gunsmith.as_ref().is_some_and(|gunsmith| gunsmith.favor_bonus(&char_id))
+                        || stage_bonus.is_some_and(|check| check(package, stage, started_at, &char_id))
+                        || boosts.iter().any(|group| group.contains(&char_id.as_str()))
+                        || mainss_favored.contains(&char_id.as_str())
                     {
-                        points *= 1.5;
-                    }
-                    if let Some(calculate) = gain_override {
-                        points = calculate(package, stage, started_at, &char_id, gain);
-                    } else if has_event_bonus {
-                        let bonus = if let Some(check) = event_bonus {
-                            check(package, started_at, &char_id)
-                        } else if let Some(gunsmith) = &activities.gunsmith {
-                            gunsmith.favor_bonus(&char_id)
-                        } else {
-                            let applies = |check: FavorBonus| check(package, stage, started_at, &char_id);
-                            STAGE_BONUSES.iter().any(|&(_, check)| applies(check))
-                                || story.is_some_and(|story| applies(story.favor_bonus))
-                        };
-                        if bonus {
-                            points *= 1.5;
-                        }
-                    }
-                    if boosts.iter().any(|group| group.contains(&char_id.as_str())) {
-                        points *= 1.5;
-                    }
-                    if mainss_favored.contains(&char_id.as_str()) {
                         points *= 1.5;
                     }
                     if mainline_bp.is_some() || main_buff.is_some() {
@@ -456,7 +448,6 @@ pub mod favor {
                     self.activities.started_at,
                     &self.stage.stage_id,
                     ap_spent,
-                    self.activities.pending.field_bool("isRetro") == Some(true),
                 )?;
             }
             Ok(())

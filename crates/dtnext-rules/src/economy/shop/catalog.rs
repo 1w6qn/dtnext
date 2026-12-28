@@ -93,7 +93,7 @@ pub(super) fn gp_good_known(package: Option<&Package>, good_id: &str) -> bool {
 
 pub mod credit_shop {
     //! 信用商店的分组和解锁顺序来自当前包；客户端不分发每日随机货架或合同价格。
-    use crate::calendar::civil_from_days;
+    use crate::calendar::{civil_from_days, days_from_civil};
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::tables::SHOP_CLIENT_TABLE;
 
@@ -114,7 +114,7 @@ pub mod credit_shop {
             .filter(|limit| *limit > 0)
     }
 
-    /// Importing a save without our day marker only establishes the baseline.
+    /// 有可靠日期的存档按已跨越的游戏日结算，货架可能早于上次登录。
     pub fn settle_daily_carryover(
         state: &mut PlayerState,
         package: &Package,
@@ -123,19 +123,23 @@ pub mod credit_shop {
         let Some(limit) = diagnostic_credit_limit(package) else {
             return Ok(false);
         };
-        let day = crate::reset::game_day_key(now);
-        let previous = crate::ext::ext_get_i64(state, CARRYOVER_DAY);
+        let previous = crate::ext::ext_get_i64(state, CARRYOVER_DAY)
+            .or_else(|| crate::reset::imported_day(state));
+        let day = day_index(if previous.is_none() { shelf_time(state, now) } else { now });
         if previous.is_some_and(|known| known >= day) {
             return Ok(false);
         }
         state.try_update(|candidate| {
-            if previous.is_some() {
+            if let Some(previous) = previous {
                 let currency = dtnext_state::WalletCurrency::SocialPoint;
                 let balance = candidate.wallet_balance(currency);
                 if balance > limit {
-                    if crate::ext::ext_get_i64(candidate, FIRST_OVERFLOW).unwrap_or(0) == 0 {
+                    let first = crate::ext::ext_get_i64(candidate, FIRST_OVERFLOW).unwrap_or(0) == 0;
+                    if first {
                         crate::ext::ext_set_i64(candidate, FIRST_OVERFLOW, 1)?;
-                    } else {
+                    }
+                    // 首次超额只豁免一个结算日，离线期间的第二个凌晨仍须清零超额部分。
+                    if !first || day.saturating_sub(previous) > 1 {
                         candidate.wallet_set(currency, limit)?;
                     }
                 }
@@ -151,8 +155,27 @@ pub mod credit_shop {
         format!("SOCIAL{year}{month:02}{day:02}")
     }
 
-    // 导入存档可能缺少 dnExt 日序，此时用 SOCIAL<yyyymmdd> 识别当天购买记录。
+    fn stored_shelf_day(state: &mut PlayerState) -> Option<i64> {
+        let shop = state.get_str(&["shop", "SOCIAL", "curShopId"])?;
+        let date = shop.strip_prefix("SOCIAL")?;
+        if date.len() != 8 || !date.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let date = date.parse::<i64>().ok()?;
+        let (year, month, day) = (date / 10000, date / 100 % 100, date % 100);
+        let key = days_from_civil(year, month, day);
+        (civil_from_days(key) == (year, month, day)).then_some(key)
+    }
+
+    // 货架抽样、合同分组和限购记录共用同一天，回拨时沿用最近一次开店的货架。
+    fn shelf_time(state: &mut PlayerState, now: i64) -> i64 {
+        crate::ext::ext_get_i64(state, &DAY_KEY)
+            .or_else(|| stored_shelf_day(state).max(crate::reset::imported_day(state)))
+            .map_or(now, |day| now.max(crate::reset::game_day_start_from_key(day)))
+    }
+
     pub fn refresh_daily(state: &mut PlayerState, now: i64) -> RuleResult<bool> {
+        let now = shelf_time(state, now);
         let day = day_index(now);
         if crate::ext::ext_get_i64(state, &DAY_KEY) == Some(day)
             && crate::ext::ext_get_i64(state, OPENING_SPENT).is_some()
@@ -160,9 +183,7 @@ pub mod credit_shop {
             return Ok(false);
         }
         let today = social_prefix(now);
-        let saved_shop = state
-            .get(&["shop", "SOCIAL", "curShopId"])
-            .and_then(|value| value.as_str().map(str::to_string));
+        let saved_shop = state.get_str(&["shop", "SOCIAL", "curShopId"]);
         let spent = state.get_i64_or_zero(&["shop", "SOCIAL", "costSocialPoint"]);
         // 只有旧档已在本日购买、且没有开店快照时无法还原原门槛；次日恢复正常。
         let imported_purchases = saved_shop.as_deref() == Some(today.as_str())
@@ -261,6 +282,7 @@ pub mod credit_shop {
         credit: &super::super::availability::CreditShelf,
     ) -> Result<Value, &'static str> {
         let package = package.ok_or("信用交易所缺少对应原包。")?;
+        let now = shelf_time(state, now);
         let prefix = social_prefix(now);
         let purchases = char_purchase(state);
         let mut opening = purchases.clone();
@@ -360,7 +382,7 @@ pub mod limited_shop {
     use crate::gacha::GachaTables;
     use crate::shop::{ShopListKind, ShopTables};
     use dtnext_rules_core::character::GAME_DATA_TABLE;
-    use dtnext_rules_core::item::item_type_name;
+    use dtnext_rules_core::item::{consumable, item_type_name};
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::tables::SHOP_CLIENT_TABLE;
     use std::collections::{BTreeMap, HashSet};
@@ -427,7 +449,7 @@ pub mod limited_shop {
         let mut debits = Vec::new();
         let mut total = 0_i64;
         for (coin, &end) in &terms.end_by_coin {
-            if now <= end {
+            if consumable::active(end, now) {
                 continue;
             }
             for key in state.object_keys(&["consumable", coin]).unwrap_or_default() {
@@ -533,18 +555,36 @@ pub mod limited_shop {
     }
 
     pub fn list_body(shop: &ShopTables, tables: Option<&GachaTables>, now: i64) -> Value {
-        let goods=tables.and_then(|tables|{
-            let pool=tables.current_limited_pool(now)?;let end=tables.limited_shop_end(pool)?;
-            if pool.lmtgsid.is_empty()||!(pool.open_time..=end).contains(&now){return None}
-            let captured=explicit_rows(shop.table(ShopListKind::Lmtgs),&pool.pool_id,&pool.lmtgsid,now);
-            if !shop.original || !captured.is_empty(){return Some(captured)}
-            let terms=tables.limited_contract_members(pool)?;
-            let goods=terms.into_iter().enumerate().map(|(i,(id,rarity))|{
-                let cheaper=shop.exchange_facts["contractReductions"].get(&id).and_then(Value::as_str).and_then(|threshold|tables.pool(threshold)).is_some_and(|p|pool.open_time>=p.open_time);
-                let price=if rarity==4{75}else if cheaper{200}else{300};
-                let slot=i+1;json!({"goodId":format!("{}_{slot}",pool.pool_id),"goodType":"NORMAL","startTime":pool.open_time,"endTime":end,"availCount":-1,"item":{"id":id,"count":1,"type":"CHAR"},
-                    "price":{"id":pool.lmtgsid,"count":price,"type":"LMTGS_COIN"},"sortId":slot})
-            }).collect();Some(goods)
+        let goods = tables.and_then(|tables| {
+            let pool = tables.current_limited_pool(now)?;
+            let end = tables.limited_shop_end(pool)?;
+            if pool.lmtgsid.is_empty() || now < pool.open_time || !consumable::active(end, now) {
+                return None;
+            }
+            let captured = explicit_rows(
+                shop.table(ShopListKind::Lmtgs), &pool.pool_id, &pool.lmtgsid, now,
+            );
+            if !shop.original || !captured.is_empty() {
+                return Some(captured);
+            }
+            let terms = tables.limited_contract_members(pool)?;
+            let goods = terms.into_iter().enumerate().map(|(i, (id, rarity))| {
+                let cheaper = shop.exchange_facts["contractReductions"]
+                    .get(&id)
+                    .and_then(Value::as_str)
+                    .and_then(|threshold| tables.pool(threshold))
+                    .is_some_and(|p| pool.open_time >= p.open_time);
+                let price = if rarity == 4 { 75 } else if cheaper { 200 } else { 300 };
+                let slot = i + 1;
+                json!({
+                    "goodId": format!("{}_{slot}", pool.pool_id),
+                    "goodType": "NORMAL", "startTime": pool.open_time, "endTime": end,
+                    "availCount": -1, "sortId": slot,
+                    "item": {"id": id, "count": 1, "type": "CHAR"},
+                    "price": {"id": pool.lmtgsid, "count": price, "type": "LMTGS_COIN"},
+                })
+            }).collect();
+            Some(goods)
         }).unwrap_or_default();
         json!({ "goodList": goods, "newFlag": [] })
     }

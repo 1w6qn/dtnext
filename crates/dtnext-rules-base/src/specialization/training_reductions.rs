@@ -36,7 +36,7 @@ pub(super) mod assistance {
     ) -> Option<Reduction> {
         if trainer <= 0 { return None; }
         let operator = Operator::read(state, &char_key(trainer))?;
-        let buffs = operator.buffs(package, TRAINING_ROOM_TYPE, false, crate::accrue::building_clock(state).is_some());
+        let buffs = operator.buffs(package, TRAINING_ROOM_TYPE, false);
         let mut candidates = buffs.iter().filter(|buff| buff.family().is("train_spd_reduceTime")).peekable();
         candidates.peek()?;
         let student = ProfileRow::active(char_row(state, trainee)?)?;

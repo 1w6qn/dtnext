@@ -359,7 +359,7 @@ impl PlayerState {
         self.set_leaf(path, Val::from_json(value)?)
     }
 
-    /// 只改子字段，客户端仍按父对象整体接收增量。整分区投递时同步记录替换对象中消失的键。
+    /// 只改子字段，客户端仍按父对象整体接收增量。
     #[track_caller]
     pub fn set_value_with_delta_root(
         &mut self,
@@ -401,9 +401,13 @@ impl PlayerState {
             if old.matches_write(&next) {
                 return Ok(false);
             }
-            if delta_root.len() == 1 && *head != EXT_PARTITION {
-                if let (Val::Obj(before), Val::Obj(after)) = (old, &next) {
-                    before.collect_deletions(after, path.iter().map(|s| (*s).to_owned()).collect(), &mut self.deleted);
+            if *head != EXT_PARTITION {
+                if let Val::Obj(before) = old {
+                    let path = path.iter().map(|s| (*s).to_owned()).collect();
+                    match &next {
+                        Val::Obj(after) => before.collect_deletions(after, path, &mut self.deleted),
+                        _ => self.deleted.push(DeletedValue { path, object: Some(Arc::clone(before)) }),
+                    }
                 }
             }
         }

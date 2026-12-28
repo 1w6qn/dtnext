@@ -215,15 +215,10 @@ pub(in crate::rlv2) mod agent {
         let bag = current["module"]["copper"]["bag"].as_object_mut().or_internal("界园钱盒缺失")?;
         let mut gained = Vec::with_capacity(bag.len());
         let mut lost = Vec::with_capacity(bag.len());
+        let mut occupied = BTreeSet::new();
         for coin in bag.values_mut() {
-            let id = random_coin(
-                pkg,
-                &coins,
-                pool,
-                coin["id"].str_or_empty(),
-                rng,
-            )
-            .or_internal("代理人事件缺少通宝候选")?;
+            let id = random_coin(pkg, &coins, pool, &mut occupied, rng)
+                .or_internal("代理人事件缺少通宝候选")?;
             lost.push(std::mem::replace(coin, coin_instance(pkg, &coins[id], id, now)));
             gained.push(id);
         }

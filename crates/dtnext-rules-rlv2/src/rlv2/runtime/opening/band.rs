@@ -117,11 +117,7 @@ mod hooks {
             grant.inventory = current["inventory"].take();
             if let Some(current) = state.get(&["rlv2", "current"]) {
                 rogue_2_modes::progress(pkg, &current, &mut grant.player, "ITEM_GET", "RELIC", count);
-                if count > 0 && pkg.rogue_detail("rogue_2").is_some_and(|detail| {
-                    content::roguelike_item_type(&detail, id) == Some("RELIC")
-                }) {
-                    monthly::note_inventory_gain(state, pkg, &current["game"], "RELIC", 1)?;
-                }
+                crate::rlv2::run_counter_add(state, &["gainedRelics"], 1);
             }
         } else {
             return Ok(false);

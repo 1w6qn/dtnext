@@ -243,6 +243,10 @@ pub(crate) use stats::favor;
 use crate::source::read_file;
 use anyhow::{Context, Result, bail, ensure};
 use dtnext_data::{Package, Record, resources::sha256};
+use dtnext_rules_core::{
+    character::{self, ProfileRef},
+    equipment, favor::family,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -301,7 +305,7 @@ pub enum Roster {
     Maxed,
     Selected(Vec<Member>),
 }
-pub(crate) fn favor_points(ch: &Value) -> Result<Option<u32>> {
+fn favor_points(ch: &Value) -> Result<Option<u32>> {
     ch.get("favorPoint")
         .filter(|v| !v.is_null())
         .map(|v| {
@@ -314,8 +318,68 @@ pub(crate) fn favor_points(ch: &Value) -> Result<Option<u32>> {
         .transpose()
 }
 
+pub(crate) struct OwnedOperator<'a> {
+    pub instance: &'a str,
+    pub character: &'a Value,
+    pub profile: ProfileRef<'a>,
+    pub favor_points: Option<u32>,
+}
+
+impl OwnedOperator<'_> {
+    pub fn module(&self) -> Result<Option<Module>> {
+        let profile = self.profile.data;
+        let Some(id) = profile.get("currentEquip").and_then(Value::as_str).filter(|id| !id.is_empty()) else {
+            return Ok(None);
+        };
+        let equip = profile.get("equip").and_then(|entries| entries.get(id))
+            .with_context(|| format!("已选模组 {id} 不在该职业的模组列表中"))?;
+        if equip["hide"] == true || equip["hide"] == 1 {
+            return Ok(None);
+        }
+        ensure!(equip["locked"] != true && equip["locked"] != 1, "模组尚未解锁：{id}");
+        let level = equip["level"].as_u64().filter(|n| (1..=3).contains(n))
+            .with_context(|| format!("已选模组 {id} 缺少有效等级，请刷新存档"))?;
+        Ok(Some(Module { id: id.into(), level: level as u8 }))
+    }
+}
+
+pub(crate) fn owned_operators<'a>(
+    pkg: &Package,
+    snapshot: &'a Value,
+) -> Result<BTreeMap<String, OwnedOperator<'a>>> {
+    let troop = snapshot.get("troop").or_else(|| snapshot.pointer("/user/troop"))
+        .context("需要 operators 列表或脱敏的 troop.chars 快照")?;
+    let chars = troop["chars"].as_object().context("缺少 troop.chars")?;
+    let mut entries = BTreeMap::new();
+    let mut points = BTreeMap::new();
+    for (instance, ch) in chars {
+        let profile = ProfileRef::active(ch.as_object().context("干员数据无效")?)
+            .with_context(|| format!("干员实例 {instance} 缺少 charId 或当前职业数据"))?;
+        let id = profile.id().to_owned();
+        let base = profile.base_id;
+        ensure!(character::base_char_id(&id) == base, "干员 {base} 的当前职业 {id} 不匹配");
+        ensure!(points.insert(base, favor_points(ch)?).is_none(), "干员实例不唯一：{base}");
+        let owned = OwnedOperator { instance, character: ch, profile, favor_points: None };
+        ensure!(entries.insert(id, owned).is_none(), "干员职业重复");
+    }
+    let saved = |id: &str| -> Result<Option<u32>> {
+        Ok(points.get(id).copied().flatten().max(favor_points(&troop["charGroup"][id])?))
+    };
+    for owned in entries.values_mut() {
+        let base = owned.profile.base_id;
+        owned.favor_points = if let Some(members) = family(pkg, base) {
+            members.iter().try_fold(None, |best: Option<u32>, id| {
+                saved(id).map(|points| best.max(points))
+            })?
+        } else {
+            saved(base)?
+        };
+    }
+    Ok(entries)
+}
+
 impl Roster {
-    pub fn read(path: Option<&Path>) -> Result<Self> {
+    pub fn read(pkg: &Package, path: Option<&Path>) -> Result<Self> {
         let Some(p) = path else {
             return Ok(Self::MaxBase);
         };
@@ -327,13 +391,8 @@ impl Roster {
             selected =
                 serde_json::from_value(ops.clone()).context("operators: 需要 id、phase、level")?;
         } else {
-            let chars = v
-                .pointer("/troop/chars")
-                .or_else(|| v.pointer("/user/troop/chars"))
-                .and_then(Value::as_object)
-                .context("需要 operators 列表或脱敏的 troop.chars 快照")?;
-            for ch in chars.values() {
-                let id = ch["charId"].as_str().context("缺少 charId")?;
+            for (id, owned) in owned_operators(pkg, &v)? {
+                let ch = owned.character;
                 let phase = ch["evolvePhase"]
                     .as_u64()
                     .context("缺少 evolvePhase")?
@@ -349,7 +408,7 @@ impl Roster {
                     })
                     .transpose()?
                     .map(|v| v as u8);
-                let index = ch
+                let index = owned.profile.data
                     .get("defaultSkillIndex")
                     .filter(|v| !v.is_null())
                     .map(|v| {
@@ -360,15 +419,11 @@ impl Roster {
                     .transpose()?
                     .unwrap_or(0);
                 let mut skill = None;
-                if index < 0
-                    || ch["skills"]
-                        .as_array()
-                        .is_some_and(|slots| slots.is_empty())
-                {
+                if index < 0 || owned.profile.skills().is_some_and(|slots| slots.is_empty()) {
                     skill_level = None;
                 } else if skill_level.is_some_and(|l| l > 0) {
                     skill = Some((index + 1) as u8);
-                    if let Some(slots) = ch.get("skills").filter(|v| !v.is_null()) {
+                    if let Some(slots) = owned.profile.skills() {
                         let slot = slots
                             .get(index as usize)
                             .context("所选技能索引不在实际技能列表中")?;
@@ -401,34 +456,15 @@ impl Roster {
                             .context("potentialRank 必须为 0–5")
                     })
                     .transpose()?;
-                let module = ch["currentEquip"]
-                    .as_str()
-                    .filter(|id| !id.is_empty())
-                    .map(|id| -> Result<Module> {
-                        let equip = &ch["equip"][id];
-                        ensure!(
-                            equip["locked"] != true && equip["locked"] != 1,
-                            "模组尚未解锁：{id}"
-                        );
-                        let level = equip["level"]
-                            .as_u64()
-                            .filter(|n| *n <= 3)
-                            .with_context(|| format!("已选模组 {id} 缺少有效等级，请刷新存档"))?;
-                        Ok(Module {
-                            id: id.into(),
-                            level: level as u8,
-                        })
-                    })
-                    .transpose()?;
                 selected.push(Member {
-                    id: id.into(),
+                    id,
                     phase,
                     level,
                     skill_level,
                     skill,
                     potential_rank,
-                    module,
-                    favor_points: favor_points(ch)?,
+                    module: owned.module()?,
+                    favor_points: owned.favor_points,
                 });
             }
         }
@@ -515,13 +551,8 @@ impl OperatorPool {
                     .keys("character_table", "Characters")
                     .context("missing_character_table")?
                 {
-                    if !id.starts_with("char_") {
-                        continue;
-                    }
-                    let row = pkg
-                        .character(&id)
-                        .context("invalid_character")?;
-                    if row.bool("IsNotObtainable") == Some(true) {
+                    let row = pkg.character(&id).context("invalid_character")?;
+                    if !row.is_obtainable_operator(&id) {
                         continue;
                     }
                     let phases = row.list("Phases").context("missing_phases")?;
@@ -536,7 +567,7 @@ impl OperatorPool {
                             id,
                             phase: phase.try_into()?,
                             level: level.try_into()?,
-                            skill_level: Some(7),
+                            skill_level: row.records("Skills").next().map(|_| 7),
                             skill: None,
                             potential_rank: None,
                             module: None,
@@ -546,8 +577,14 @@ impl OperatorPool {
                 }
             }
             Roster::Selected(members) => {
+                let mut bases = BTreeSet::new();
                 for m in members {
-                    ensure!(requested.insert(m.id.clone(), m).is_none(), "重复干员 ID");
+                    ensure!(
+                        bases.insert(character::base_char_id(&m.id).to_owned()),
+                        "同一干员不能同时编入多个职业：{}",
+                        m.id
+                    );
+                    requested.insert(m.id.clone(), m);
                 }
             }
         }
@@ -557,7 +594,7 @@ impl OperatorPool {
             let row = pkg.character_or_patch(&id)
                 .with_context(|| format!("未知干员: {id}"))?;
             ensure!(
-                id.starts_with("char_") && row.bool("IsNotObtainable") != Some(true),
+                row.is_obtainable_operator(&id),
                 "不可用的干员: {id}"
             );
             if let Some(trial) = &trial {
@@ -592,43 +629,34 @@ impl OperatorPool {
     }
 }
 
-fn eligible(row: &Record<'_>, m: &Member) -> bool {
-    let Some(unlock) = row
-        .table("InitialUnlockCond")
-        .or_else(|| row.table("UnlockCond"))
-    else {
-        return true;
-    };
-    let required = (
-        unlock.i64("Phase").unwrap_or_default(),
-        unlock.i64("Level").unwrap_or(1),
-    );
-    (m.phase as i64, m.level as i64) >= required
+fn eligible(slot: &Record<'_>, m: &Member) -> bool {
+    character::skill_unlock_requirement(slot)
+        .is_some_and(|required| (i64::from(m.phase), i64::from(m.level)) >= required)
 }
 
 fn validate_slot(pkg: &Package, row: &Record<'_>, m: &Member) -> Result<()> {
-    ensure!(
-        m.potential_rank.is_none_or(|rank| rank <= 5),
-        "潜能等级不正确"
-    );
+    let grade = (i64::from(m.phase), i64::from(m.level));
+    if let Some(rank) = m.potential_rank {
+        let cap = character::max_potential_rank(row).context("缺少潜能上限")?;
+        ensure!(i64::from(rank) <= cap, "潜能等级超出干员上限");
+    }
     if let Some(module) = &m.module {
-        let entry = pkg
-            .equipment(&module.id)
-            .context("所选模组不在当前发布中")?;
-        let owner = entry
-            .str("TmplId")
-            .filter(|s| !s.is_empty())
-            .or_else(|| entry.str("CharId"));
-        ensure!(owner == Some(m.id.as_str()), "所选模组与干员职业不符");
+        let (info, entry) = equipment::lookup(pkg, &module.id).context("所选模组不在当前发布中")?;
+        ensure!(info.template_id == m.id, "所选模组与干员职业不符");
+        ensure!(grade.0 >= info.show_phase, "干员未达到模组开放阶段");
         if module.advanced(pkg)? {
-            let requirement = (
-                entry.i64("UnlockEvolvePhase").unwrap_or_default(),
-                entry.i64("UnlockLevel").unwrap_or_default(),
-            );
             ensure!(
-                (i64::from(m.phase), i64::from(m.level)) >= requirement,
+                grade.0 >= info.unlock_phase && grade.1 >= info.unlock_level,
                 "干员未达到所选模组的解锁等级"
             );
+            if let Some(points) = m.favor_points {
+                let level = module.level.to_string();
+                let need = entry.records("UnlockFavors")
+                    .find(|r| r.str("Key") == Some(level.as_str()))
+                    .and_then(|r| r.i64("Value"))
+                    .context("所选模组缺少对应等级信赖要求")?;
+                ensure!(i64::from(points) >= need, "干员未达到所选模组的信赖要求");
+            }
         }
     }
     let rank = m.skill_level.unwrap_or_default();
@@ -652,25 +680,13 @@ fn validate_slot(pkg: &Package, row: &Record<'_>, m: &Member) -> Result<()> {
             .is_some(),
         "技能等级不存在"
     );
-    for (field, n) in [
-        ("AllSkillLvlup", rank.min(7) - 1),
-        ("SpecializeLevelUpData", rank.saturating_sub(7)),
-    ] {
-        let stages = if field == "AllSkillLvlup" {
-            row.list(field)
-        } else {
-            slot.list(field)
-        };
-        for i in 0..usize::from(n) {
-            ensure!(
-                stages
-                    .as_ref()
-                    .and_then(|list| list.table(i))
-                    .is_some_and(|r| eligible(&r, m)),
-                "所需培养阶段未解锁"
-            );
-        }
-    }
+    let main = character::main_skill_cap(*row, grade).context("技能培养条件缺失")?;
+    let mastery = character::unlocked_upgrades(slot.records("SpecializeLevelUpData"), grade)
+        .context("技能专精条件缺失")?;
+    ensure!(
+        i64::from(rank.min(7)) <= main && i64::from(rank.saturating_sub(7)) <= mastery,
+        "所需培养阶段未解锁"
+    );
     Ok(())
 }
 #[derive(Default)]

@@ -158,10 +158,16 @@ fn refresh_day(
         day,
         ..DailyCreditOutcome::default()
     };
-    let Some(saved_day) = ext_get_i64(state, &[DAILY, "day"]) else {
-        out.changed = ext_set(state, &[DAILY], Value::Object(day_summary(day, None)))?;
-        out.initialized = true;
-        return Ok(out);
+    let saved_day = match ext_get_i64(state, &[DAILY, "day"]) {
+        Some(saved) => saved,
+        None => {
+            let from = crate::reset::imported_day(state).unwrap_or(day);
+            if from >= day {
+                out.changed = ext_set(state, &[DAILY], Value::Object(day_summary(from, None)))?;
+                out.initialized = true;
+            }
+            from
+        }
     };
     if saved_day >= day {
         return Ok(out);

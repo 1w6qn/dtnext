@@ -18,7 +18,7 @@ pub struct Targets {
 struct Edition {
     id: String,
     shop: String,
-    target: Option<i64>,
+    target: i64,
     baseline: String,
     counter: String,
 }
@@ -28,7 +28,7 @@ pub struct Policy {
 }
 
 impl Edition {
-    fn from_row(id: &str, row: Record<'_>, target: Option<i64>) -> Option<Self> {
+    fn from_row(id: &str, row: Record<'_>, target: i64) -> Option<Self> {
         Some(Self {
             id: id.to_owned(),
             shop: row.nonempty_str("TemplateShopId")?.to_owned(),
@@ -91,17 +91,19 @@ fn unique_row<'a>(
     matching.next().is_none().then_some(row)
 }
 
-fn text_target(text: &str, coin_name: &str) -> Option<i64> {
-    // 只接受明确以同一原包首开代币全名结尾的消费要求；不从其它数字推断。
-    let (scope, amount) = text.split_once("消耗")?;
-    if !scope.contains("活动期间") {
-        return None;
+// 复刻会覆盖原章的数值和获取说明。首开取对应期的存档目标和光荣之路历史记录。
+pub(super) fn original_target(activity: &str) -> Option<i64> {
+    match activity {
+        "act12side" => Some(10_000),
+        "act11d0" | "act12d0" | "act13d5" | "act15d0" | "act16d5" | "act18d0" | "act18d3"
+        | "act13side" | "act14side" | "act15side" | "act16side" | "act17side" | "act18side"
+        | "act19side" | "act20side" | "act21side" | "act22side" | "act23side" | "act25side"
+        | "act26side" | "act27side" | "act28side" | "act29side" | "act30side" | "act31side"
+        | "act33side" | "act34side" | "act35side" | "act37side" | "act38side" | "act39side"
+        | "act40side" | "act41side" | "act42side" | "act43side" | "act44side" | "act46side"
+        | "act47side" => Some(4_000),
+        _ => None,
     }
-    let amount = amount.strip_suffix(coin_name)?.strip_suffix('个')?;
-    if amount.is_empty() || !amount.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    amount.parse::<i64>().ok().filter(|&amount| amount > 0)
 }
 
 impl Policy {
@@ -122,7 +124,6 @@ impl Policy {
             !edition.is_empty() && edition.bytes().all(|byte| byte.is_ascii_digit())
         }) {
             let group = authored.nonempty_str("MedalGroupId");
-            let original_coin = package.item(coin);
             let rerun = if authored.bool("IsReplicate") == Some(true)
                 && act9d0::token(package, authored_id)
                     .is_none_or(|token| token == authored_coin)
@@ -131,7 +132,7 @@ impl Policy {
             } else {
                 // 活动参数指向首开而代币参数指向复刻。只在同组唯一复刻、
                 // 包内真实存在两个代币且没有反证时解析混合记录。
-                original_coin?;
+                package.item(coin)?;
                 package.item(authored_coin)?;
                 unique_row(package, ids, group?, authored_coin, true)?
             };
@@ -147,26 +148,21 @@ impl Policy {
             if authored_id != rerun_id && original_id != Some(authored_id.as_str()) {
                 return None;
             }
-            editions.push(Edition::from_row(rerun_id, rerun, Some(target))?);
+            let rerun = Edition::from_row(rerun_id, rerun, target)?;
             if let Some((original, original_id)) = original.zip(original_id) {
-                // 混合原生条目可用结构化复刻代币/门槛，首开仅在活动字段与原文均明确时可用。
-                let original_target = (authored_id == original_id)
-                    .then(|| {
-                        let name = original_coin?.nonempty_str("Name")?;
-                        text_target(medal.str("GetMethod")?, name)
-                    })
-                    .flatten();
-                if let Some(edition) = Edition::from_row(original_id, original, original_target)
-                    .filter(|edition| edition.shop != editions[0].shop)
+                if let Some(edition) = original_target(original_id)
+                    .and_then(|target| Edition::from_row(original_id, original, target))
+                    .filter(|edition| edition.shop != rerun.shop)
                 {
                     editions.push(edition);
                 }
             }
+            editions.push(rerun);
         } else {
             if act9d0::token(package, authored_id).is_some_and(|token| token != authored_coin) {
                 return None;
             }
-            editions.push(Edition::from_row(authored_id, authored, Some(target))?);
+            editions.push(Edition::from_row(authored_id, authored, target)?);
         }
         Some(Self { editions })
     }
@@ -178,7 +174,6 @@ impl Policy {
     pub fn baseline_keys(&self) -> impl Iterator<Item = &str> {
         self.editions
             .iter()
-            .filter(|edition| edition.target.is_some())
             .map(|edition| edition.baseline.as_str())
     }
 
@@ -187,7 +182,7 @@ impl Policy {
         let mut matched = self
             .editions
             .iter()
-            .filter(|edition| edition.target == Some(target));
+            .filter(|edition| edition.target == target);
         let edition = matched.next()?;
         matched
             .next()
@@ -202,23 +197,15 @@ impl Policy {
         baselines: &HashMap<&str, i64>,
         now: i64,
     ) -> Option<Derived> {
-        let mut active = self
-            .editions
-            .iter()
-            .filter(|edition| edition.active(package, now));
-        let edition = active.next()?;
-        if active.next().is_some() {
-            return None;
+        // 复刻沿用首开累计消费。导入的复刻进度已经包含当时的首开余额。
+        let mut progress = 0i64;
+        for edition in &self.editions {
+            let base = baselines.get(edition.baseline.as_str()).copied().unwrap_or(0);
+            progress = progress.max(base).saturating_add(counter_value(state, &edition.counter));
+            if edition.active(package, now) {
+                return Some(Derived::Progress { progress, target: edition.target });
+            }
         }
-        let Some(target) = edition.target else {
-            tracing::debug!(activity = %edition.id, "原包缺少首开消费勋章门槛，跳过该期结算");
-            return None;
-        };
-        let base = baselines
-            .get(edition.baseline.as_str())
-            .copied()
-            .unwrap_or(0);
-        let progress = base.saturating_add(counter_value(state, &edition.counter));
-        Some(Derived::Progress { progress, target })
+        None
     }
 }

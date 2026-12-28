@@ -28,15 +28,6 @@ pub(crate) fn operator_allowed(stage_id: &str, char_id: &str) -> bool {
     }
 }
 
-pub(crate) fn adjust_first_clear_rewards(stage_id: &str, rewards: &mut [RewardBundle]) {
-    if stage_id == DV_S2 {
-        // DisplayDetailRewards has no quantity. PRTS DV-S-2 r421152 lists 20,000 LMD.
-        for reward in rewards.iter_mut().filter(|reward| reward.id == "4001") {
-            reward.count = 20_000;
-        }
-    }
-}
-
 pub(crate) fn refresh(state: &mut PlayerState, package: &Package) -> RuleResult {
     for hidden_id in [DV_S1, DV_S2] {
         let definition = some_or!(package.record(ACTIVITY_TABLE, "HiddenStageData", hidden_id), continue);
@@ -85,18 +76,14 @@ fn update_missions(
     Ok(())
 }
 
-pub(crate) fn armor_defeated(
+fn armor_defeated(
     enemies: &Value,
     extra: &Value,
     chars: &Value,
     (enemy_id, trap_id): (&str, &str),
 ) -> i64 {
     let active = activity_battle_event_count(extra, enemies, enemy_id, "killed");
-    let dormant = activity_battle_event_count(extra, enemies, trap_id, "killed").max(
-        activity_battle_event_count(extra, enemies, trap_id, "be_killed"),
-    );
-    let trap_deaths = battle_stats::char_total(chars, "DEAD", |id| id == trap_id);
-    active.saturating_add(dormant.max(trap_deaths))
+    active.saturating_add(battle_stats::trap_defeats(extra, enemies, chars, trap_id))
 }
 
 pub(crate) fn enemy_encountered(enemies: &Value, id: &str) -> bool {

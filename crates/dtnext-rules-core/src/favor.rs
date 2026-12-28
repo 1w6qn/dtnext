@@ -67,11 +67,13 @@ pub fn family(package: &Package, id: &str) -> Option<std::sync::Arc<[String]>> {
         let keys = some_or!(package.keys("char_meta_table", "SpCharGroups"), return out);
         for key in keys {
             let Some(members) = package.list("char_meta_table", "SpCharGroups", &key) else { continue };
-            let mut ids = (0..members.len()).filter_map(|i| members.str(i))
-                .filter(|id| !id.is_empty()).map(str::to_owned).collect::<Vec<_>>();
-            ids.push(key);
-            ids.sort_unstable();
-            ids.dedup();
+            // 客户端按 SpCharGroups 的键读取 charGroup，异格 ID 可能排在本体之前。
+            let mut ids = vec![key];
+            for id in (0..members.len()).filter_map(|i| members.str(i)) {
+                if !id.is_empty() && !ids.iter().any(|member| member == id) {
+                    ids.push(id.to_owned());
+                }
+            }
             if ids.len() > 1 {
                 let ids: std::sync::Arc<[String]> = ids.into();
                 for id in ids.iter() {
@@ -92,11 +94,11 @@ fn stored_points(points: f64) -> serde_json::Value {
     }
 }
 
-fn owners(state: &mut PlayerState, members: &[String]) -> Vec<(String, String)> {
+fn owners(state: &mut PlayerState, members: &[String]) -> Vec<String> {
     state.object_keys(&["troop", "chars"]).into_iter().flatten()
         .filter_map(|inst| {
             let id = state.get_str(&["troop", "chars", &inst, "charId"])?;
-            members.binary_search(&id).ok().map(|_| (inst, id))
+            members.contains(&id).then_some(inst)
         }).collect()
 }
 
@@ -104,15 +106,16 @@ fn owners(state: &mut PlayerState, members: &[String]) -> Vec<(String, String)> 
 fn existing_shared_points(
     state: &mut PlayerState,
     members: &[String],
-    owning: &[(String, String)],
+    owning: &[String],
 ) -> f64 {
-    let canonical = &members[0];
-    let mut points = crate::ext::ext_get(state, &["favor", "shared", canonical])
-        .and_then(|value| value.as_f64()).unwrap_or(0.0);
-    for (inst, _) in owning {
+    let mut points = 0.0_f64;
+    for inst in owning {
         points = points.max(state.get_f64(&["troop", "chars", inst, "favorPoint"]).unwrap_or(0.0));
     }
     for id in members {
+        let shared = crate::ext::ext_get(state, &["favor", "shared", id])
+            .and_then(|value| value.as_f64()).unwrap_or(0.0);
+        points = points.max(shared);
         points = points.max(state.get_f64(&["troop", "charGroup", id, "favorPoint"]).unwrap_or(0.0));
     }
     points.max(0.0)
@@ -127,7 +130,7 @@ pub fn shared_for_display(state: &mut PlayerState, package: &Package, id: &str) 
 fn apply_shared(
     state: &mut PlayerState,
     members: &[String],
-    owning: &[(String, String)],
+    owning: &[String],
     gain: f64,
     cap: Option<i64>,
 ) -> RuleResult<FavorChange> {
@@ -135,15 +138,9 @@ fn apply_shared(
     let after = apply_cap(before, gain, cap);
     let value = stored_points(after);
     crate::ext::ext_set(state, &["favor", "shared", &members[0]], value.clone())?;
-    for (inst, _) in owning {
+    state.set_value(&["troop", "charGroup", &members[0], "favorPoint"], &value)?;
+    for inst in owning {
         state.set_value(&["troop", "chars", inst, "favorPoint"], &value)?;
-    }
-    for id in members {
-        if owning.iter().any(|(_, owned)| owned == id)
-            || state.contains(&["troop", "charGroup", id, "favorPoint"])
-        {
-            state.set_value(&["troop", "charGroup", id, "favorPoint"], &value)?;
-        }
     }
     Ok(FavorChange { before, after })
 }
@@ -172,32 +169,38 @@ pub fn add_points(
         let before = state.add_favor_point(inst, &id, gain)?;
         return Ok(Some(FavorChange { before, after: before + gain }));
     }
+    apply_single(state, inst, &id, gain, cap).map(Some)
+}
+
+fn apply_single(
+    state: &mut PlayerState, inst: &str, id: &str, gain: f64, cap: Option<i64>,
+) -> RuleResult<FavorChange> {
     let before = state.get_f64(&["troop", "chars", inst, "favorPoint"]).unwrap_or(0.0);
-    let before = before.max(state.get_f64(&["troop", "charGroup", &id, "favorPoint"]).unwrap_or(0.0));
+    let before = before.max(state.get_f64(&["troop", "charGroup", id, "favorPoint"]).unwrap_or(0.0));
     let after = apply_cap(before, gain, cap);
     let value = stored_points(after);
     state.set_value(&["troop", "chars", inst, "favorPoint"], &value)?;
-    state.set_value(&["troop", "charGroup", &id, "favorPoint"], value)?;
-    Ok(Some(FavorChange { before, after }))
+    state.set_value(&["troop", "charGroup", id, "favorPoint"], value)?;
+    Ok(FavorChange { before, after })
 }
 
-pub fn seed_acquired(state: &mut PlayerState, package: &Package, id: &str) -> RuleResult {
+pub fn seed_acquired(state: &mut PlayerState, package: &Package, inst: &str, id: &str) -> RuleResult {
     if let Some(members) = family(package, id) {
         let owning = owners(state, &members);
         apply_shared(state, &members, &owning, 0.0, None)?;
+    } else {
+        apply_single(state, inst, id, 0.0, None)?;
     }
     Ok(())
 }
 
 pub fn reconcile_import(state: &mut PlayerState, package: &Package) -> RuleResult {
-    let marker = &["favor", "sharedContentV1"];
+    let marker = &["favor", "sharedContentV2"];
     if crate::ext::ext_get_str(state, marker)
         .as_deref() == Some(package.content_hash.as_str())
     {
         return Ok(());
     }
-    // Shared favor writes never change ownership. Read the roster once and keep the same
-    // lexical instance order for both family application and per-operator updates.
     let mut roster: Vec<_> = state
         .object_rows(&["troop", "chars"])
         .into_iter()
@@ -206,16 +209,22 @@ pub fn reconcile_import(state: &mut PlayerState, package: &Package) -> RuleResul
         .collect();
     roster.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let mut done = std::collections::BTreeSet::new();
-    for (_, id) in &roster {
+    for (inst, id) in &roster {
         if let Some(members) = family(package, id) {
             if done.insert(members[0].clone()) {
                 let owning: Vec<_> = roster
                     .iter()
-                    .filter(|(_, owned)| members.binary_search(owned).is_ok())
-                    .cloned()
+                    .filter(|(_, owned)| members.contains(owned))
+                    .map(|(inst, _)| inst.clone())
                     .collect();
                 apply_shared(state, &members, &owning, 0.0, None)?;
+                for alias in &members[1..] {
+                    state.remove_value_with_delta(&["troop", "charGroup", alias])?;
+                    crate::ext::ext_remove(state, &["favor", "shared", alias])?;
+                }
             }
+        } else {
+            apply_single(state, inst, id, 0.0, None)?;
         }
     }
     crate::ext::ext_set(state, marker, serde_json::json!(package.content_hash))?;

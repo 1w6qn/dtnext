@@ -1892,6 +1892,21 @@
             }
         }
     },
+    "serverRules": {
+        "classicMissions": {
+            "unlockTime": 1629964800,
+            "runes": [
+                ["token_storm_direction_1", "global_lifepoint_1", "enemy_def_1"],
+                ["enemy_cchmpn_1", "enemy_ccwitch_1", "enemy_atk_1"],
+                ["enemy_hp_2", "global_costrecovery_2"],
+                ["enemy_cchmpn_amod_2", "char_hp_2"],
+                ["enemy_ccripr_2", "enemy_hp_3", "token_storm_speed_1"],
+                ["enemy_ccwitch_2", "enemy_atk_2", "char_hp_3"],
+                ["global_costrecovery_3", "global_squadnum_1", "token_storm_direction_2"],
+                ["enemy_cchmpn_bmod_3", "enemy_atk_3"]
+            ]
+        }
+    },
     "playerDataDelta": {
         "modified": {
             "crisis": {

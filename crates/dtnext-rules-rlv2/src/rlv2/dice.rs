@@ -173,7 +173,7 @@ fn apply_dice_choice(
             )?;
             if let Some(chosen) = wish.as_ref().and_then(Value::as_array) {
                 let roll = new_result["diceRoll"].i64_or_zero();
-                new_result["reward"] = json!(rolls::wish_rewards(state, pkg, &detail, &current, chosen, roll, &event_index));
+                new_result["reward"] = json!(rolls::wish_rewards(state, &detail, &current, chosen, roll, &event_index));
             }
             let left = projected_reroll_count(pkg, &theme, &new_result, reroll_count - 1)?;
             dice["result"] = new_result;
@@ -564,7 +564,7 @@ pub(in crate::rlv2) mod rolls {
         ) -> RuleResult {
             if self.track_archive() {
                 engine::rogue_2_commission::resources(player, current, before);
-                engine::rogue_2_progress::note_symbols(state, current)?;
+                crate::rlv2::archive::collections::note_symbols(state, current)?;
             }
             Ok(())
         }

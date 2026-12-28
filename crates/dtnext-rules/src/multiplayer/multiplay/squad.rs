@@ -12,7 +12,7 @@ fn empty_squads() -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn edit(state: &mut PlayerState, catalog: &Catalog, action: Action, args: &Value) -> RuleResult<Value> {
+pub(super) fn edit(state: &mut PlayerState, package: &Package, catalog: &Catalog, action: Action, args: &Value) -> RuleResult<Value> {
     let group = field(args, "stageGroupId")?;
     RuleError::reject_if(!catalog.stages.iter().any(|stage| stage.group_id == group), "未知多维合作测试区域")?;
     let path = ["activity", FAMILY, ID, "troop", group];
@@ -38,7 +38,7 @@ pub(super) fn edit(state: &mut PlayerState, catalog: &Catalog, action: Action, a
                     squads[index]["name"] = json!(name);
                 }
                 if let Ok(slots) = squad::parse_slots(&source["slots"]) {
-                    squads[index]["slots"] = normalized_slots(state, &slots, false)?;
+                    squads[index]["slots"] = normalized_slots(state, package, &slots, false)?;
                 }
             }
         }
@@ -53,7 +53,7 @@ pub(super) fn edit(state: &mut PlayerState, catalog: &Catalog, action: Action, a
         match action {
             Action::SquadFormation => {
                 let slots = squad::parse_shared_skill_slots(&args["slots"])?;
-                squads[index]["slots"] = normalized_slots(state, &slots, true)?;
+                squads[index]["slots"] = normalized_slots(state, package, &slots, true)?;
             }
             Action::SetSquadName => {
                 let name = field(args, "name")?;
@@ -82,6 +82,7 @@ pub(super) fn edit(state: &mut PlayerState, catalog: &Catalog, action: Action, a
 
 fn normalized_slots(
     state: &mut PlayerState,
+    package: &Package,
     slots: &[Option<squad::SquadSlot>],
     strict: bool,
 ) -> RuleResult<Value> {
@@ -92,7 +93,7 @@ fn normalized_slots(
             result.push(Value::Null);
             continue;
         };
-        if !seen.insert(slot.char_inst_id) || item(state, slot).is_none() {
+        if !seen.insert(slot.char_inst_id) || item(state, package, slot).is_none() {
             RuleError::reject_if(strict, "多维合作编队包含无效、重复或未拥有的干员")?;
             result.push(Value::Null);
             continue;
@@ -106,53 +107,36 @@ fn int(value: Option<i64>) -> i32 {
     value.and_then(|n| i32::try_from(n).ok()).unwrap_or(0)
 }
 
-fn item(state: &mut PlayerState, slot: &squad::SquadSlot) -> Option<SquadItem> {
+fn item(state: &mut PlayerState, package: &Package, slot: &squad::SquadSlot) -> Option<SquadItem> {
     let inst_id = i32::try_from(slot.char_inst_id).ok().filter(|id| *id > 0)?;
-    let operator = char_row(state, slot.char_inst_id)?;
-    let char_id = operator.get_str("charId")?.into_owned();
-    let template = slot.current_tmpl.as_deref().map(std::borrow::Cow::Borrowed)
-        .or_else(|| operator.get_str("currentTmpl"));
-    let build = match template.as_deref().filter(|id| !id.is_empty()) {
-        Some(id) => operator.member("tmpl")?.member(id)?,
-        None => operator,
-    };
-    let mut skill_index = i32::try_from(slot.options.skill_index()).ok()?;
-    if let Some(config) = template.as_deref().and_then(|id| slot.template_options(id)) {
-        skill_index = int(config.requested_skill);
-    }
-    let mut specialize = 0;
-    if skill_index >= 0 {
-        match build.get_value("skills") {
-            Some(Value::Array(skills)) if !skills.is_empty() => {
-                let skill = skills.get(skill_index as usize)?;
-                if skill["unlock"].as_i64() == Some(0) {
-                    return None;
-                }
-                specialize = int(skill["specializeLevel"].as_i64());
-            }
-            _ if skill_index != 0 => return None,
-            _ => {}
-        }
-    } else if skill_index != -1 {
+    if !slot.template_unlocked(state, package) {
         return None;
     }
+    let operator = char_row(state, slot.char_inst_id)?;
+    let profile = slot.profile(operator)?;
+    let build = profile.data;
+    let skills = profile.skills().unwrap_or_default();
+    let skill_index = squad::selected_skill(&skills, slot.selected_options().skill_index())?;
+    let specialize = usize::try_from(skill_index).ok()
+        .and_then(|i| skills.get(i))
+        .map_or(0, |skill| int(skill["specializeLevel"].as_i64()));
     let number = |key| int(operator.get_i64(key));
     Some(SquadItem {
         inst_id,
-        char_id,
+        char_id: profile.base_id.into_owned(),
         level: number("level"),
         phase: number("evolvePhase"),
         favor_point: number("favorPoint"),
         potential_rank: number("potentialRank"),
-        skill_index,
+        skill_index: i32::try_from(skill_index).ok()?,
         spec_skill_level: specialize,
         skill_level: number("mainSkillLvl"),
-        skin_id: build.get_str("skin").or_else(|| operator.get_str("skin")).unwrap_or_default().into_owned(),
-        tmpl_id: template.unwrap_or_default().into_owned(),
+        skin_id: build.get_str(profile.slot.skin_field()).unwrap_or_default().into_owned(),
+        tmpl_id: slot.current_tmpl.clone().unwrap_or_default(),
     })
 }
 
-pub(super) fn admission(state: &mut PlayerState, catalog: &Catalog, uid: &str) -> Value {
+pub(super) fn admission(state: &mut PlayerState, package: &Package, catalog: &Catalog, uid: &str) -> Value {
     let groups = catalog
         .stages
         .iter()
@@ -170,7 +154,7 @@ pub(super) fn admission(state: &mut PlayerState, catalog: &Catalog, uid: &str) -
                 let squad: Vec<_> = slots
                     .iter()
                     .flatten()
-                    .filter_map(|slot| item(state, slot))
+                    .filter_map(|slot| item(state, package, slot))
                     .collect();
                 (!squad.is_empty()).then(|| Squad {
                     name: entry["name"].str_or_empty().to_owned(),

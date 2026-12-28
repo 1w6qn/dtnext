@@ -70,15 +70,8 @@ impl Obj {
     /// 保留规则可观察的键序、值类型和浮点位模式，不做 JSON 数值归一化。
     pub(crate) fn same_ordered_values(&self, other: &Self) -> bool {
         self.len() == other.len()
-            && self.entries().zip(other.entries()).all(|((ka, a), (kb, b))| {
-                ka == kb && match (a, b) {
-                    (Val::Obj(x), Val::Obj(y)) => Arc::ptr_eq(x, y) || x.same_ordered_values(y),
-                    (Val::Int(x), Val::Int(y)) => x == y,
-                    (Val::Float(x), Val::Float(y)) => x.to_bits() == y.to_bits(),
-                    (Val::Raw(x), Val::Raw(y)) => Arc::ptr_eq(x, y) || x == y,
-                    _ => false,
-                }
-            })
+            && self.entries().zip(other.entries())
+                .all(|((ka, a), (kb, b))| ka == kb && a.same_ordered_value(b))
     }
 
     pub(crate) fn empty() -> Self {
@@ -294,10 +287,11 @@ impl Obj {
                     b"[]" if depth > 0 => out.extend_from_slice(bytes),
                     [b'"', ..] => match entry.val.string_value() {
                         Some(std::borrow::Cow::Borrowed(_)) => out.extend_from_slice(bytes),
-                        text => serde_json::to_writer(&mut *out, &text)?,
+                        Some(text) => serde_json::to_writer(&mut *out, &text)?,
+                        None => bail!("invalid JSON string in partition"),
                     },
                     _ => {
-                        let leaf = entry.val.to_value();
+                        let leaf: Value = dtnext_json::from_slice(bytes)?;
                         if !dtnext_json::fits_depth(&leaf, depth) {
                             bail!("partition too deep");
                         }
@@ -321,13 +315,6 @@ impl Obj {
 
     pub(crate) fn to_value(&self) -> Value {
         Value::Object(self.to_map())
-    }
-
-    pub(crate) fn value_bytes(&self, segments: &[String]) -> Option<Vec<u8>> {
-        let value = self.get_at(segments)?;
-        let mut out = Vec::new();
-        value.encode(&mut out);
-        Some(out)
     }
 }
 
@@ -426,15 +413,20 @@ impl Val {
         Ok(Val::Raw(serde_json::to_vec(value)?.into()))
     }
 
-    /// 判断写入是否可复用现有槽值，避免在 AP 和信赖结算时编码两次标量。
+    /// 浮点结算可沿用数值相等的整数，显式整数写入须供 get_i64 读取。
     pub(crate) fn matches_write(&self, other: &Val) -> bool {
+        if let (Val::Int(a), Val::Float(b)) = (self, other) {
+            return b.fract() == 0.0 && i128::from(*a) == *b as i128;
+        }
+        self.same_ordered_value(other)
+    }
+
+    // 已加载的浮点数保留 JSON 字节，规则新写入的浮点数以 f64 保存。
+    fn same_ordered_value(&self, other: &Val) -> bool {
         match (self, other) {
             (Val::Int(a), Val::Int(b)) => a == b,
-            (Val::Raw(a), Val::Raw(b)) => a == b,
+            (Val::Raw(a), Val::Raw(b)) => Arc::ptr_eq(a, b) || a == b,
             (Val::Float(a), Val::Float(b)) => a.to_bits() == b.to_bits(),
-            // 浮点结算沿用数值相等的现有整数；显式整数写入须供 get_i64 读取。
-            (Val::Int(a), Val::Float(b)) => b.fract() == 0.0 && *a as f64 == *b,
-            (Val::Float(_), Val::Int(_)) => false,
             (Val::Int(a), Val::Raw(b)) | (Val::Raw(b), Val::Int(a)) => {
                 let mut tmp = Vec::new();
                 write_i64(&mut tmp, *a);

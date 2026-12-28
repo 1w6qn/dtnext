@@ -34,7 +34,7 @@ pub(super) fn shops(options: &ShardOptions) -> Result<Shops> {
     let released = package.is_some_and(|pkg| pkg.release.is_some());
     let voucher = voucher(options)?;
     let source = config_section(&options.content_configs, "shop/");
-    let mut shop = ShopTables::from_source(&source)?;
+    let mut shop = ShopTables::from_source(&source, voucher.clone())?;
     if let Some(package) = package {
         if options.custom_gameplay_inputs {
             shop.bind_skin_windows(package)?;

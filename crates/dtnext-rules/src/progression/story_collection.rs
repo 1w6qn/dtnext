@@ -1,28 +1,25 @@
+use crate::activities::shared::favor;
 use crate::battle::activity::{DropRound, Drops};
-use dtnext_data::record::{strings, List};
 use dtnext_rules_core::prelude::*;
 pub(crate) use dtnext_rules_core::activity::story_collection::entered;
 pub use dtnext_rules_core::activity::story_collection::stage_belongs;
 use dtnext_rules_core::activity::story_collection::{
-    detail_rows, modern_basic, modern_token, stage_activity, stage_gate, wallet, LEGACY_IDS, TYPE,
+    detail_rows, legacy_detail, modern_basic, stage_activity, stage_gate, wallet, LEGACY_IDS, TYPE,
 };
+use dtnext_rules_core::activity::tables::timely_token;
 use dtnext_rules_core::activity::window::ActivityPeriod;
 use dtnext_rules_core::stage::{
-    resolve_stage, stage_conditions_satisfied, COMPLETE_STATE, STAGE_TABLE,
+    rank_passed, resolve_stage, stage_conditions_satisfied, COMPLETE_STATE, STAGE_TABLE,
 };
 
 pub mod legacy {
     use dtnext_rules_core::prelude::*;
-    use dtnext_rules_core::activity::story_collection::legacy::{
-        currency_activity, init, point_total, PARTITION,
-    };
+    use dtnext_rules_core::activity::story_collection::legacy::{init, point_total, PARTITION};
     use dtnext_rules_core::activity::story_collection::{legacy_detail as detail, LEGACY_IDS};
     use dtnext_rules_core::activity::window::ActivityPeriod;
-    use super::{DropRound, Drops, COMPLETE_STATE};
     use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
     use crate::PlayerEdit;
 
-    const CLEAR: i64 = 2;
     const NEW_STORY: i64 = 1;
     const READ_STORY: i64 = 2;
 
@@ -191,54 +188,7 @@ pub mod legacy {
         }
         Ok(())
     }
-
-    pub(super) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) -> bool {
-        let DropRound { package, stage, started_at, rank: victory, ap_charged, .. } = round;
-        let mut changed = false;
-        for items in [&mut drops.first, &mut drops.unusual, &mut drops.additional] {
-            let before = items.len();
-            items.retain(|item| currency_activity(&item.id).is_none());
-            changed |= items.len() != before;
-        }
-        if ap_charged <= 0 || victory < CLEAR || stage.is_campaign() {
-            return changed;
-        }
-        let hard = stage.stage_id.ends_with("#f#")
-            || stage.stage_id.starts_with("hard_")
-            || stage.stage_id.starts_with("tough_");
-        let normal = stage
-            .stage_id
-            .strip_suffix("#f#")
-            .unwrap_or(&stage.stage_id);
-        for id in LEGACY_IDS {
-            if !ActivityPeriod::Play.is_open_with_positive_start(package, id, started_at) {
-                continue;
-            }
-            let activity = some_or!(detail(package, id), continue);
-            let currency = some_or!(activity.table("TokenItem").and_then(|item| item.str("Id")), continue);
-            let own_stage =
-                activity.records("StageInfo").position(|row| row.str("StageId") == Some(normal));
-            if let Some(index) = own_stage {
-                if victory == COMPLETE_STATE && stage.first_rewards.iter().any(|item| item.id == currency) {
-                    // 同时期首通只保留掉落类别。数量按最邻近的微型故事集同档关卡推定。
-                    let amount = [20, 20, 30, 30, 40, 40, 50, 50]
-                        .get(index)
-                        .copied()
-                        .unwrap_or(0);
-                    if amount > 0 {
-                        drops.first.push(RewardBundle::new(currency, amount, "ACTIVITY_ITEM"));
-                        changed = true;
-                    }
-                }
-            }
-            if !hard {
-                changed |= super::grant_token(round, drops, currency, own_stage.is_some(), activity.list("ExtraDropZones"));
-            }
-        }
-        changed
-    }
 }
-
 
 const DISPLAY_TYPE: &str = "enum__Torappu_ActivityDisplayType";
 
@@ -263,8 +213,6 @@ pub fn has_open_rewards(package: &Package, now: i64) -> bool {
     windows.0.iter().any(|window| window.contains(&now))
 }
 
-use crate::activities::shared::stages::favor_chars;
-
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     legacy::refresh(state, package, now)?;
     if !entered(state) {
@@ -276,17 +224,18 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
         if !ActivityPeriod::Claim.contains_with_positive_start(basic, now) {
             continue;
         }
+        let playing = ActivityPeriod::Play.contains_with_positive_start(basic, now);
         if let (Some(shop), Some(data)) = (basic.str("TemplateShopId"), row.table("Value")) {
             if let Some(token) = data.str("TokenItemId") {
                 wallet(id, shop, token).credit(state, 0)?;
                 let path = ["activity", TYPE, id, "favorList"];
-                let favor = json!(favor_chars(data, now)?);
+                let favor = json!(if playing { favor::roster(id, data, now)? } else { Vec::new() });
                 if state.get(&path).as_ref() != Some(&favor) {
                     state.set_value(&path, favor)?;
                 }
             }
         }
-        if ActivityPeriod::Play.contains_with_positive_start(basic, now) {
+        if playing {
             seed_stages(state, package, id, now)?;
         }
     }
@@ -319,49 +268,37 @@ pub(crate) fn seed_stages(
     Ok(())
 }
 
-// 各期关卡首通数量取 PRTS 明细。内容包的掉落展示只有物品 ID 和掉落类型。
-fn first_coin(id: &str, stage: &str) -> Option<i64> {
-    let suffix = stage.get(id.len() + 1..)?;
-    let number = suffix.trim_end_matches("#f#").parse::<usize>().ok()?;
-    if id == "act9mini" && suffix == "05#f#" {
-        return Some(60);
-    }
-    let amounts: &[i64] = match id {
-        "act7mini" => &[30, 30, 40, 40, 60],
-        "act8mini" => &[30, 30, 40, 40, 50, 50, 60],
-        "act9mini" => &[30, 30, 40, 50, 50, 70],
-        "act10mini" => &[20, 20, 30, 30, 40, 40, 50, 50, 50, 50],
-        _ => &[20, 20, 30, 30, 40, 40, 50, 50],
-    };
-    amounts.get(number.checked_sub(1)?).copied()
-}
-
-pub(crate) fn adjust_first_rewards(package: &Package, stage: &str, rewards: &mut [RewardBundle]) {
-    let id = some_or!(stage_activity(stage).filter(|id| modern_basic(package, id).is_some()), return);
-    let token = some_or!(modern_token(package, id), return);
-    if let Some(count) = first_coin(id, stage) {
-        for reward in rewards.iter_mut().filter(|reward| reward.id == token) {
-            reward.count = count;
+fn playing_collections(package: &Package, now: i64) -> impl Iterator<Item = (&str, Record<'_>)> {
+    let legacy = LEGACY_IDS.into_iter().filter_map(move |id| {
+        let basic = package.activity_info(id)?;
+        if !ActivityPeriod::Play.contains_with_positive_start(basic, now) {
+            return None;
         }
-    }
+        Some((basic.str("Id")?, legacy_detail(package, id)?))
+    });
+    let modern = detail_rows(package).filter_map(move |row| {
+        let id = row.str("Key")?;
+        if !ActivityPeriod::Play.contains_with_positive_start(modern_basic(package, id)?, now) {
+            return None;
+        }
+        Some((id, row.table("Value")?))
+    });
+    legacy.chain(modern)
 }
 
-fn grant_token(
-    round: DropRound<'_>,
-    drops: &mut Drops,
-    token: &str,
-    own_stage: bool,
-    extra_zones: Option<List<'_>>,
-) -> bool {
-    let DropRound { stage, rank, ap_charged, .. } = round;
+fn grant_token(round: DropRound<'_>, drops: &mut Drops, id: &str, token: &str) -> bool {
+    let DropRound { package, stage, rank, ap_charged, .. } = round;
+    let own_stage = stage_activity(&stage.stage_id) == Some(id);
     let eligible = if own_stage {
         stage.drop_entries.iter().any(|entry| entry.item_id == token && entry.drop_type == 3)
     } else {
-        strings(extra_zones).any(|zone| zone == stage.zone_id)
+        timely_token(package, &format!("exDrop_{id}"), &stage.stage_id, token)
     };
+    drops.unusual.retain(|reward| reward.id != token);
+    drops.additional.retain(|reward| reward.id != token);
     let count = if rank == COMPLETE_STATE { ap_charged } else { ap_charged / 2 };
     if !eligible || count <= 0 {
-        return false;
+        return own_stage;
     }
     let rewards = if own_stage { &mut drops.unusual } else { &mut drops.additional };
     rewards.push(RewardBundle::new(token, count, "ACTIVITY_ITEM"));
@@ -369,25 +306,21 @@ fn grant_token(
 }
 
 pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) -> bool {
-    let DropRound { package, stage, started_at, .. } = round;
-    adjust_first_rewards(package, &stage.stage_id, &mut drops.first);
+    let DropRound { package, started_at, rank, .. } = round;
+    if !rank_passed(rank) {
+        return false;
+    }
     let mut changed = false;
-    let stage_activity = stage_activity(&stage.stage_id);
-    for row in detail_rows(package) {
-        let Some(id) = row.str("Key") else { continue };
-        let basic = some_or!(modern_basic(package, id), continue);
-        if !ActivityPeriod::Play.contains_with_positive_start(basic, started_at) {
-            continue;
-        }
-        let data = some_or!(row.table("Value"), continue);
-        let token = some_or!(data.str("TokenItemId"), continue);
-        drops.unusual.retain(|reward| reward.id != token);
-        let own_stage = stage_activity == Some(id);
-        if own_stage || !stage.stage_id.starts_with("hard_") {
-            changed |= grant_token(round, drops, token, own_stage, data.list("ExtraDropZoneList"));
+    for (id, data) in playing_collections(package, started_at) {
+        let token = if LEGACY_IDS.contains(&id) {
+            data.table("TokenItem").and_then(|item| item.str("Id"))
+        } else {
+            data.str("TokenItemId")
+        };
+        if let Some(token) = token {
+            changed |= grant_token(round, drops, id, token);
         }
     }
-    changed |= legacy::adjust_drops(round, drops);
     changed
 }
 
@@ -397,22 +330,12 @@ pub(crate) fn battle_favor<'a>(
     stage: &str,
 ) -> RuleResult<Vec<&'a str>> {
     let package = some_or!(package, return Ok(Vec::new()));
-    let record = some_or!(package.stage(stage), return Ok(Vec::new()));
-    let zone = record.str("ZoneId");
+    if package.stage(stage).is_none() {
+        return Ok(Vec::new());
+    }
     let mut boosted = Vec::new();
-    for row in detail_rows(package) {
-        let Some(id) = row.str("Key") else { continue };
-        let basic = some_or!(modern_basic(package, id), continue);
-        let data = some_or!(row.table("Value"), continue);
-        if ActivityPeriod::Play.contains_with_positive_start(basic, now)
-            && (stage_activity(stage) == Some(id)
-                || (!stage.starts_with("hard_")
-                    && data.list("ExtraDropZoneList").is_some_and(|zones| {
-                        (0..zones.len()).any(|index| zones.str(index) == zone)
-                    })))
-        {
-            boosted.extend(favor_chars(data, now)?);
-        }
+    for (id, data) in playing_collections(package, now) {
+        boosted.extend(favor::roster(id, data, now)?);
     }
     Ok(boosted)
 }

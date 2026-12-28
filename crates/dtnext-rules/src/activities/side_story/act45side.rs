@@ -295,20 +295,18 @@ pub(crate) mod mission_rules {
         started_at: i64,
         stage: &str,
         rank: i64,
+        runs: i64,
     ) -> RuleResult {
-        if matches!(rank, 2 | 3) && stage_belongs(stage) && active(pkg, started_at, false) {
-            refresh_act45side_missions(state, pkg, started_at)?;
+        if rank_passed(rank) && stage_belongs(stage) && active(pkg, started_at, false) && entered(state) {
+            for meta in &unlocked_missions(state, pkg, ID) {
+                stage_records::update_cumulative(state, pkg, meta, Some((stage, runs)))?;
+            }
         }
         Ok(())
     }
 
     pub(crate) fn update(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> RuleResult<bool> {
-        if !mission_active(state, pkg, meta) {
-            return Ok(false);
-        }
-        let value = some_or!(stage_records::cleared_progress(state, meta), return Ok(false));
-        let saved = saved_value(state, meta);
-        write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value.max(saved))
+        stage_records::update_cumulative(state, pkg, meta, None)
     }
 
     pub(crate) fn claim_open(

@@ -150,18 +150,16 @@ fn deeper_ending(current: &Value) -> Option<&'static str> {
 }
 
 fn eligible_clear(state: &mut PlayerState, ending: &str) -> bool {
-    let record = some_or!(state.get(&["rlv2", "outer", THEME, "record"]), return false);
-    record_has_clear(&record, ending)
+    let record = state.get(&["rlv2", "outer", THEME, "record"]).unwrap_or_default();
+    record_has_clear(&record, &ExplorationCounts::load(state, THEME), ending)
 }
 
-pub(super) fn any_clear(record: &Value) -> bool {
-    ENDINGS.into_iter().any(|ending| record_has_clear(record, ending))
+pub(super) fn any_clear(record: &Value, counts: &ExplorationCounts) -> bool {
+    ENDINGS.into_iter().any(|ending| record_has_clear(record, counts, ending))
 }
 
-pub(in crate::rlv2) fn record_has_clear(record: &Value, ending: &str) -> bool {
-    record["endingCnt"]["NORMAL"][ending]
-        .as_i64()
-        .is_some_and(|count| count > 0)
+pub(in crate::rlv2) fn record_has_clear(record: &Value, counts: &ExplorationCounts, ending: &str) -> bool {
+    counts.ending_count("NORMAL", ending) > 0
         || record["history"].array_items()
             .any(|entry| {
                 entry["mode"].as_str() == Some("NORMAL")
@@ -438,7 +436,7 @@ pub(crate) fn record_clear(
     RuleError::internal_if(detail.dict_record("Endings", ending).is_none(), "水月与深蓝之树结局不在内容包中")?;
     let mode = brief["mode"].str_or_empty();
     let grade = brief["modeGrade"].i64_or_zero();
-    common::increment(&mut outer["record"]["endingCnt"][mode][ending], 1);
+    let counts = ExplorationCounts::record(state, THEME, mode, (mode == "NORMAL").then_some(grade), Some(ending))?;
     if mode == "NORMAL" {
         if let Some(band) = brief["band"].as_str().filter(|id| !id.is_empty()) {
             let band = content::normal_band_id(detail, band);
@@ -453,9 +451,7 @@ pub(crate) fn record_clear(
     else {
         return Ok(());
     };
-    let clears = outer["record"]["endingCnt"].object_entries()
-        .filter_map(|(_, counts)| counts[ending].as_i64())
-        .fold(0_i64, i64::saturating_add);
+    let clears = counts.total_clears(ending);
     let battle_condition = crate::ext::ext_get(state, ENDBOOK_BATTLE)
         .is_some_and(|value| value.as_str() == Some(ending));
     for item in book.records("ClientEndbookItemDatas") {

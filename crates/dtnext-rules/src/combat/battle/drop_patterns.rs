@@ -12,46 +12,30 @@ type Groups = (
     Vec<RewardBundle>,
 );
 
-fn sample_zone<'a>(
-    pkg: &Package,
-    stage: &'a StandardBattleStage,
-    now: i64,
-) -> Result<std::borrow::Cow<'a, str>, &'static str> {
-    if crate::act12side::is_stage(&stage.stage_id) {
-        return crate::act12side::effective_zone(pkg, &stage.stage_id, now)
-            .map(std::borrow::Cow::Owned)
-            .ok_or("zoneOrWindowMismatch");
-    }
-    if crate::act17side::is_stage(&stage.stage_id)
-        && crate::act17side::medal_group(pkg, now) == Some(crate::act17side::ORIGINAL)
-    {
-        if let Some(zone) = stage.zone_id.strip_prefix(crate::act17side::REISSUE) {
-            return Ok(std::borrow::Cow::Owned(format!("{}{zone}", crate::act17side::ORIGINAL)));
+pub(super) fn sample_zone<'a>(pkg: &Package, stage: &'a StandardBattleStage) -> &'a str {
+    // 主线样本按章节归档，限时与常驻分区都沿用相同的关卡 ID。
+    if let Some((chapter, _)) = stage.stage_id.split_once('-') {
+        if chapter.starts_with("main_") && crate::mainss::is_stage(pkg, &stage.stage_id) {
+            return chapter;
         }
     }
-    // 关卡表保留复刻区名，首开窗口按关卡所属的原活动分区索引。
-    if let (Some((original, _)), Some((zone, number))) =
-        (stage.stage_id.split_once('_'), stage.zone_id.split_once("_zone"))
-    {
-        if zone != original && zone.ends_with("sre")
-            && pkg.activity_info(original).is_some_and(|row| {
-                row.i64("StartTime").zip(row.i64("EndTime"))
-                    .is_some_and(|(start, end)| (start..=end).contains(&now))
-            })
-        {
-            return Ok(std::borrow::Cow::Owned(format!("{original}_zone{number}")));
-        }
-    }
-    Ok(std::borrow::Cow::Borrowed(&stage.zone_id))
+    &stage.zone_id
 }
+
 fn sample_window<'a>(
     p: &'a DropPatterns,
     pkg: &Package,
     stage: &StandardBattleStage,
     now: i64,
 ) -> Result<&'a Window, &'static str> {
-    let zone = sample_zone(pkg, stage, now)?;
-    p.window(pkg, &stage.stage_id, zone.as_ref(), now)
+    let zone = sample_zone(pkg, stage);
+    match p.window(pkg, &stage.stage_id, zone, now) {
+        Err("missingSamples") => {
+            let regular = super::compatibility::sample_source(pkg, stage, now).ok_or("missingSamples")?;
+            p.window(pkg, &regular, zone, now)
+        }
+        result => result,
+    }
 }
 
 pub fn inspect(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Value {
@@ -61,7 +45,7 @@ pub fn inspect(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Va
     let w = match sample_window(patterns, pkg, &stage, now) {
         Ok(w) => w,
         Err(status) => {
-            return json!({"stageId":id,"zone":sample_zone(pkg,&stage,now).ok(),"status":status});
+            return json!({"stageId":id,"zone":sample_zone(pkg, &stage),"status":status});
         }
     };
     let projection = Projection::new(pkg, patterns, &stage, w);
@@ -78,7 +62,15 @@ pub fn inspect(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Va
     }
     let items:Vec<_>=w.items.iter().enumerate().map(|(i,id)| json!({"id":id,
         "hits":hits[i].0,"units":u64::try_from(hits[i].1).ok(),"awarded":projection.entries[i].is_some()})).collect();
-    json!({"stageId":id,"zone":w.zone,"rank":3,"status":if projection.entries.iter().all(Option::is_none) {"noResolvedTracked"} else if projection.missing.is_empty() {"completeTracked"} else {"partialTracked"},
+    let status = if projection.entries.iter().all(Option::is_none) {
+        "noResolvedTracked"
+    } else if projection.missing.is_empty() {
+        "completeTracked"
+    } else {
+        "partialTracked"
+    };
+    json!({"stageId":id,"zone":w.zone,"rank":3,"status":status,
+        "estimatedQuantities":estimated_quantities(pkg, id),
         "startMs":w.start,"endMs":w.end,"samples":w.samples,"minimumSamples":w.minimum_samples.unwrap_or(patterns.sample_minimum()),"combinations":w.outcomes.len(),
         "projectedCombinations":patterns_len,"projectedWeight":projection_weight,
         "handledAsFixed":projection.fixed,"notResolved":projection.missing, "reported":items})
@@ -87,16 +79,14 @@ pub fn inspect(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Va
 pub fn explain(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Value {
     let mut v = inspect(patterns, pkg, id, now);
     if let Some(s) = super::resolve_stage_at(pkg, id, now) {
-        let Ok(zone) = sample_zone(pkg, &s, now) else {
-            return v;
-        };
+        let zone = sample_zone(pkg, &s);
         let edition = zone
             .split_once("_zone")
             .map(|(e, _)| e)
-            .unwrap_or(zone.as_ref());
+            .unwrap_or(zone);
         let mut fixed_rows = Vec::new();
         {
-            let scopes = BTreeSet::from([edition, zone.as_ref()]);
+            let scopes = BTreeSet::from([edition, zone]);
             for scope in scopes {
                 for (rank, first, id, n) in patterns.fixed_rows(pkg, scope, &s.stage_id) {
                     fixed_rows
@@ -105,6 +95,9 @@ pub fn explain(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Va
             }
         }
         v["fixed"] = json!(fixed_rows);
+        v["nativeFirstPass"] = json!(s.first_pass_rewards.iter()
+            .filter(|b| b.count > 0)
+            .collect::<Vec<_>>());
         v["nativeFirst"] = json!(s
             .first_rewards
             .iter()
@@ -235,7 +228,7 @@ pub(crate) fn event_items(
             .gen_range(0..total);
         recorded[recorded.partition_point(|(end, _)| *end <= draw)].1
     } else {
-        // 共用关卡素材的抽样位置，保留每局节符与素材的对应关系。
+        // 额外道具与本局关卡素材使用同一条样本。
         let Some(battle_id) = battle_id else { return Ok(Vec::new()) };
         sample_items(w, battle_id, stage)
     };
@@ -252,6 +245,11 @@ fn add(groups: &mut Groups, kind: i64, b: RewardBundle) {
         7 => groups.3.push(b),
         _ => {}
     }
+}
+
+// 采购凭证缺少逐局频数。AP-5 用社区估计的 1:3:1，前四关只确认范围，档内等权。
+fn estimated_quantities<'a>(pkg: &'a Package, stage: &str) -> Option<&'a [(u64, Option<String>, i64)]> {
+    mode_pool(pkg, "stage.quantityEstimate", stage)
 }
 
 struct Projection<'a> {
@@ -287,6 +285,10 @@ impl<'a> Projection<'a> {
             .split_once("_zone")
             .map(|(id, _)| id)
             .unwrap_or(&w.zone);
+        let quantities = estimated_quantities(pkg, &stage.stage_id);
+        let estimated = |id: &str| quantities.is_some_and(|rows| {
+            rows.iter().any(|(_, item, _)| item.as_deref() == Some(id))
+        });
         let is_fixed = |id: &str| {
             [edition, w.zone.as_str()].into_iter().any(|e| {
                 catalog
@@ -300,6 +302,9 @@ impl<'a> Projection<'a> {
             .items
             .iter()
             .map(|id| {
+                if estimated(id) {
+                    return None;
+                }
                 if is_fixed(id) {
                     fixed.insert(id.clone());
                     return None;
@@ -310,6 +315,7 @@ impl<'a> Projection<'a> {
                             e.drop_type == 7 && e.item_type == "FURN"
                         } else {
                             e.item_id == *id
+                                || (e.drop_type == 9 && e.item_id.strip_suffix("_rep_1") == Some(id.as_str()))
                         }
                 });
                 let result = matches.next().and_then(|first| {
@@ -317,18 +323,13 @@ impl<'a> Projection<'a> {
                         if entry.item_id != other.item_id || entry.item_type != other.item_type {
                             return None;
                         }
-                        if entry.drop_type == other.drop_type {
-                            return Some(entry);
+                        // 联合样本只有总数。同一道具兼有常规与额外掉落时只展示一次。
+                        match (entry.drop_type, other.drop_type) {
+                            (a, b) if a == b => Some(entry),
+                            (2, 4) => Some(entry),
+                            (4, 2) => Some(other),
+                            _ => None,
                         }
-                        // 主线联合样本只记录同一道具的总数。常规与额外同物时合并展示一次，不推算分栏数量。
-                        if stage.stage_id.starts_with("main_") {
-                            match (entry.drop_type, other.drop_type) {
-                                (2, 4) => return Some(entry),
-                                (4, 2) => return Some(other),
-                                _ => {}
-                            }
-                        }
-                        None
                     })
                 });
                 if result.is_none() {
@@ -338,6 +339,9 @@ impl<'a> Projection<'a> {
             })
             .collect::<Vec<_>>();
         for e in &stage.drop_entries {
+            if estimated(&e.item_id) {
+                continue;
+            }
             if is_fixed(&e.item_id) {
                 fixed.insert(e.item_id.clone());
                 continue;
@@ -358,7 +362,56 @@ impl<'a> Projection<'a> {
     }
 }
 
-pub(super) fn native_roll(
+pub(super) fn stage_drops(
+    patterns: Option<&DropPatterns>,
+    package: &Package,
+    stage: &StandardBattleStage,
+    battle_id: &str,
+    started_at: i64,
+    outcome: &mut super::StandardBattleFinishOutcome,
+) -> RuleResult<Groups> {
+    let complete = outcome.complete_state == super::COMPLETE_STATE;
+    let groups = if complete { &stage.complete_drops } else { &stage.pass_drops };
+    if let Some(native) = native_roll(groups, &stage.stage_id, battle_id)? {
+        outcome.evidence.hit("采用关卡原生掉落组");
+        return Ok(native);
+    }
+    if stage.drop_entries.is_empty() {
+        return Ok(Groups::default());
+    }
+    if !complete {
+        outcome.drop_coverage.get_or_insert_with(Default::default).unavailable += 1;
+        return Ok(Groups::default());
+    }
+    let rolled = roll(patterns, package, stage, battle_id, started_at, &mut outcome.drop_coverage);
+    if rolled.is_some() {
+        outcome.evidence.hit("采用关卡掉落样本");
+    }
+    let mut result = rolled.unwrap_or_default();
+    if let Some(patterns) = patterns {
+        if let Some(choices) = estimated_quantities(package, &stage.stage_id) {
+            let seed = seeded_stage_drop(battle_id, &stage.stage_id, 0x5155414e);
+            if let Some((id, count)) = draw_mode(choices, &mut StdRng::seed_from_u64(seed)) {
+                let entry = stage.drop_entries.iter().find(|e| e.item_id == id)
+                    .or_internal("数量奖池与关卡掉落不一致")?;
+                add(&mut result, entry.drop_type, RewardBundle::new(id, count, &entry.item_type));
+            }
+        }
+        let zone = sample_zone(package, stage);
+        for (rank, first, id, count) in patterns.fixed_rows(package, zone, &stage.stage_id) {
+            // 龙门币含基础收益，由基础结算统一发放。其余定额不依赖逐局样本。
+            if first || rank != outcome.complete_state || count == 0 || id == super::GOLD_ID {
+                continue;
+            }
+            if let Some(entry) = stage.drop_entries.iter().find(|e| e.item_id == id) {
+                add(&mut result, entry.drop_type, RewardBundle::new(id, count, &entry.item_type));
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn native_roll(
     groups: &dtnext_rules_core::stage::NativeDropGroups,
     stage: &str,
     battle_id: &str,

@@ -12,7 +12,7 @@ use super::dorm::{
 use super::room_cost::write_room_ap_cost;
 use super::{
     manufacture_self_cost_elimination_fix_enabled, points_to_scale, read_building_ap,
-    skill_mood_cost, work_consumes, MoodOutcome, MoodProjection, MAX_AP, STANDARD_WORK_COST,
+    work_consumes, MoodOutcome, MoodProjection, MAX_AP, STANDARD_WORK_COST,
 };
 use crate::building_skills::{ActiveBuff, Operator, ACTIVITY_ROOM_EXCLUSION, BUILDING_TABLE};
 use crate::room::RoomSlot;
@@ -23,7 +23,6 @@ pub(super) fn project_mood(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    project_room_outputs: bool,
 ) -> RuleResult<Option<MoodProjection>> {
     let Some(roster) = Roster::read(state, package) else {
         return Ok(None);
@@ -36,22 +35,22 @@ pub(super) fn project_mood(
     let scoped_trade_mood = crate::trading::LONG_ORDER_MOOD.enabled(state);
     if scoped_trade_mood {
         // 先锁定下一单，再据其内容计算下一段心情费率。
-        rates.refresh_outputs(state, project_room_outputs)?;
+        rates.refresh_outputs(state)?;
     }
-    rates.read_order_costs(state, scoped_trade_mood);
+    rates.read_work_costs(state, scoped_trade_mood);
     let hire_idle_mood = crate::accrue::HIRE_IDLE_MOOD.enabled(state);
     rates.read_production_idle(state)?;
 
     let outcome = rates.write_scales(state, hire_idle_mood)?;
     rates.write_room_costs(state)?;
     if !scoped_trade_mood {
-        rates.refresh_outputs(state, project_room_outputs)?;
+        rates.refresh_outputs(state)?;
     }
     Ok(Some(MoodProjection {
         outcome,
         active: roster.active,
         slots: roster.slots,
-        highest_per_slot: roster.highest_per_slot,
+        elapsed_clock_active: roster.elapsed_clock_active,
     }))
 }
 
@@ -61,7 +60,7 @@ struct Roster {
     working: HashSet<i64>,
     char_ids: HashMap<i64, String>,
     active: HashMap<i64, Vec<ActiveBuff>>,
-    highest_per_slot: bool,
+    elapsed_clock_active: bool,
     self_cost_elimination_fix: bool,
 }
 
@@ -78,9 +77,9 @@ impl Roster {
         let mut working = HashSet::new();
         let mut char_ids: HashMap<i64, String> = HashMap::new();
         let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
-        let highest_per_slot = crate::accrue::building_clock(state).is_some();
+        let elapsed_clock_active = crate::accrue::building_clock(state).is_some();
         let self_cost_elimination_fix =
-            highest_per_slot && manufacture_self_cost_elimination_fix_enabled(state);
+            elapsed_clock_active && manufacture_self_cost_elimination_fix_enabled(state);
         let mut insts: Vec<i64> = assigned.keys().copied().collect();
         insts.sort_unstable();
         for inst in insts {
@@ -92,10 +91,7 @@ impl Roster {
             let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
             // 涣散干员在宿舍仍可提供恢复。
             let dispersed = ap <= 0.0 && room_type != "DORMITORY";
-            active.insert(
-                inst,
-                operator.buffs(package, room_type, dispersed, highest_per_slot),
-            );
+            active.insert(inst, operator.buffs(package, room_type, dispersed));
             if !dispersed {
                 working.insert(inst);
             }
@@ -107,7 +103,7 @@ impl Roster {
             working,
             char_ids,
             active,
-            highest_per_slot,
+            elapsed_clock_active,
             self_cost_elimination_fix,
         })
     }
@@ -145,7 +141,7 @@ impl<'a> MoodRates<'a> {
             &roster.slots,
             &roster.assigned,
             &roster.active,
-            roster.highest_per_slot,
+            roster.elapsed_clock_active,
         );
         let mut rooms = roster.work_rooms();
         let activity_room_exclusion = ACTIVITY_ROOM_EXCLUSION.enabled(state);
@@ -154,7 +150,7 @@ impl<'a> MoodRates<'a> {
             &roster.slots,
             &roster.char_ids,
             &roster.active,
-            roster.highest_per_slot,
+            roster.elapsed_clock_active,
         );
         let resources = crate::resource_points::resource_pool_from_active(
             state,
@@ -162,7 +158,7 @@ impl<'a> MoodRates<'a> {
             &roster.active,
             Some(package),
         )?;
-        if roster.highest_per_slot {
+        if roster.elapsed_clock_active {
             roster.apply_trade_relief(&mut rooms, &resources);
         }
         let extra_recruit_slots = crate::resource_points::extra_recruit_slots(&roster.slots);
@@ -190,30 +186,28 @@ impl<'a> MoodRates<'a> {
         })
     }
 
-    fn refresh_outputs(&self, state: &mut PlayerState, project_room_outputs: bool) -> RuleResult {
+    fn refresh_outputs(&self, state: &mut PlayerState) -> RuleResult {
         let roster = self.roster;
         let control = self.control.projection.as_ref();
-        if project_room_outputs {
-            // 速度技能可能依赖刚重算的订单上限。
-            crate::trading::apply_trade_limit_projection(
-                state,
-                &roster.slots,
-                &roster.active,
-                &roster.char_ids,
-                self.package,
-                control,
-            )?;
-            crate::room_speed::write_from_active(
-                state,
-                &roster.slots,
-                &roster.active,
-                &self.resources,
-                Some(self.package),
-                &roster.char_ids,
-                control,
-            )?;
-        }
-        if roster.highest_per_slot {
+        // 速度技能可能依赖刚重算的订单上限。
+        crate::trading::apply_trade_limit_projection(
+            state,
+            &roster.slots,
+            &roster.active,
+            &roster.char_ids,
+            self.package,
+            control,
+        )?;
+        crate::room_speed::write_from_active(
+            state,
+            &roster.slots,
+            &roster.active,
+            &self.resources,
+            Some(self.package),
+            &roster.char_ids,
+            control,
+        )?;
+        if roster.elapsed_clock_active {
             crate::trading::prepare_fixed_orders(state, self.package, self.now)?;
         }
         Ok(())
@@ -224,7 +218,9 @@ impl<'a> MoodRates<'a> {
             write_dorm_projection(state, slot_id, dorm, self.dorm_control.global)?;
         }
         crate::workshop::apply_workshop_projection(state, self.package)?;
-        write_room_ap_cost(state, &self.roster.slots, &self.roster.active, self.package)?;
+        for (info, costs) in self.roster.slots.iter().zip(&self.rooms) {
+            write_room_ap_cost(state, info, costs.room_scale(), &costs.personal)?;
+        }
         Ok(())
     }
 
@@ -271,12 +267,9 @@ impl<'a> MoodRates<'a> {
             "CONTROL" if self.control.enabled => self.control_scale(state, inst),
             "RECYCLE" if crate::recycle::working(state, self.package, slot_id, self.now)? => {
                 -STANDARD_WORK_COST + self.control.relief
-                    - roster
-                        .active
-                        .get(&inst)
-                        .map_or(0, |buffs| points_to_scale(skill_mood_cost(buffs)))
+                    + self.rooms[index].personal.get(&inst).copied().unwrap_or_default()
             }
-            "TRAINING" if roster.highest_per_slot => self.training_scale(state, info, inst),
+            "TRAINING" if roster.elapsed_clock_active => self.training_scale(state, info, inst),
             "DORMITORY" => dorm_scale(
                 state,
                 self.package,
@@ -286,15 +279,15 @@ impl<'a> MoodRates<'a> {
                 self.dorms.get(slot_id),
                 &self.dorm_control,
             )?,
-            "WORKSHOP" if roster.highest_per_slot => 0,
-            "MANUFACTURE" | "TRADING" if self.rooms[index].production_idle => 0,
+            "WORKSHOP" if roster.elapsed_clock_active => 0,
+            "MANUFACTURE" | "TRADING" | "MEETING" if self.rooms[index].production_idle => 0,
             "HIRE"
                 if hire_idle_mood
-                    && crate::accrue::hire_stock_full(state, self.package, slot_id) =>
+                    && crate::accrue::hire_stock_full(state, self.package, slot_id)? =>
             {
                 0
             }
-            room_type if work_consumes(room_type) => self.work_scale(state, index, inst),
+            room_type if work_consumes(room_type) => self.work_scale(index, inst),
             _ => 0,
         })
     }

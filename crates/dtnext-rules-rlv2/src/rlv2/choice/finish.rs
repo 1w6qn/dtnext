@@ -145,11 +145,20 @@ impl SceneChoice<'_> {
                 false,
             );
         }
-        if self.id == "choice_6_1" {
+        let hidden = if self.id == "choice_6_1" {
             let mut rng = SeededRng::new(crate::rlv2::random::keyed(
                 draft.state, &draft.current, "troupe-stories", self.event_index,
             ));
-            let hidden = format!("choice_6_{}", 2 + rng_below(&mut rng, 4));
+            Some(format!("choice_6_{}", 2 + rng_below(&mut rng, 4)))
+        } else if self.row.next_scene == "scene_ro3_ent1_5" {
+            // 正在生成第五次空奖的菜单时，前四次空奖已被领取。
+            let previous = crate::rlv2::ending_details::sami_contest_misses(draft.state, &draft.current)?;
+            let hidden = if previous >= 4 { "choice_ro3_ent1_9" } else { "choice_ro3_ent1_10" };
+            Some(hidden.to_owned())
+        } else {
+            None
+        };
+        if let Some(hidden) = hidden {
             for scene in events.iter_mut().filter_map(|e| e.pointer_mut("/content/scene")) {
                 for field in ["choices", "choiceAdditional"] {
                     if let Some(menu) = scene[field].as_object_mut() {

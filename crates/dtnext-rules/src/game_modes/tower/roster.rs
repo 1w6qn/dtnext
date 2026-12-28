@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::squad::SquadSlot;
+use dtnext_rules_core::squad::{selected_skill, SquadSlot};
 use super::{
     advance_recruit_mission, at_i64, at_str, detail_const, load_run, store_tower, tower_seed,
-    ASSIST_USED, EQUIP_DICT, OperatorProfession, UNIEQUIP_TABLE,
+    ASSIST_USED, OperatorProfession,
 };
 use crate::ext::ext_set;
 
@@ -59,6 +59,12 @@ pub fn init_card(
             .ok_or_else(|| RuleError::bad_request(format!("未知干员实例：{relation}")))?;
         let char_id = at_str(&char, "charId");
         RuleError::reject_if(char_id.is_empty() || !seen.insert(char_id.to_owned()), "保全派驻编队包含无效或重复干员")?;
+        let mut slot = slot.clone();
+        slot.bind_base_template(&char);
+        if let Some(pkg) = package {
+            RuleError::reject_if(!slot.template_unlocked(state, pkg), "保全派驻干员形态尚未解锁")?;
+        }
+        let grade = (at_i64(&char, "evolvePhase"), at_i64(&char, "level"));
         let id = cards.len() + 1;
         let mut card = char_card_from(&char, id, "CHAR", &relation);
         let mut memory = json!({
@@ -73,7 +79,7 @@ pub fn init_card(
                     .get_mut(form)
                     .filter(|profile| profile.is_object()).or_bad_request("保全派驻所选干员形态未解锁")?;
                 select_skill_equip(
-                    package, profile, char_id, form,
+                    package, profile, char_id, form, grade,
                     Some(options.skill_index()), options.current_equip.as_deref(),
                 )?;
                 patch_memory.insert(
@@ -96,9 +102,11 @@ pub fn init_card(
                 &mut card,
                 char_id,
                 char_id,
+                grade,
                 slot.options.requested_skill,
                 slot.options.current_equip.as_deref(),
             )?;
+            memory["skillIndex"] = card["defaultSkillIndex"].clone();
         }
         squad.push(memory);
         cards.insert(id.to_string(), card);
@@ -136,6 +144,7 @@ fn select_skill_equip(
     profile: &mut Value,
     char_id: &str,
     template: &str,
+    grade: (i64, i64),
     skill: Option<i64>,
     equip: Option<&str>,
 ) -> RuleResult {
@@ -144,35 +153,16 @@ fn select_skill_equip(
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let valid = if skills.is_empty() {
-            matches!(index, -1 | 0)
-        } else {
-            usize::try_from(index)
-                .ok()
-                .and_then(|index| skills.get(index))
-                .is_some_and(|row| {
-                    row["unlock"].as_bool() != Some(false) && row["unlock"].as_i64() != Some(0)
-                })
-        };
-        RuleError::reject_if(!valid, "保全派驻所选技能未解锁")?;
+        let index = selected_skill(skills, index).or_bad_request("保全派驻所选技能未解锁")?;
         profile["defaultSkillIndex"] = json!(index);
     }
     let equip = equip.filter(|id| !id.is_empty());
     if let Some(id) = equip {
-        let equipped = package
-            .and_then(|pkg| pkg.record(UNIEQUIP_TABLE, EQUIP_DICT, id))
-            .filter(|row| {
-                row.str("CharId") == Some(char_id)
-                    && row.nonempty_str("TmplId")
-                        .unwrap_or(char_id)
-                        == template
-            })
-            .is_some_and(|row| {
-                row.enum_name("Type", "enum__Torappu_UniEquipType") == Some("INITIAL")
-                    || profile["equip"].get(id).is_some_and(|entry| {
-                        entry["locked"].as_bool() == Some(false)
-                            || entry["locked"].as_i64() == Some(0)
-                    })
+        let equipped = package.and_then(|pkg| dtnext_rules_core::equipment::lookup(pkg, id))
+            .is_some_and(|(info, _)| {
+                info.char_id == char_id && info.template_id == template
+                    && info.available_at(grade.0, grade.1)
+                    && (info.free_unlock() || dtnext_rules_core::equipment::selectable(&profile["equip"][id]))
             });
         RuleError::reject_if(!equipped, "保全派驻所选模组未解锁或与干员形态不符")?;
     }

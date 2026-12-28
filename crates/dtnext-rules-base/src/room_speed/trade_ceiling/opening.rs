@@ -93,7 +93,7 @@ impl Roster {
         for key in state.object_keys(&["troop", "chars"])? {
             let inst = key.parse::<i64>().ok()?;
             let operator = Operator::read(state, &key)?;
-            let skills = |room| operator.buffs(package, room, false, true);
+            let skills = |room| operator.buffs(package, room, false);
             if opening.fixed.contains(&inst) {
                 members.push((inst, operator.id, Vec::new()));
                 continue;

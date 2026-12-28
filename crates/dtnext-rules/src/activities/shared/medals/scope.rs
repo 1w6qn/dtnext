@@ -1,4 +1,3 @@
-use dtnext_rules_core::medal::act44side;
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -8,23 +7,16 @@ pub(crate) enum ActivityScope<'a> {
     Newspaper(&'a str),
     Firework,
     Gunsmith,
-    Informant,
-    Act32SideRecruitment,
-    Act44SideMissions,
-    Act46SideMissions,
-    Act55SideMissions,
+    MilestonePoint(&'a str),
     CasimirProgress,
     Act13Side,
     Tuning,
-    Wolumonde,
     Dossoles,
     DeepSea,
     Act19Side,
     Siracusano,
     LoneTrail,
     Carving,
-    Act45SideCharacter,
-    Volcano,
 }
 
 impl ActivityScope<'_> {
@@ -39,7 +31,7 @@ impl ActivityScope<'_> {
     }
 
     pub(crate) fn needs_baselines(self) -> bool {
-        matches!(self, Self::Shop(_) | Self::Gunsmith | Self::Wolumonde | Self::Act19Side
+        matches!(self, Self::Shop(_) | Self::Gunsmith | Self::Act19Side
             | Self::Siracusano | Self::LoneTrail | Self::Carving)
     }
 
@@ -62,17 +54,9 @@ impl ActivityScope<'_> {
             }
             Self::Firework => def.template == crate::act38side::MEDAL_TEMPLATE
                 || matches!(def.id.as_str(), "medal_activity_38side_02" | "medal_activity_38side_05"),
-            Self::Informant => def.template == activity::act44side::MEDAL_TEMPLATE
-                && !def.id.starts_with("medal_activity_27side_"),
+            Self::MilestonePoint(id) => def.template == MILESTONE_POINT
+                && def.params.first().is_some_and(|activity| activity == id),
             Self::Gunsmith => def.id.starts_with("medal_activity_42side_"),
-            Self::Act32SideRecruitment => def.id == "medal_hidden_32side_01",
-            Self::Act46SideMissions => matches!(
-                def.id.as_str(), "medal_activity_46side_02" | "medal_activity_46side_04"
-            ),
-            Self::Act55SideMissions => matches!(
-                def.id.as_str(), "medal_activity_55side_02" | "medal_activity_55side_05"
-            ),
-            Self::Act44SideMissions => act44side::is_mission_medal(&def.id),
             Self::CasimirProgress => matches!(
                 def.id.as_str(),
                 "medal_activity_13d5_07" | "medal_activity_13d5_08" | "medal_activity_13d5_09"
@@ -82,7 +66,6 @@ impl ActivityScope<'_> {
                 def.template.as_str(),
                 crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY
             ) || matches!(def.id.as_str(), "medal_activity_29side_02" | "medal_activity_29side_05"),
-            Self::Wolumonde => def.id.starts_with("medal_activity_11d0_"),
             Self::Dossoles => def.id.starts_with("medal_activity_12side_") && def.template != "ActivityCoinCost",
             Self::DeepSea => matches!(def.template.as_str(), "ActivityTechTreeActive" | "ActivityTreasureGain")
                 || def.id == "medal_activity_17side_03",
@@ -90,8 +73,6 @@ impl ActivityScope<'_> {
             Self::Siracusano => def.id.starts_with("medal_activity_21side_"),
             Self::LoneTrail => def.id.starts_with("medal_activity_25side_"),
             Self::Carving => def.template == crate::act35side::MEDAL_TEMPLATE,
-            Self::Act45SideCharacter => def.id == "medal_hidden_45side_01",
-            Self::Volcano => def.id.starts_with("medal_activity_27side_"),
             Self::Shop(shop) => consumption.get(def).is_some_and(|policy| policy.matches_shop(shop)),
         }
     }

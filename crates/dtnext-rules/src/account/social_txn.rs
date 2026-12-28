@@ -10,16 +10,13 @@ pub mod social_ops {
         ProfileRow,
     };
     use dtnext_rules_core::squad::{slot_string, SlotOptions};
-    use dtnext_state::ObjectRow;
+    use dtnext_state::{MEDAL_BOARD_FIELDS, ObjectRow};
 
     pub use dtnext_rules_core::tables::MEDAL_TABLE;
 
     const ASSIST_LIST: &[&str] = &["social", "assistCharList"];
     pub(crate) const MEDAL_BOARD: &[&str] = &["social", "medalBoard"];
     pub(crate) const MEDAL_BOARD_LIST: &[&str] = &["social", "medalBoardList"];
-    pub(crate) const MEDAL_BOARD_FIELDS: [(&str, &str); 2] = [
-        ("customIndex", "custom"), ("templateGroupId", "template"),
-    ];
 
     #[derive(Debug, Clone, Default, PartialEq, Eq)]
     pub struct AssistOutcome {
@@ -196,7 +193,7 @@ pub mod social_ops {
         if skill_index >= 0 {
             let skills = profile.skills();
             let skill = skills.as_ref().and_then(|skills| skills.get(skill_index as usize));
-            RuleError::reject_if(!skill.is_some_and(|skill| skill.field_i64("unlock") == Some(1)), "助战技能不存在或尚未解锁")?;
+            RuleError::reject_if(!skill.is_some_and(dtnext_rules_core::character::skill_unlocked), "助战技能不存在或尚未解锁")?;
             let definition = if template == char_id {
                 package.character(char_id)
             } else {
@@ -215,12 +212,13 @@ pub mod social_ops {
             RuleError::reject_if(current < required, "助战技能尚未满足解锁条件")?;
         }
         if let Some(equip_id) = options.current_equip.as_deref() {
-            let lock = profile.data.member("equip").and_then(|equips| equips.member(equip_id))
-                .and_then(|equip| equip.get_i64("locked"));
-            RuleError::reject_if(lock != Some(0), "助战模组未拥有或尚未解锁")?;
-            let equip = package.equipment(equip_id).or_bad_request("助战模组不存在")?;
-            let equip_template = equip.nonempty_str("TmplId").unwrap_or(char_id);
-            RuleError::reject_if(equip.str("CharId") != Some(char_id) || equip_template != template, "助战模组不属于所选干员职业")?;
+            let (info, _) = dtnext_rules_core::equipment::lookup(package, equip_id)
+                .or_bad_request("助战模组不存在")?;
+            RuleError::reject_if(info.char_id != char_id || info.template_id != template, "助战模组不属于所选干员职业")?;
+            let selectable = profile.data.member("equip").and_then(|equips| equips.get_value(equip_id))
+                .as_ref().is_some_and(dtnext_rules_core::equipment::selectable);
+            RuleError::reject_if(!selectable || operator.get_i64_or_zero("evolvePhase") < info.show_phase,
+                "助战模组未拥有、未解锁或尚不可用")?;
         }
         Ok(())
     }
@@ -455,6 +453,7 @@ pub mod social_ops {
 
 pub(crate) mod social_events {
     use dtnext_rules_core::prelude::*;
+    use std::collections::{BTreeMap, BTreeSet};
     use crate::{
         ext::{ext_get, ext_remove, ext_set},
         RuleError,
@@ -496,6 +495,59 @@ pub(crate) mod social_events {
         Ok(())
     }
 
+    // 先让尽可能多的好友各收到一份，再把剩余阵营分给仍缺少它们的好友。
+    fn auto_gifts(
+        clues: Vec<(String, String)>,
+        holdings: BTreeMap<String, BTreeSet<String>>,
+        sent: &BTreeMap<String, BTreeSet<String>>,
+    ) -> Vec<(String, String)> {
+        fn assign(
+            clue: usize,
+            eligible: &[Vec<usize>],
+            assigned: &mut [Option<usize>],
+            visited: &mut [bool],
+        ) -> bool {
+            for &peer in &eligible[clue] {
+                if visited[peer] { continue; }
+                visited[peer] = true;
+                if let Some(other) = assigned[peer] {
+                    if !assign(other, eligible, assigned, visited) { continue; }
+                }
+                assigned[peer] = Some(clue);
+                return true;
+            }
+            false
+        }
+
+        let mut peers: Vec<_> = holdings.into_iter().collect();
+        peers.sort_by_key(|(uid, _)| sent.get(uid).map_or(0, BTreeSet::len));
+        let eligible: Vec<Vec<usize>> = clues.iter().map(|(_, ty)| {
+            peers.iter().enumerate().filter_map(|(i, (uid, held))| {
+                (!held.contains(ty) && !sent.get(uid).is_some_and(|types| types.contains(ty)))
+                    .then_some(i)
+            }).collect()
+        }).collect();
+        let mut assigned = vec![None; peers.len()];
+        for i in 0..clues.len() {
+            assign(i, &eligible, &mut assigned, &mut vec![false; peers.len()]);
+        }
+        let mut targets = vec![None; clues.len()];
+        let mut delivered = vec![BTreeSet::new(); peers.len()];
+        for (peer, clue) in assigned.into_iter().enumerate() {
+            if let Some(i) = clue {
+                targets[i] = Some(peer);
+                delivered[peer].insert(clues[i].1.clone());
+            }
+        }
+        clues.into_iter().enumerate().filter_map(|(i, (id, ty))| {
+            let peer = targets[i].or_else(|| eligible[i].iter().copied()
+                .filter(|&p| !delivered[p].contains(&ty))
+                .min_by_key(|&p| delivered[p].len()))?;
+            delivered[peer].insert(ty);
+            Some((id, peers[peer].0.clone()))
+        }).collect()
+    }
+
     pub(crate) fn apply_sender(
         state: &mut PlayerState,
         package: &Package,
@@ -505,6 +557,7 @@ pub(crate) mod social_events {
         args: &Value,
     ) -> RuleResult<Value> {
         if matches!(action, "gift" | "visit") {
+            crate::credit_shop::settle_daily_carryover(state, package, now)?;
             crate::social_credit::refresh_daily(state, package, now)?;
         }
         match action {
@@ -514,45 +567,51 @@ pub(crate) mod social_events {
                 Ok(Value::Null)
             }
             "gift" => {
-                let target = text(args, "target")?;
-                RuleError::reject_if(target == uid, "不能向自己赠送线索")?;
-                crate::credit_shop::settle_daily_carryover(state, package, now)?;
                 if crate::accrue::building_clock(state).is_some() {
                     crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
                 }
                 state.set_value(&["status", "uid"], json!(uid))?;
                 let constants = crate::clue::load_clue_constants(package)?;
-                let manual = args["manual"].as_bool().or_bad_request("缺少线索赠送方式")?;
-                let id = match args.field_str("clueId")
-                    .filter(|s| !s.is_empty())
-                {
-                    Some(id) => id.to_string(),
-                    None if !manual => crate::clue::first_giftable_clue_id(state, now)
-                        .or_bad_request("没有可赠送线索")?,
-                    None => return Err(RuleError::bad_request("未选择赠送线索")),
+                let mut sent = crate::social_profile::sent_clue_types(state, now)?;
+                let plan = if let Some(holdings) = args.get("holdings") {
+                    auto_gifts(
+                        crate::clue::duplicate_giftable_clues(state, now),
+                        serde_json::from_value(holdings.clone())?,
+                        &sent,
+                    )
+                } else {
+                    vec![(text(args, "clueId")?.to_owned(), text(args, "target")?.to_owned())]
                 };
-                let sender_uid = uid
-                    .parse::<i32>().ok().filter(|uid| *uid > 0).or_bad_request("线索赠送者不符合原生账号类型")?;
-                let mut gift = crate::clue::prepare_clue_gift(
-                    state,
-                    &constants,
-                    Some(package),
-                    &id,
-                    target,
-                    now,
-                    manual,
-                )?;
-                gift["uid"] = json!(sender_uid);
-                gift["name"] = json!(crate::social_profile::nickname(state));
-                gift["nickNum"] = json!(crate::social_profile::nickname_number(state));
-                let event = format!("clue:{uid}:{target}:{id}");
-                // 玩家各自生成的裸 id 可能相同；接收盒 id 必须在跨玩家投递后仍唯一且稳定。
-                gift["id"] = json!(event);
-                queue(state, &event, target, "clue", now, gift)?;
-                Ok(json!({"id":event}))
+                if plan.is_empty() {
+                    return Ok(json!({"count":0, "soptAdd":0}));
+                }
+                let sender_uid = uid.parse::<i32>().ok().filter(|uid| *uid > 0)
+                    .or_bad_request("线索赠送者不符合原生账号类型")?;
+                let name = crate::social_profile::nickname(state);
+                let number = crate::social_profile::nickname_number(state);
+                let count = plan.len() as i64;
+                for (id, target) in plan {
+                    let mut gift = crate::clue::prepare_clue_gift(
+                        state, &constants, package, &id, &target, now,
+                    )?;
+                    let faction = text(&gift, "type")?.to_owned();
+                    sent.entry(target.clone()).or_default().insert(faction);
+                    // 裸线索 ID 由各玩家分别生成，投递 ID 同时用作待领箱 ID 和重试回执。
+                    let event = format!("clue:{uid}:{target}:{id}");
+                    gift["id"] = json!(event);
+                    gift["uid"] = json!(sender_uid);
+                    gift["name"] = json!(name);
+                    gift["nickNum"] = json!(number);
+                    queue(state, &event, &target, "clue", now, gift)?;
+                }
+                ext_set(state, &["clue", "sent"], json!({
+                    "day":crate::reset::game_day_key(now), "friends":sent,
+                }))?;
+                Ok(json!({"count":count, "soptAdd":count * constants.transfer_bonus}))
             }
             "visit" => {
                 let target = text(args, "target")?;
+                crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
                 let share = args["share"].as_i64().or_bad_request("缺少线索交流时间")?;
                 let earlier = args["previousShareVisit"].as_i64().or_bad_request("缺少上次拜访时间")?;
                 let awarded = crate::meeting_board::credit_active_share_visit(

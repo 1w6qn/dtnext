@@ -16,22 +16,13 @@ fn stage_progress(
 }
 
 pub(super) fn pass_stages(
-    pkg: &Package,
     ctx: &mut Ctx,
     state: &mut PlayerState,
     def: &MedalDef,
-    param: &[String],
 ) -> Option<Derived> {
-    let need = param_num(param, 0, 1);
+    let param = &def.params;
     let raw = param.get(1)?;
-    let override_list;
-    let list = if def.params.get(1) == Some(raw) {
-        def.stages.as_deref()?
-    } else {
-        // 部分原版活动在刷新时覆盖复刻参数。
-        override_list = StageList::parse(pkg, raw);
-        &override_list
-    };
+    let list = def.stages.as_deref()?;
     if list.ids.is_empty() {
         return None;
     }
@@ -42,8 +33,7 @@ pub(super) fn pass_stages(
     if list.activity_owned && !ctx.editions.shares_stage_progress(raw) {
         return None;
     }
-    let target = positive_param(param, 2).unwrap_or(list.ids.len() as i64);
-    Some(stage_progress(ctx, state, &list.ids, need, target))
+    Some(stage_progress(ctx, state, &list.ids, list.need, list.target))
 }
 
 pub(super) fn pass_story_stages(

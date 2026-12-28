@@ -710,15 +710,14 @@ pub fn change_manufacture_solution(
         }
         Some(target)
     };
-    let legacy_paid = !had_prepaid && formula_for(state, formulas, room_slot_id)?
-        .is_some_and(|formula| formula.has_costs());
     out.settlement.rooms = 1;
     collect_room(state, formulas, room_slot_id, ts, &mut out.settlement)?;
     let old = reservation::read(state, room_slot_id)?;
     let has_remaining = state.get_i64_or_zero(&path(room_slot_id, "remainSolutionCnt")) > 0;
-    let still_legacy = legacy_paid && has_remaining;
+    // 未记录预付的旧排产仅在续做同一配方时沿用收货扣料。
+    let continue_unreserved = same && has_remaining && !had_prepaid;
     let new = match target.as_ref() {
-        Some(formula) if !still_legacy && formula.has_costs() => {
+        Some(formula) if !continue_unreserved && formula.has_costs() => {
             Some(reservation::Reservation::new(formula, count)?)
         }
         _ => None,

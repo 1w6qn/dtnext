@@ -125,6 +125,10 @@ pub(super) fn player_documents(
     for (key, &value) in guide {
         tasks.bytes(1, task(key, value).as_slice());
     }
+    // 第二阶段前只在本次快照中屏蔽自动引导，不把奖励写成已领取。
+    if profile["updateGuideOpen"] == false && !guide.contains_key("capture_update_guide") {
+        tasks.bytes(1, task("capture_update_guide", 1).as_slice());
+    }
     put_number(&mut tasks, 2, &dex["dailyTaskTs"]);
     put_number(&mut tasks, 3, &hub["pixelArtBanUntil"]);
 
@@ -199,28 +203,10 @@ fn unlocked_features(guide: &BTreeMap<String, u64>) -> ProtoBuilder {
 fn creature_doc(dex: &Value) -> ProtoBuilder {
     let mut body = ProtoBuilder::new();
     for row in play::rows(dex, "creatures") {
-        let Some(id) = row["uniqueId"].as_u64() else {
-            continue;
-        };
-        let mut creature = code_body(id);
-        put_number(&mut creature, 2, &row["templateId"]);
-        put_number(&mut creature, 3, &row["persona"]);
-        creature.varint(4, flag(&row["liked"]));
-        put_number(&mut creature, 5, &row["gainTime"]);
-        put_text(
-            &mut creature,
-            6,
-            row.get("source").unwrap_or(&row["sourceUid"]),
-        );
-        body.bytes(1, creature.as_slice());
+        body.bytes(1, play::creature_data(row).as_slice());
     }
     for species in play::rows(dex, "collection") {
-        let Some(template) = species["templateId"].as_u64() else {
-            continue;
-        };
-        for persona in play::rows(species, "personas").filter_map(Value::as_u64) {
-            body.bytes(2, play::discovered(template, persona).as_slice());
-        }
+        body.bytes(2, play::discovered(species).as_slice());
     }
     play::write_squads(&mut body, dex, true);
     put_number(&mut body, 4, &dex["followingCreatureUniqueId"]);

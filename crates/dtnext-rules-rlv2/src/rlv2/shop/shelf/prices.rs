@@ -42,9 +42,11 @@ impl Shelf<'_, '_> {
         };
         let base = if merchant.grid_merchant && item_id == rogue_6_effects::SANDBOX_BETA {
             cost
+        } else if merchant.copper_extensions && item_id == "rogue_5_relic_legacy_12" {
+            // 界园按 PRTS《珍玩集册》026 的热水壶特价，单品页仍列通用价 8 锭。
+            1
         } else if merchant.rarity_price
-            && (item_id.contains("_relic_") || item_id.contains("_totem_")
-                || (merchant.grid_merchant && item_id.starts_with("rogue_6_scrap_")))
+            && (item_id.contains("_relic_") || item_id.contains("_totem_"))
         {
             let rarity = detail
                 .dict_record("Items", &item_id)

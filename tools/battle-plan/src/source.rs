@@ -133,6 +133,7 @@ impl Settings<'_> {
         };
         let mut tables = vec![
             "character_table",
+            "gamedata_const",
             "stage_table",
             "enemy_database",
             "enemy_handbook_table",
@@ -146,6 +147,9 @@ impl Settings<'_> {
                 "favor_table",
                 "char_patch_table",
             ]);
+        }
+        if self.roster.is_some() {
+            tables.push("char_meta_table");
         }
         if self.rogue {
             tables.push("roguelike_topic_table")
@@ -174,7 +178,7 @@ impl Catalog {
         let source = if settings.maxed {
             Roster::Maxed
         } else {
-            Roster::read(settings.roster)?
+            Roster::read(&pkg, settings.roster)?
         };
         let roster = OperatorPool::load(&pkg, source)?;
         inventory.operators = roster.ops.len();

@@ -217,8 +217,19 @@ impl Room {
         &self.members
     }
 
+    fn active(&self) -> bool {
+        if self.closed || self.in_scene {
+            return !self.closed;
+        }
+        let now = Instant::now();
+        now < self.deadline
+            && !self.members.iter().any(|(uid, member)| {
+                (self.matched || uid == &self.owner) && self.member_expired(member, now)
+            })
+    }
+
     pub fn contains(&self, uid: &str) -> bool {
-        !self.closed && self.members.contains_key(uid)
+        self.members.contains_key(uid) && self.active()
     }
 
     fn add(&mut self, uid: &str, profile: Value) {
@@ -250,7 +261,7 @@ impl Room {
 
     /// 网络层成功排入接入回执后才能绑定连接。
     pub fn authorize(&mut self, uid: &str, token: &str, now: i64) -> bool {
-        if self.closed {
+        if !self.active() {
             return false;
         }
         self.refresh_deadline(now);
@@ -302,6 +313,9 @@ impl Room {
     }
 
     pub fn command(&mut self, uid: &str, connection: u64, command: Command) -> Result<(), ()> {
+        if !self.active() {
+            return Err(());
+        }
         let member = self
             .members
             .get_mut(uid)
@@ -372,7 +386,8 @@ impl Room {
     }
 
     pub fn scene_squads(&self, now: i64) -> Result<Option<BTreeMap<String, (i32, Squad)>>, ()> {
-        if !self.battle_open(now)
+        if !self.active()
+            || !self.battle_open(now)
             || self.in_scene
             || self.members.len() != 2
             || !self
@@ -426,33 +441,37 @@ impl Room {
         self.expire_members(instant);
     }
 
-    fn expire_members(&mut self, instant: Instant) {
+    fn member_expired(&self, member: &Member, instant: Instant) -> bool {
         let max_retry = if self.matched {
             MATCH_CONNECTION_TIME
         } else {
             PRIVATE_ROOM_TIME
         };
+        member.connection.is_none()
+            && member.last_seen.is_none_or(|since| instant.duration_since(since) >= max_retry)
+    }
+
+    fn expire_members(&mut self, instant: Instant) {
         let expired: Vec<_> = self
             .members
             .iter()
-            .filter(|(_, member)| {
-                member.connection.is_none()
-                    && member
-                        .last_seen
-                        .is_none_or(|since| instant.duration_since(since) >= max_retry)
-            })
+            .filter(|(_, member)| self.member_expired(member, instant))
             .map(|(uid, _)| uid.clone())
             .collect();
         for uid in expired {
             self.remove(&uid, false);
+            if self.closed {
+                break;
+            }
         }
     }
 
     fn refresh_deadline(&mut self, now: i64) {
         if self.deadline_ts == 0 {
             let remaining = self.deadline.saturating_duration_since(Instant::now());
+            let seconds = remaining.as_secs() as i64 + i64::from(remaining.subsec_nanos() != 0);
             self.deadline_ts = now
-                .saturating_add(remaining.as_secs() as i64)
+                .saturating_add(seconds)
                 .min(i64::from(i32::MAX)) as i32;
         }
     }
@@ -622,7 +641,7 @@ impl Lobby {
         let Some(room) = self
             .rooms
             .get_mut(team)
-            .filter(|room| !room.matched && !room.closed)
+            .filter(|room| !room.matched && room.active())
         else {
             return team_reply(3, Value::Null);
         };
@@ -660,7 +679,7 @@ impl Lobby {
         if let Some(room) = self.rooms.values().find(|room| room.contains(uid)) {
             return json!({"result":i32::from(!room.matched)});
         }
-        if self.rooms.len() >= MAX_ROOMS || self.queue.len() >= MAX_ROOMS {
+        if self.rooms.len() >= MAX_ROOMS {
             return json!({"result":2});
         }
         let now = Instant::now();
@@ -685,6 +704,12 @@ impl Lobby {
             room.add(uid, profile);
             self.rooms.insert(id, room);
         } else {
+            if self.queue.len() >= MAX_ROOMS && !self.queue.contains_key(uid) {
+                self.expire_queue();
+                if self.queue.len() >= MAX_ROOMS {
+                    return json!({"result":2});
+                }
+            }
             self.queue.insert(
                 uid.to_owned(),
                 Queued {
@@ -742,10 +767,8 @@ impl Lobby {
         {
             return team_reply(0, room.ticket_for(uid));
         }
-        team_reply(
-            if self.queue.contains_key(uid) { 0 } else { 2 },
-            Value::Null,
-        )
+        let waiting = self.queue.get(uid).is_some_and(|entry| Instant::now() < entry.expires);
+        team_reply(if waiting { 0 } else { 2 }, Value::Null)
     }
 
     pub fn friend_teams(&self, activity: &str, friends: &[String]) -> Value {
@@ -755,7 +778,7 @@ impl Lobby {
         Value::Array(self
             .rooms
             .values()
-            .filter(|room| !room.closed
+            .filter(|room| room.active()
                 && room.public
                 && !room.in_scene
                 && room.members.len() == 1

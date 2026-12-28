@@ -269,8 +269,7 @@ pub fn ark_odc_trigger_interaction(
         }
         _ => Vec::new(),
     };
-    let medals = settle_activity_medals(state, package, now, ActivityScope::ArkOdc(topic_id))?;
-    crate::system_push::enqueue_medals(state, medals)?;
+    settle_activity_medals(state, package, now, ActivityScope::ArkOdc(topic_id))?;
     Ok(InteractionRewards { items })
 }
 

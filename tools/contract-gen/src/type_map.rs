@@ -82,6 +82,9 @@ struct OverrideFile {
 #[derive(Debug, Clone, Deserialize)]
 struct OverrideDef {
     path: String,
+    /// 服务码仍在，但当前参考树没有对应 DTO，禁用其他玩法的同名后缀候选。
+    #[serde(default)]
+    unmatched: bool,
     #[serde(default)]
     request: Option<String>,
     #[serde(default)]
@@ -265,26 +268,51 @@ fn scan_tree(root: &Path) -> Result<Scan> {
 }
 
 fn scan_file(source: &str, relative: &Path, root_protocol: bool, scan: &mut Scan) {
-    let mut current = None;
+    let mut depth = 0usize;
+    let mut classes = Vec::new();
+    let mut property_name = None;
     for raw_line in source.lines() {
         let line = raw_line.trim();
+        if line.starts_with('[') {
+            if let Some(args) = line.strip_prefix("[JsonProperty(") {
+                let value = args.strip_prefix("PropertyName = ").unwrap_or(args);
+                property_name = value.strip_prefix('"').and_then(|s| s.split_once('"')).map(|(name, _)| name);
+            }
+            continue;
+        }
+        let wire = property_name.take();
+        if line == "{" {
+            depth += 1;
+            continue;
+        }
+        if line.starts_with('}') {
+            if classes.last().is_some_and(|&(level, _)| level == depth) {
+                classes.pop();
+            }
+            depth = depth.saturating_sub(1);
+            continue;
+        }
         if let Some((name, base)) = parse_class_decl(line) {
             scan.classes.entry(name.to_owned()).or_insert(ClassInfo {
                 base,
                 root_protocol,
                 fields: Vec::new(),
             });
-            current = root_protocol.then_some(name);
+            if root_protocol {
+                classes.push((depth + 1, name));
+            }
             continue;
         }
-        let Some(class_name) = current else { continue };
-        if line == "}" {
-            current = None;
+        let Some(&(level, class_name)) = classes.last() else { continue };
+        if depth != level {
             continue;
         }
-        let Some(field) = parse_field(line) else {
+        let Some(mut field) = parse_field(line) else {
             continue;
         };
+        if let Some(name) = wire {
+            field.name = name.to_owned();
+        }
         if let Some(info) = scan.classes.get_mut(class_name) {
             if !info
                 .fields
@@ -328,12 +356,15 @@ fn parse_class_decl(line: &str) -> Option<(&str, Option<String>)> {
 }
 
 fn parse_field(line: &str) -> Option<FieldInfo> {
-    if !line.starts_with("public ") || !line.ends_with(';') || line.contains('(') {
+    let rest = line.strip_prefix("public ")?;
+    // Cpp2Il 的集合初始化器可含构造调用，对象初始化器的分号则可能在后续行。
+    let decl = match rest.split_once('=') {
+        Some((decl, value)) if !value.starts_with('>') => decl.trim_end(),
+        _ => rest.strip_suffix(';')?.trim_end(),
+    };
+    if decl.contains('(') {
         return None;
     }
-    let rest = line["public ".len()..].trim_end_matches(';').trim();
-    // Cpp2Il 的字段常常带初始化器（public long ts = -1L;），要先去初始化器再拆类型和名字。
-    let decl = rest.split('=').next().unwrap_or(rest).trim();
     // 字段名是最后一个空白分隔的 token：泛型类型（Dictionary<string, List<ItemBundle>>）
     // 自身可能含空格，不能按第一个空格切类型/名字。
     let (ty, name) = decl.rsplit_once(char::is_whitespace)?;
@@ -431,11 +462,12 @@ fn split_words(input: &str) -> Vec<String> {
     words
 }
 
-fn path_words(path: &str) -> Vec<String> {
-    path.split('/')
-        .filter(|segment| !segment.is_empty())
-        .flat_map(split_words)
-        .collect()
+fn path_words(path: &str) -> (Vec<String>, usize) {
+    let mut segments = path.split('/').filter(|segment| !segment.is_empty());
+    let mut words = segments.next().map(split_words).unwrap_or_default();
+    let domain_len = words.len();
+    words.extend(segments.flat_map(split_words));
+    (words, domain_len)
 }
 
 fn token_matches(left: &str, right: &str, allow_prefix: bool) -> bool {
@@ -512,13 +544,17 @@ fn candidates<'a>(classes: &'a BTreeMap<String, ClassInfo>, suffix: &str) -> Can
     index
 }
 
-fn best_match(words: &[String], candidates: &Candidates<'_>) -> Option<(String, Tier)> {
+fn best_match(words: &[String], domain_len: usize, candidates: &Candidates<'_>) -> Option<(String, Tier)> {
     candidates
         .get(match_key(words))?
         .iter()
         .filter_map(|candidate| {
-            let tier = tier_for(&candidate.words, words, false)
-                .or_else(|| tier_for(&candidate.words, words, true))?;
+            let tier = if candidate.root_protocol && candidate.words.as_slice() == &words[domain_len..] {
+                Tier::DomainStripped
+            } else {
+                tier_for(&candidate.words, words, false)
+                    .or_else(|| tier_for(&candidate.words, words, true))?
+            };
             Some((
                 tier,
                 candidate.root_protocol,
@@ -612,7 +648,11 @@ fn apply_overrides(
         if def.evidence.trim().is_empty() {
             bail!("type override for {} needs evidence", def.path);
         }
-        if def.request.is_none() && def.response.is_none() {
+        if def.unmatched {
+            if def.request.is_some() || def.response.is_some() || def.envelope.is_some() {
+                bail!("unmatched path {} cannot declare client types or an envelope", def.path);
+            }
+        } else if def.request.is_none() && def.response.is_none() {
             bail!(
                 "type override for {} declares neither request nor response",
                 def.path
@@ -636,6 +676,7 @@ fn apply_overrides(
             bail!("type override for {} is not a service path", path);
         }
         let request = match def.request.as_deref() {
+            None if def.unmatched => None,
             None => mappings[index].request.clone(),
             Some(class) => Some(override_type_ref(
                 class,
@@ -646,6 +687,7 @@ fn apply_overrides(
             )?),
         };
         let response = match def.response.as_deref() {
+            None if def.unmatched => None,
             None => mappings[index].response.clone(),
             Some(class) => Some(override_type_ref(
                 class,
@@ -693,14 +735,14 @@ fn render(manifest: &ServiceCodeManifest, scan: &Scan, overrides: &OverrideFile)
     let mut mappings: Vec<Mapping> = Vec::with_capacity(manifest.codes.len());
     for row in &manifest.codes {
         let path = normalize_path(&row.path);
-        let words = path_words(&path);
-        let request = best_match(&words, &requests).map(|(class, tier)| TypeRef {
+        let (words, domain_len) = path_words(&path);
+        let request = best_match(&words, domain_len, &requests).map(|(class, tier)| TypeRef {
             fields: resolved_fields(&class, &scan.classes),
             base: scan.classes.get(&class).and_then(|info| info.base.clone()),
             class,
             confidence: tier.as_str(),
         });
-        let response = best_match(&words, &responses).map(|(class, tier)| TypeRef {
+        let response = best_match(&words, domain_len, &responses).map(|(class, tier)| TypeRef {
             fields: resolved_fields(&class, &scan.classes),
             base: scan.classes.get(&class).and_then(|info| info.base.clone()),
             class,
@@ -762,7 +804,7 @@ fn render(manifest: &ServiceCodeManifest, scan: &Scan, overrides: &OverrideFile)
     };
     let out = TypeMapFile {
         version: 1,
-        source: "reference/arknights-2.7.71-csharp (Cpp2Il decompiled client 2.7.71)".to_string(),
+        source: "Assembly-CSharp/Torappu with explicit client type overrides".to_string(),
         note: "Path->type candidates derived from client class-name conventions; method bodies are \
                stubbed by Cpp2Il so call sites carry no literals. ground_truth holds the rare \
                BindToResponse<T>(\"path\") bindings used to measure the heuristic. Do not hand-edit: \

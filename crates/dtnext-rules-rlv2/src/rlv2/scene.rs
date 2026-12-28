@@ -405,11 +405,10 @@ pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<Str
         let matched = match kind {
             "relic" => {
                 ty == "RELIC"
-                    && value.enum_value("Rarity").is_some_and(|rarity| rarity >= 2)
+                    && matches!(value.enum_value("Rarity"), Some(2..=4))
                     && !key.contains("_boss_")
                     && !style.excludes_relic(detail, key)
-                    && !(theme == "rogue_3" && key.starts_with("rogue_3_relic_curse_"))
-                    && !(matches!(theme, "rogue_4" | "rogue_5" | "rogue_6")
+                    && !(matches!(theme, "rogue_5" | "rogue_6")
                         && key
                             .strip_prefix(&prefix)
                             .is_some_and(|id| id.starts_with("relic_final_")))
@@ -480,7 +479,10 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
             }
             continue;
         }
-        if theme == "rogue_4" && (node_type == super::event_kind::ENTERTAINMENT) != key.starts_with("scene_ro4_ent") {
+        if matches!(theme, "rogue_3" | "rogue_4")
+            && (node_type == super::event_kind::ENTERTAINMENT)
+                != key.strip_prefix(&short).is_some_and(|family| family.starts_with("ent"))
+        {
             continue;
         }
         // 岁兽残识的专属节点由 portal::sky 按类型指定，普通不期而遇没有对应的烛火状态。
@@ -597,6 +599,17 @@ pub(super) fn build_scene_content(
     let mut scenes = scene_pool(detail, theme, node_type);
     let rest = rules.scene.rest_menu(node_type, current, &mut scenes);
 
+    if theme == "rogue_3" {
+        scenes.retain(|id| match id.as_str() {
+            "scene_ro3_normal3_enter" => node_type == super::event_kind::INCIDENT,
+            "scene_ro3_pick1_enter" => {
+                let zone = player["cursor"]["zone"].i64_or_zero().to_string();
+                node_type == super::event_kind::INCIDENT && current["map"]["zones"][&zone]["id"].as_str()
+                    .is_some_and(|id| super::map::registered_portal(detail, id))
+            }
+            _ => true,
+        });
+    }
     if theme == "rogue_6" && node_type == 32 {
         let zone = player["cursor"]["zone"].i64_or_zero();
         scenes.retain(|id| match id.as_str() {
@@ -735,13 +748,12 @@ pub(super) fn build_scene_content(
             && !rewards::dual_recruit_choice(theme, choice);
         let rewards = if enabled {
             roll_choice_rewards(
-                state, pkg,
+                state,
                 detail,
                 theme,
                 current,
                 &stem,
                 choice,
-                now,
                 event_index,
                 pool_config,
             )
@@ -783,13 +795,11 @@ pub(super) fn relic_reward_count(description: &str) -> usize {
 /// 内容包缺少奖励池映射，暂按 FuncIconId 归类。水月的任务奖励池未收录，不提前抽取。
 fn roll_choice_rewards(
     state: &mut PlayerState,
-    pkg: &Package,
     detail: &Record<'_>,
     theme: &str,
     current: &Value,
     stem: &str,
     choice: &ChoiceRow,
-    now: i64,
     event_index: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<Value> {
@@ -811,19 +821,7 @@ fn roll_choice_rewards(
         }
         _ => return Vec::new(),
     };
-    let mut pool_kind = item_pool_kind(kind);
-    let relics = selection::for_theme(theme).relics;
-    let mut pool = relics.pool(state, pkg, detail, current, theme, kind, now, rewards::PoolPhase::Preview)
-        .unwrap_or_default();
-    if pool.is_empty() && kind == "totem" {
-        pool = if relics == rewards::RelicSelection::Copper {
-            relics.pool(state, pkg, detail, current, theme, "relic", now, rewards::PoolPhase::Preview)
-                .unwrap_or_default()
-        } else {
-            item_pool(detail, theme, "relic")
-        };
-        pool_kind = PoolKind::ItemRelic;
-    }
+    let pool = rewards::pool(state, detail, current, theme, kind);
     if pool.is_empty() {
         return Vec::new();
     }
@@ -835,7 +833,7 @@ fn roll_choice_rewards(
     } else {
         1
     };
-    let picked = pool_pick_indices(&mut rng, &pool, count, pool_config, pool_kind);
+    let picked = pool_pick_indices(&mut rng, &pool, count, pool_config, item_pool_kind(kind));
     picked.into_iter()
         .map(|index| {
             json!({
@@ -936,6 +934,7 @@ pub(in crate::rlv2) mod menu {
             "ro3_spring" => ("度假胜地", 1, &[1]),
             "ro3_normal1" => ("萨米之语", 1, &[1]),
             "ro3_normal2" => ("乌萨斯", 3, &[1, 2, 3]),
+            "ro3_normal3" => ("无用之物", 3, &[1, 2, 3]),
             "ro4_res1" => ("解惑", 3, &[1, 2, 3]),
             "ro4_res2" => ("高空坠物", 2, &[1, 2]),
             "ro4_res3" => ("好心的女士", 3, &[1, 2, 3]),
@@ -1118,9 +1117,13 @@ pub(in crate::rlv2) mod menu {
 
         pub(in crate::rlv2) fn excludes_relic(self, detail: &Record<'_>, key: &str) -> bool {
             match self {
-                Self::Rogue1 => engine::rogue_1_endings::route_item(key),
-                Self::Commission => engine::rogue_2_story::quest_relic(detail, key),
-                Self::CoinRest => matches!(key, engine::rogue_5_mechanics::WHISTLE | engine::rogue_5_mechanics::TOWER | "rogue_5_relic_farmer_2"),
+                Self::Rogue1 => !engine::rogue_1_endings::ordinary_relic(key),
+                Self::Plain => key.starts_with("rogue_3_relic_curse_") || matches!(
+                    key.strip_prefix("rogue_3_relic_"), Some("legacy_30" | "fight_6" | "fight_7" | "fight_8" | "fight_9")
+                ),
+                Self::Commission => !engine::rogue_2_archive::ordinary_relic(detail, key),
+                Self::BadgeRest => !engine::rogue_4_mechanics::ordinary_relic(key),
+                Self::CoinRest => engine::rogue_5_mechanics::fixed_relic(key),
                 _ => false,
             }
         }

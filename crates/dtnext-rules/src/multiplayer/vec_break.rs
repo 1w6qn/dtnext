@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use self::content::{find_season, seasons, Season, StageKind};
 use crate::activities::shared::stages::unlocked_stage;
 use crate::ext::{ext_get, ext_read, ext_remove, ext_set};
-use crate::reward_claim::{Request, Requirement};
+use crate::reward_claim::{claimed, Medals, Request, Requirement};
 use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
     decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
@@ -735,13 +735,13 @@ pub fn finish_battle(
     if clear {
         outcome.unlocked_stages = update_available_stages(state, package, &season, &node, now)?;
         write_season(state, &season, node)?;
-        merge_activity_battle_stats(&mut report, Some(battle_data));
-        let stats = &report["battleData"]["stats"];
-        let medal_stats = BattleMedalStats::from_stats(&battle.stage_id, rank, stats);
-        outcome.medals = crate::record_battle_stats(state, package, now, battle.started_at, &medal_stats)?.achieved;
-        outcome
-            .medals
-            .extend(settle_medals(state, package, now, &season)?);
+    }
+    merge_activity_battle_stats(&mut report, Some(battle_data));
+    let stats = &report["battleData"]["stats"];
+    let medal_stats = BattleMedalStats::from_stats(&battle.stage_id, rank, stats);
+    outcome.medals = crate::record_battle_stats(state, package, now, battle.started_at, &medal_stats)?.achieved;
+    if clear {
+        outcome.medals.extend(settle_medals(state, package, now, &season)?);
     }
     Ok(outcome)
 }
@@ -769,20 +769,18 @@ pub fn claim(
         .filter(|season| (season.start..=season.reward_end).contains(&now))
         .filter(|season| entry_open(state, package, season, now))
         .ok_or_else(activity_error)?;
-    let mut node = read_season(state, &season);
-    let points = stat_number(node["milestone"].get("point"));
-    let mut got = node["milestone"]["got"].as_array().cloned().unwrap_or_default();
+    let key = season.version().activity_key();
+    let path = ["activity", key, season.id, "milestone", "got"];
+    let points = state.get_i64_or_zero(&["activity", key, season.id, "milestone", "point"]);
+    let got = claimed(state, &path)?;
     let rows = season.milestones(package)?.into_iter().map(|row| {
         (row.id, Requirement::Timed { points: row.points, since: row.available }, row.reward)
     });
     let mut claim = Request::one_or_all(milestone_id, points, now)
         .select(rows, "突破里程碑尚未达成或奖励未开放")?
         .direct(&got)?
-        .grant(state, package, now)?;
+        .grant_recorded(state, package, now, &path, got, Medals::None)?;
     if !claim.milestones.is_empty() {
-        got.extend(claim.milestones.iter().cloned().map(Value::String));
-        node["milestone"]["got"] = Value::Array(got);
-        write_season(state, &season, node)?;
         claim.medals = settle_medals(state, package, now, &season)?;
     }
     Ok(claim)

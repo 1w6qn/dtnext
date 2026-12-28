@@ -535,7 +535,7 @@ pub(super) fn complete_node(
     dungeon: &str,
     node_id: &str,
     won: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let won = won && story::permits_node_clear(ctx, dungeon, node_id);
     let stage = stage_at(&mut ctx.save[dungeon], node_id)?;
     let current = number(&stage["state"]);
@@ -543,7 +543,7 @@ pub(super) fn complete_node(
     if won {
         unlock_node(ctx, dungeon, node_id)?;
     }
-    Ok(())
+    Ok(won)
 }
 
 fn unlock_node(ctx: &mut Context<'_>, dungeon: &str, node_id: &str) -> Result<()> {
@@ -598,6 +598,17 @@ fn record_opened_nodes(ctx: &mut Context<'_>, count: i64) {
     ] {
         economy::add_achievement(ctx, id, count, target);
     }
+    for (zone, achievement) in [
+        ("z_1_1", "achieve_3_4"),
+        ("z_1_2", "achieve_3_5"),
+        ("z_1_3", "achieve_3_6"),
+        ("z_1_4", "achieve_3_7"),
+        ("z_1_5", "achieve_3_23"),
+    ] {
+        if ctx.save["main"]["map"]["zone"][zone]["state"] == 1 {
+            economy::record_achievement(ctx, achievement, 1, 1);
+        }
+    }
 }
 
 fn record_days(ctx: &mut Context<'_>, day: i64) {
@@ -618,6 +629,9 @@ pub(super) fn record_ap(ctx: &mut Context<'_>, dungeon: &str, cost: i64) {
 }
 
 pub(super) fn record_craft(ctx: &mut Context<'_>, id: &str, count: i64) {
+    if ctx.active_dungeon() != "main" {
+        return;
+    }
     let kind = match ctx.items[id]["itemType"].as_str() {
         Some("TACTICAL") => "tactical",
         Some("FOOD") => "food",

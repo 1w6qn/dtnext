@@ -1,4 +1,4 @@
-use dtnext_rules_core::battle_stats;
+use dtnext_rules_core::{battle_stats, character::char_profession};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::BTreeMap;
@@ -35,15 +35,47 @@ fn is_peak(key: &str) -> bool {
     key.starts_with("max") || key.starts_with("clear")
 }
 
-fn qualify(links: &links::Links, id: &str, facts: &Totals, outer: &Value) -> Option<(i64, i64)> {
+fn qualify(links: &links::Links, id: &str, facts: &Totals, outer: &Value, counts: &ExplorationCounts) -> Option<(i64, i64)> {
     if let Some(owned) = links.relic_owned(id, outer.pointer("/buff/unlocked")) {
         return Some((i64::from(owned), 1));
     }
     let record = &outer["record"];
-    let ending = |id: &str| rogue_2_story::record_has_clear(record, id);
+    let ending = |id: &str| rogue_2_story::record_has_clear(record, counts, id);
     let band = |id: &str| record["bandCnt"][id].object_values().any(|v| v.i64_or_zero() > 0);
     let yes = |ok: bool| Some((i64::from(ok), 1));
-    let (key, target) = match id.strip_prefix("rogue_2_relic_")? {
+    let id = id.strip_prefix("rogue_2_relic_")?;
+    match id {
+        "grace_77" | "grace_83" | "grace_84" | "grace_85" | "grace_86" | "fight_45"
+        | "fight_46" => return yes(rogue_2_story::any_clear(record, counts)),
+        "grace_87" | "curse_7" | "curse_8" | "fight_117" => return yes(ending("ro2_ending_2")),
+        "fight_2" => return yes(band("rogue_2_band_1")),
+        "fight_5" => return yes(band("rogue_2_band_2")),
+        "fight_7" => return yes(band("rogue_2_band_10")),
+        "fight_11" => return yes(band("rogue_2_band_4")),
+        "fight_20" => return yes(band("rogue_2_band_5")),
+        "fight_23" => return yes(band("rogue_2_band_6")),
+        "fight_26" => return yes(band("rogue_2_band_9")),
+        "fight_91" => return yes(band("rogue_2_band_8")),
+        "fight_94" => return yes(band("rogue_2_band_7")),
+        "fight_121" => return yes(outer["bank"]["record"].i64_or_zero() >= 325),
+        "fight_146" => return yes(ending("ro2_ending_3")),
+        "fight_147" => return yes(band("rogue_2_band_3")),
+        _ => {}
+    }
+    let (key, target) = metric(id)?;
+    let value = facts.get(key).copied().unwrap_or(0);
+    // 官服档案将单局成就、治疗阈值和投资条件投影为布尔进度。
+    if key == "healing" {
+        yes(value / 1000 >= target)
+    } else if is_peak(key) {
+        yes(value >= target)
+    } else {
+        Some((value, target))
+    }
+}
+
+fn metric(id: &str) -> Option<(&'static str, i64)> {
+    Some(match id {
         "grace_2" => ("maxCoins", 4),
         "grace_4" => ("recruits", 70),
         "grace_6" => ("maxCapacity", 13),
@@ -72,19 +104,9 @@ fn qualify(links: &links::Links, id: &str, facts: &Totals, outer: &Value) -> Opt
         "grace_71" => ("ro2_e_3_8", 1),
         "grace_73" => ("ro2_e_4_8", 1),
         "grace_75" => ("ro2_e_5_8", 1),
-        "grace_77" | "grace_83" | "grace_84" | "grace_85" | "grace_86" | "fight_45"
-        | "fight_46" => return yes(rogue_2_story::any_clear(record)),
-        "grace_87" | "curse_7" | "fight_117" => return yes(ending("ro2_ending_2")),
         "grace_88" | "grace_89" | "grace_90" | "curse_9" | "curse_10" => ("expansionClear", 1),
-        "fight_2" => return yes(band("rogue_2_band_1")),
-        "fight_5" => return yes(band("rogue_2_band_2")),
-        "fight_7" => return yes(band("rogue_2_band_10")),
-        "fight_11" => return yes(band("rogue_2_band_4")),
         "fight_14" => ("zone3ZeroGold", 1),
         "fight_17" => ("ro2_ev_1", 1),
-        "fight_20" => return yes(band("rogue_2_band_5")),
-        "fight_23" => return yes(band("rogue_2_band_6")),
-        "fight_26" => return yes(band("rogue_2_band_9")),
         "fight_29" => ("healing", 500_000),
         "fight_31" => ("healing", 250_000),
         "fight_34" => ("maxFloor", 4),
@@ -114,15 +136,12 @@ fn qualify(links: &links::Links, id: &str, facts: &Totals, outer: &Value) -> Opt
         "fight_77" => ("scene_ro2_up1_enter", 2),
         "fight_79" => ("scene_ro2_up1_enter", 4),
         "fight_80" => ("scene_ro2_up1_enter", 6),
-        "fight_91" => return yes(band("rogue_2_band_8")),
-        "fight_94" => return yes(band("rogue_2_band_7")),
         "fight_96" => ("ro2_b_2", 1),
         "fight_100" => ("SUPPORT", 1),
         "fight_104" => ("MEDIC", 1),
         "fight_108" => ("SPECIAL", 1),
         "fight_114" => ("clearGold", 40),
         "fight_119" => ("shopGold", 100),
-        "fight_121" => return yes(outer["bank"]["record"].i64_or_zero() >= 325),
         "fight_124" => ("clearDeployments", 80),
         "fight_128" => ("clearDeployments", 120),
         "fight_132" => ("enemy_2027_syudg2", 1),
@@ -132,23 +151,27 @@ fn qualify(links: &links::Links, id: &str, facts: &Totals, outer: &Value) -> Opt
         "fight_140" => ("enemy_2024_synut", 500),
         "fight_141" => (DRIFTER, 15),
         "fight_143" => ("ro2_e_2_6", 1),
-        "fight_146" => return yes(ending("ro2_ending_3")),
-        "fight_147" => return yes(band("rogue_2_band_3")),
         "fight_148" => ("enemy_2032_syboy2", 1),
         "fight_151" => (DRIFTER, 5),
         "fight_152" => ("enemy_2024_synut", 200),
         "fight_155" => ("ro2_e_1_5", 1),
         _ => return None,
-    };
-    let value = facts.get(key).copied().unwrap_or(0);
-    // 官服档案将单局成就、治疗阈值和投资条件投影为布尔进度。
-    if key == "healing" {
-        yes(value / 1000 >= target)
-    } else if is_peak(key) {
-        yes(value >= target)
-    } else {
-        Some((value, target))
+    })
+}
+
+fn saved_totals(state: &mut PlayerState, relics: &Value) -> Totals {
+    let mut facts = metrics(state, TOTALS);
+    // 同一计数可对应多件收藏品。导入图鉴中的已知进度与本地累计取大值。
+    for (id, row) in relics.object_entries() {
+        let progress = &row["progress"];
+        let Some(value) = progress[0].as_i64().filter(|n| *n > 0) else { continue };
+        let Some((key, target)) = id.strip_prefix("rogue_2_relic_").and_then(metric) else { continue };
+        if !is_peak(key) && key != "healing" && progress[1].as_i64() == Some(target) {
+            let total = facts.entry(key.to_owned()).or_default();
+            *total = (*total).max(value);
+        }
     }
+    facts
 }
 
 pub(super) fn archive_rows<'a>(detail: &Record<'a>, kind: &str) -> Option<dtnext_data::List<'a>> {
@@ -156,27 +179,33 @@ pub(super) fn archive_rows<'a>(detail: &Record<'a>, kind: &str) -> Option<dtnext
 }
 
 pub(in crate::rlv2) fn project(state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, outer: &mut Value, now: i64) {
-    if let Some(tools) = archive_rows(detail, "Trap") {
-        for id in tools.records().filter_map(|row| row.str("Key")) {
-            if outer["collect"]["activeTool"][id].is_null() {
-                outer["collect"]["activeTool"][id] = json!({"state":1,"progress":null});
-            }
-        }
-    }
     let rows = some_or!(archive_rows(detail, "Relic"), return);
     let links = links::for_package(pkg);
-    let facts = metrics(state, TOTALS);
+    let mut facts = saved_totals(state, &outer["collect"]["relic"]);
+    if outer["record"]["history"].array_items().any(|row| {
+        row["result"].as_i64() == Some(1)
+            && common::can_unlock_item(detail, row)
+            && row["endTs"].as_i64().is_some_and(|ts| common::enrollment_open(detail, Some(EXPANSION), ts))
+    }) {
+        facts.insert("expansionClear".into(), 1);
+    }
+    let counts = ExplorationCounts::load(state, THEME);
     for (id, row) in dtnext_data::record::key_values(Some(rows)) {
-        if !common::enrollment_open(detail, row.str("EnrollId"), now)
-            || outer["collect"]["relic"][id]["state"].i64_or_zero() > 0
-        {
+        if !links.relics.contains(id) || !common::enrollment_open(detail, row.str("EnrollId"), now) {
             continue;
         }
-        outer["collect"]["relic"][id] = match qualify(&links, id, &facts, outer) {
+        let slot = &mut outer["collect"]["relic"][id];
+        if slot["state"].i64_or_zero() > 0 {
+            // 官服图鉴中由认知塑造解锁的藏品在取得后仍保留 [0,1]。
+            if slot["state"] == 2 && slot["progress"].is_null() && links.relic_nodes.contains_key(id) {
+                slot["progress"] = json!([0, 1]);
+            }
+            continue;
+        }
+        outer["collect"]["relic"][id] = match qualify(&links, id, &facts, outer, &counts) {
             Some((current, target)) if current < target => {
                 json!({"state":0,"progress":[current,target]})
             }
-            _ if id == "rogue_2_relic_curse_8" => json!({"state":1,"progress":[0,1]}),
             _ => json!({"state":1,"progress":null}),
         };
     }
@@ -186,51 +215,19 @@ pub(in crate::rlv2) fn has_cleared(state: &mut PlayerState, current: &Value) -> 
     if current["game"]["mode"].as_str() == Some("CHALLENGE") {
         return true;
     }
-    state.get(&["rlv2", "outer", THEME, "record"])
-        .is_some_and(|record| rogue_2_story::any_clear(&record))
+    let record = state.get(&["rlv2", "outer", THEME, "record"]).unwrap_or_default();
+    rogue_2_story::any_clear(&record, &ExplorationCounts::load(state, THEME))
 }
 
-pub(in crate::rlv2) fn pool(
-    state: &mut PlayerState,
-    pkg: &Package,
-    detail: &Record<'_>,
-    current: &Value,
-    kind: &str,
-) -> Vec<String> {
-    let mut pool = item_pool(detail, THEME, kind);
-    if kind != "relic" {
-        return pool;
-    }
-    let rows = some_or!(archive_rows(detail, "Relic"), return pool);
-    let now = current["game"]["start"].i64_or_zero();
-    let challenge = current["game"]["mode"].as_str() == Some("CHALLENGE");
-    let outer = state.get(&["rlv2", "outer", THEME]).unwrap_or_default();
-    let links = links::for_package(pkg);
-    let facts = metrics(state, TOTALS);
-    let eligible: std::collections::BTreeSet<_> = dtnext_data::record::key_values(Some(rows))
-        .filter(|(id, row)| {
-            common::enrollment_open(detail, row.str("EnrollId"), now)
-                && (challenge
-                    || outer["collect"]["relic"][*id]["state"].i64_or_zero()
-                        > 0
-                    || qualify(&links, id, &facts, &outer)
-                        .is_none_or(|(progress, target)| progress >= target))
-        })
-        .map(|(id, _)| id)
-        .collect();
-    pool.retain(|id| {
-        eligible.contains(id.as_str())
-            && !has_relic(current, id)
-            && !id.starts_with("rogue_2_relic_curse_")
-            && !matches!(
-                id.strip_prefix("rogue_2_relic_"),
-                Some("grace_21" | "grace_52" | "grace_60" | "grace_68" | "grace_76"
-                    | "grace_79" | "grace_80" | "grace_81" | "grace_82"
-                    | "fight_38" | "fight_39" | "fight_40" | "fight_41" | "fight_42"
-                    | "fight_45" | "fight_46" | "fight_158" | "fight_159")
-            )
-    });
-    pool
+pub(in crate::rlv2) fn ordinary_relic(detail: &Record<'_>, id: &str) -> bool {
+    !rogue_2_story::quest_relic(detail, id)
+        && !id.starts_with("rogue_2_relic_curse_")
+        && !matches!(id.strip_prefix("rogue_2_relic_"),
+            Some("grace_21" | "grace_52" | "grace_60" | "grace_68" | "grace_76"
+                | "grace_79" | "grace_80" | "grace_81" | "grace_82"
+                | "fight_38" | "fight_39" | "fight_40" | "fight_41" | "fight_42"
+                | "fight_45" | "fight_46" | "fight_158" | "fight_159")
+        )
 }
 
 pub(in crate::rlv2) fn settle(
@@ -242,12 +239,17 @@ pub(in crate::rlv2) fn settle(
     success: bool,
     now: i64,
 ) -> RuleResult {
-    let mut facts = metrics(state, TOTALS);
+    if !common::can_unlock_item(detail, &current["game"]) {
+        return Ok(());
+    }
+    let saved = state.get(&["rlv2", "outer", THEME, "collect", "relic"]).unwrap_or_default();
+    let mut facts = saved_totals(state, &saved);
     let mut run = metrics(state, RUN);
     for (metric, counter) in [
-        ("recruits", "recruits"),
+        ("recruits", "hiredChars"),
         ("hopeGained", "hopeGained"),
-        ("upgrades", "caerulaUpgrades"),
+        ("upgrades", "upgradeChar"),
+        ("relicGains", "gainedRelics"),
     ] {
         let value = common::run_count(state, counter);
         run.insert(metric.into(), value);
@@ -263,9 +265,8 @@ pub(in crate::rlv2) fn settle(
         let entry = run.entry(key.into()).or_default();
         *entry = (*entry).max(value);
     }
-    let deployments = run.remove("deployments").unwrap_or_default();
     if success {
-        run.insert("clearDeployments".into(), deployments);
+        run.insert("clearDeployments".into(), common::run_count(state, "deployments"));
         let end = &brief["endProperty"];
         let capacity = end["populationMax"].i64_or_zero();
         let hope = property["population"]["max"].as_i64().unwrap_or(capacity)
@@ -278,7 +279,7 @@ pub(in crate::rlv2) fn settle(
         ] {
             run.insert(key.into(), value);
         }
-        if common::enrollment_open(detail, Some(EXPANSION), now) {
+        if common::enrollment_open(detail, Some(EXPANSION), brief["endTs"].as_i64().unwrap_or(now)) {
             run.insert("expansionClear".into(), 1);
         }
     }
@@ -295,18 +296,10 @@ pub(in crate::rlv2) fn settle(
     Ok(())
 }
 
-fn character<'a>(pkg: &'a Package, id: &str) -> Option<Record<'a>> {
-    pkg.record(
-        dtnext_rules_core::character::CHARACTER_TABLE,
-        dtnext_rules_core::character::CHARS_CONTAINER,
-        id,
-    )
-}
-
 fn roster_counts(pkg: &Package, chars: &Value, field: &str, values: [i64; 2]) -> [i64; 2] {
     let mut result = [0; 2];
     for value in chars.object_values()
-        .filter_map(|ch| character(pkg, ch["charId"].as_str()?)?.i64(field))
+        .filter_map(|ch| pkg.character_or_patch(common::member_form_id(ch)?)?.i64(field))
     {
         if let Some(index) = values.iter().position(|&v| value == v) {
             result[index] += 1;
@@ -357,8 +350,8 @@ pub(in crate::rlv2) fn floor(
     Ok(())
 }
 
-pub(in crate::rlv2) fn node(state: &mut PlayerState, kind: i64, scene: &Value) -> RuleResult {
-    if kind != 0 && kind & 7 == 0 {
+pub(in crate::rlv2) fn node(state: &mut PlayerState, pkg: &Package, kind: i64, scene: &Value) -> RuleResult {
+    if common::non_battle_node(pkg, kind) {
         count(state, "nonbattle", 1);
     }
     if let Some(
@@ -413,10 +406,6 @@ pub(in crate::rlv2) fn shop_spend(state: &mut PlayerState, gold: i64) {
     count(state, "shopGold", gold);
 }
 
-pub(in crate::rlv2) fn gain_relic(state: &mut PlayerState) {
-    count(state, "relicGains", 1);
-}
-
 pub(in crate::rlv2) fn lose_hp(state: &mut PlayerState, hp: i64) {
     count(state, "hpLost", hp);
 }
@@ -430,7 +419,7 @@ pub(in crate::rlv2) fn battle(
     victory: bool,
     loss: i64,
 ) -> RuleResult {
-    if outcome.give_up || outcome.interrupt {
+    if !outcome.played_out() {
         return Ok(());
     }
     lose_hp(state, loss);
@@ -448,16 +437,9 @@ pub(in crate::rlv2) fn battle(
     ] {
         count(state, id, outcome.enemy_kills.get(id).copied().unwrap_or(0));
     }
-    let deployed = outcome
-        .deployments
-        .iter()
-        .filter(|(id, _)| dtnext_rules_core::character::char_profession(pkg, id).is_some())
-        .map(|(_, count)| *count)
-        .fold(0_i64, i64::saturating_add);
-    count(state, "deployments", deployed);
     if victory {
         count(state, "wins", 1);
-        if loss == 0
+        if loss == 0 && (outcome.hp_left.is_some() || outcome.perfect())
             && matches!(
                 stage,
                 "ro2_e_3_8"
@@ -472,7 +454,7 @@ pub(in crate::rlv2) fn battle(
             count(state, stage, 1);
         }
         let roles: Vec<_> = snapshot["caerulaArchiveSquad"].array_items()
-            .filter_map(|id| dtnext_rules_core::character::char_profession(pkg, id.as_str()?))
+            .filter_map(|id| char_profession(pkg, id.as_str()?))
             .collect();
         for role in ["SUPPORT", "MEDIC", "SPECIAL", "TANK"] {
             if common::count_professions(&roles, &[role]) >= 3 {
@@ -491,22 +473,21 @@ pub(in crate::rlv2) mod links {
     use crate::rlv2::buffs::View;
     use dtnext_data::record::key_values;
     use dtnext_rules_core::prelude::*;
-    use std::{collections::BTreeMap, sync::Arc};
+    use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
     #[derive(Default)]
     pub(in crate::rlv2) struct Links {
-        relic_nodes: BTreeMap<String, Option<String>>,
+        pub(super) relics: BTreeSet<String>,
+        pub(super) relic_nodes: BTreeMap<String, Option<String>>,
     }
 
     pub(in crate::rlv2) fn for_package(pkg: &Package) -> Arc<Links> {
         pkg.cached_projection(|| {
             let mut links = Links::default();
-            if let (Some(detail), Some(nodes)) = (
-                pkg.rogue_detail("rogue_2"),
-                crate::rlv2::development::theme_developments(pkg, "rogue_2"),
-            ) {
+            if let Some(detail) = pkg.rogue_detail("rogue_2") {
+                let nodes = crate::rlv2::development::theme_developments(pkg, "rogue_2");
                 let mut unique = BTreeMap::new();
-                for (id, node) in key_values(Some(nodes)) {
+                for (id, node) in key_values(nodes) {
                     if let Some(name) = node.nonempty_str("BuffName") {
                         unique
                             .entry(name)
@@ -515,6 +496,10 @@ pub(in crate::rlv2) mod links {
                     }
                 }
                 for (id, item) in key_values(detail.list("Items")) {
+                    if crate::rlv2::content::item_type_name(&item) != Some("RELIC") {
+                        continue;
+                    }
+                    links.relics.insert(id.to_owned());
                     let Some(name) = item
                         .str("UnlockCondDesc")
                         .and_then(|v| v.strip_prefix("认知塑造中解锁【"))

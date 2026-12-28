@@ -8,7 +8,7 @@ pub use dtnext_rules_core::mission::collection::{
     has_pending_refunds, is_activity, needs_refresh, refresh, take_refunds, Refund,
 };
 
-pub(super) fn confirm_mission(
+fn confirm_mission(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,

@@ -1,5 +1,33 @@
 use super::*;
 
+// PRTS《长生者宝盒》标注的禁售范围在非标准模式可能存在例外。
+fn castle_shop_relic(id: &str) -> bool {
+    match id.strip_prefix("rogue_1_relic_") {
+        Some("r11" | "r12" | "r13" | "r16" | "r28"
+            | "a04" | "a07" | "a10" | "a13" | "a16" | "a19" | "a22" | "a25" | "a28" | "a48"
+            | "q31" | "q32" | "q33" | "q34" | "q36" | "q37") => false,
+        Some(suffix) => !suffix.starts_with("sp"),
+        None => true,
+    }
+}
+
+// PRTS《珍玩集册》分别标注诡意行商和易与的禁售品。烟烛、典训磁盘由首店单独陈列。
+fn copper_shop_relic(rules: &ShelfRules, id: &str, sky: bool, opening: bool) -> bool {
+    if id == rules.rogue_5_candle {
+        return false;
+    }
+    let Some(kind) = crate::rlv2::rogue_5_mechanics::relic_key(id) else { return true };
+    match kind {
+        ("legacy", n) if (rules.rogue_5_disc_span[0]..=rules.rogue_5_disc_span[1]).contains(&n) => false,
+        ("legacy", 9) => opening,
+        ("legacy", 67 | 111 | 115 | 132 | 133) | ("speg", 2 | 3) => false,
+        ("return", 23..=35) => sky,
+        ("legacy", 10 | 11 | 26..=36 | 83 | 91 | 93 | 109 | 112..=114 | 116..=131 | 134 | 135 | 150)
+        | ("blockg", 2) | ("raidian", 1) | ("speg", 1 | 4..=6) => !sky,
+        _ => true,
+    }
+}
+
 impl<'p> Shelf<'_, 'p> {
     pub(super) fn stock(
         &self,
@@ -8,7 +36,6 @@ impl<'p> Shelf<'_, 'p> {
         rng: SeededRng,
     ) -> Draw<'_, 'p> {
         let Self {
-            pkg,
             current,
             merchant,
             detail,
@@ -16,16 +43,10 @@ impl<'p> Shelf<'_, 'p> {
             node,
             zone,
             rules,
-            investigation,
             ..
         } = *self;
-        let locked = if !investigation && !matches!(merchant.archive, ShelfArchive::None) {
-            let archive = state
-                .get(&["rlv2", "outer", theme, "collect", "relic"])
-                .unwrap_or_default();
-            dtnext_data::record::key_values(detail.list("Items"))
-                .filter_map(|(id, item)| merchant.is_locked(&archive, id, item).then_some(id))
-                .collect::<BTreeSet<_>>()
+        let locked = if !merchant.grid_merchant {
+            crate::rlv2::archive::relics::unavailable(state, detail, current, theme)
         } else {
             Default::default()
         };
@@ -35,12 +56,9 @@ impl<'p> Shelf<'_, 'p> {
             _ => None,
         };
         let available = |id: &str| self.available(previous.as_ref(), id);
-        let live_family = |id: &str| {
-            content::resolve_relic_family(pkg, current, id).is_none()
-                || (content::base_relic_id(pkg, theme, id) == id
-                    && !content::has_relic_family(pkg, current, id))
-        };
-        let fixed_candle = merchant.copper_extensions && zone == 1 && node.is_object();
+        let fixed_candle = merchant.copper_extensions && zone == 1 && node.is_object()
+            && self.refresh_generation == 0
+            && crate::ext::ext_get_i64(state, JIYUAN_OPENING_SHOP).is_none();
         let discs: Vec<_> = if fixed_candle {
             dtnext_data::record::key_values(detail.list("Items"))
                 .filter_map(|(id, _)| {
@@ -59,21 +77,24 @@ impl<'p> Shelf<'_, 'p> {
         } else {
             Vec::new()
         };
-        let relic_pool = if let Some(archived_stock) = merchant.archive_stock {
-            archived_stock(state, pkg, detail, current)
+        let relic_pool = if merchant.grid_merchant {
+            relics::random_pool(state, detail, current)
                 .into_iter()
-                .filter(|id| available(id) && live_family(id))
+                .filter(|id| available(id))
                 .collect()
         } else if merchant.graded_collection {
             Vec::new()
         } else {
+            let castle = theme == "rogue_1"
+                && current["game"]["mode"] == "NORMAL";
             item_pool(detail, theme, "relic")
                 .into_iter()
                 .filter(|id| {
                     !locked.contains(id.as_str())
-                        && !(fixed_candle && (id == &rules.rogue_5_candle || discs.contains(id)))
-                        && !has_relic(current, id)
-                        && live_family(id)
+                        && (!castle || castle_shop_relic(id))
+                        && (!merchant.copper_extensions
+                            || copper_shop_relic(rules, id, node.is_null(), fixed_candle))
+                        && available(id)
                 })
                 .collect()
         };

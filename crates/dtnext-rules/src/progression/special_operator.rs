@@ -7,9 +7,32 @@ pub(crate) use dtnext_rules_core::special_operator::is_special_operator;
 use crate::char_growth::{reconcile_equips, reconcile_skills};
 use crate::equip::catalog::char_equips;
 use dtnext_rules_core::mission::collection::{record_operator, OperatorEvent};
+use dtnext_rules_core::mission::{
+    state_of, MISSION_STATE_CLAIMED, MISSION_TABLE, SPECIAL_OPERATOR_MISSION_TYPE,
+};
+use super::mission_progress::SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE;
 
 // 电弧、机械师 PRTS 培训说明；经验阶梯从内容包读取。
 const EXPERIENCE_PER_SCORE: i64 = 27;
+
+pub(crate) fn sync_mission_group(
+    state: &mut PlayerState, pkg: &Package, bucket: &str, group: &str,
+) -> RuleResult<bool> {
+    let path = ["mission", "missionGroups", group];
+    if state.get_i64(&path) == Some(1) {
+        return Ok(false);
+    }
+    let record = match bucket {
+        SPECIAL_OPERATOR_MISSION_TYPE => pkg.record(TABLE, "NodeUnlockMissionGroup", group),
+        SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE => pkg.record(MISSION_TABLE, "SoCharMissionGroupInfo", group),
+        _ => None,
+    };
+    let ids = record.and_then(|row| row.list("MissionIds")).filter(|ids| !ids.is_empty())
+        .or_internal("缺少特勤任务组清单")?;
+    let complete = (0..ids.len()).all(|i| ids.str(i)
+        .is_some_and(|id| state_of(state, bucket, id) == MISSION_STATE_CLAIMED));
+    Ok(state.set_i64(&path, i64::from(complete))?)
+}
 
 pub fn unlock_training_node(
     state: &mut PlayerState,
@@ -34,7 +57,8 @@ pub fn unlock_training_node(
     if !reaches(&character, &node) || !front_satisfied(pkg, &detail, &nodes, &character, &node) {
         return Err(RuleError::bad_request("尚未满足培训节点的等级或前置条件"));
     }
-    if let Some(mission) = node.nonempty_str("UnlockTaskId") {
+    let mission = node.nonempty_str("UnlockTaskId");
+    if let Some(mission) = mission {
         if !crate::mission_progress::special_training_completed(state, pkg, char_id, mission) {
             return Err(RuleError::bad_request("尚未完成该节点的特勤培训任务"));
         }
@@ -135,6 +159,11 @@ pub fn unlock_training_node(
     }
     if ty == "EVOLVE" {
         sync_automatic_equips(&mut candidate, pkg, &detail, char_id, inst)?;
+    }
+    if let Some(mission) = mission {
+        candidate.set_i64(&["mission", "missions", SPECIAL_OPERATOR_MISSION_TYPE, mission, "state"],
+            MISSION_STATE_CLAIMED)?;
+        sync_mission_group(&mut candidate, pkg, SPECIAL_OPERATOR_MISSION_TYPE, char_id)?;
     }
     *state = candidate;
     Ok(true)

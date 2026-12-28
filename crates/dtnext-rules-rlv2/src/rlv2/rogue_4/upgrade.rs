@@ -149,7 +149,7 @@ fn next_node_has_type(current: &Value, ty: &str) -> bool {
 pub fn upgrade_node(
     state: &mut PlayerState,
     pkg: &Package,
-    _: i64,
+    now: i64,
     ty: &str,
 ) -> RuleResult<Vec<Value>> {
     let mut current = rogue_4_mechanics::current(state)?;
@@ -202,6 +202,7 @@ pub fn upgrade_node(
         unlocks.push(json!(id));
         outer[ty] = json!({"unlockList": unlocks});
         state.set_value(&["rlv2", "outer", THEME, "collect", "nodeUpgrade"], outer)?;
+        crate::rlv2::archive::collections::sync_theme(state, pkg, THEME, now)?;
     }
     current["module"]["nodeUpgrade"]["nodeTypeInfoMap"][ty] = json!({
         "upgradeList": active, "currUpgradeIndex": unlocks.len() as i64 - 1,

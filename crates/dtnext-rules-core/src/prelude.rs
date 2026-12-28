@@ -34,7 +34,7 @@ fn field_error(row: &Record<'_>, name: &str, expected: &str) -> RuleError {
 
 impl<'a> RequiredField<'a> for Record<'a> {
     fn require_i64(&self, name: &str) -> RuleResult<i64> {
-        self.int_value(name).ok_or_else(|| field_error(self, name, "整数"))
+        self.i64(name).ok_or_else(|| field_error(self, name, "整数"))
     }
 
     fn require_enum_value(&self, name: &str) -> RuleResult<i64> {

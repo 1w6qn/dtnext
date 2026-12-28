@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::medal::{param_num, saved_progress};
-use crate::medal_progress::settle_capped_medals;
+use crate::medal_progress::settle_activity_progress;
 
 use super::{legacy, progression::MissionFacts, season::state_path};
 
@@ -132,7 +132,7 @@ fn record_medals(
     activity: &str,
     event: Event<'_>,
 ) -> RuleResult {
-    settle_capped_medals(state, package, now, activity, |state, def| {
+    settle_activity_progress(state, package, now, activity, |state, def| {
         let previous = saved_progress(state, &def.id);
         let mut target = param_num(&def.params, 1, 0);
         let current = match (event, def.template.as_str()) {

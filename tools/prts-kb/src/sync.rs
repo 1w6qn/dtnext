@@ -260,7 +260,6 @@ pub(super) fn run(catalog: &Catalog, mut old: Index, options: Option<Options>) -
     let wiki = Wiki::new(&catalog.site)?;
     let pages = catalog.pages();
     let mut index = Index::new(catalog);
-    index.aliases = old.aliases;
     let mut remote = wiki.revisions(&pages.keys().copied().collect::<Vec<_>>(), &mut index)?;
     let mut plan = IndexMap::new();
     for (requested, topics) in pages {

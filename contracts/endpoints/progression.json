@@ -23,7 +23,6 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "path": "/businessCard/editNameCard",
       "request": "EditNameCardRequest",
       "response": "EditNameCardResponse",
@@ -43,7 +42,6 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "path": "/businessCard/getOtherPlayerNameCard",
       "request": "GetOtherPlayerNameCardRequest",
       "response": "GetOtherPlayerNameCardResponse",
@@ -53,7 +51,7 @@
         "fields": [{"name": "uid", "wire": ["uid", "id"], "ty": "string", "required": true}]
       },
       "response_fields": [
-        {"name": "name_card", "kind": "json", "wire": "nameCard", "source": "compat"},
+        {"name": "name_card", "kind": "json", "wire": "nameCard"},
         "delta"
       ]
     },

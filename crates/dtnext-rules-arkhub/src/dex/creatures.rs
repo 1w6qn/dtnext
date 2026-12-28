@@ -179,12 +179,11 @@ pub fn prepare_exchange(
     {
         return Err(RuleError::bad_request("奇象数据交换条件已变化"));
     }
-    let species = dex
-        .collection
-        .get(&creature.template_id)
-        .or_internal("奇象个体缺少图鉴记录")?;
+    let source = state
+        .get_str(&["status", "nickName"])
+        .or_internal("交换方昵称缺失")?;
     let ttl = content.limit("TradeRequestTime")?;
-    Ok(json!({"creature": creature, "species": species, "ttl": ttl}))
+    Ok(json!({"creature": creature, "source": source, "ttl": ttl}))
 }
 
 pub fn apply_exchange(
@@ -193,32 +192,20 @@ pub fn apply_exchange(
     now: i64,
     args: &Value,
 ) -> RuleResult<Value> {
+    super::super::hall::check_entry(state, package, now, false)?;
     let saved = state.get(STATE);
     let mut dex = load_dex(saved.as_ref())?;
     let mut creature = Creature::deserialize(&args["incoming"]["creature"])
         .map_err(|err| RuleError::internal(err.to_string()))?;
-    let mut species = Species::deserialize(&args["incoming"]["species"])
-        .map_err(|err| RuleError::internal(err.to_string()))?;
-    species.active = now >= PHASE_TWO
-        && int_value(
-            Content::load(package)?.module,
-            "CreatureData",
-            creature.template_id,
-        )
-        .or_internal("交易奇象缺少物种配置")?
-        .require_bool("UpWeightTagIsShow")?;
+    let species = Content::load(package)?.species(creature.template_id, creature.persona, now)?;
     let mut change = delete_creatures(&mut dex, &json!({"uniqueIds": [args["outgoing"]]}))?;
-    dex.sequence = dex.sequence.checked_add(1).or_internal("奇象编号耗尽")?;
-    creature.unique_id = dex
-        .sequence
-        .checked_add(INSTANCE_BASE)
-        .filter(|id| *id <= MAX_JSON_ID)
-        .or_internal("奇象编号耗尽")?;
-    creature.source_uid = super::super::text(args, "sourceUid")?.to_owned();
+    creature.unique_id = dex.next_creature_id()?;
+    creature.gain_time = now;
+    creature.source = super::super::text(&args["incoming"], "source")?.to_owned();
     creature.liked = false;
-    species.personas = BTreeSet::from([creature.persona]);
     change["alteredCreatures"] = json!([creature]);
-    dex.collect_creature(creature, species);
+    let record = dex.collect_creature(creature, species);
+    change["alteredCollections"] = json!([record.collection_entry()]);
     change["trade"] = json!(dex.trade);
     save_dex(state, dex, saved.as_ref())?;
     progress::refresh(state, package, now)?;

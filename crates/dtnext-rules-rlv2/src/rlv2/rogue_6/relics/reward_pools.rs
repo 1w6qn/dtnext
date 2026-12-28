@@ -15,7 +15,7 @@ pub(in crate::rlv2) fn draw(
     rng: &mut SeededRng,
 ) -> RuleResult<String> {
     match pool {
-        "pool_small_gift" => crate::rlv2::economy::draw_small_gift(state, pkg, THEME, detail, current, rng),
+        "pool_small_gift" => crate::rlv2::economy::draw_small_gift(state, THEME, detail, current, rng),
         "pool_treasure" => draw_relic(state, detail, current, None, rng),
         _ if pool.starts_with("pool_scrap_") => draw_scrap(pkg, detail, pool, rng),
         _ => Err(RuleError::internal(format!("黑流树海没有对应的奖励池规则：{pool}"))),
@@ -45,6 +45,13 @@ pub(in crate::rlv2) fn draw_relic(
 pub(in crate::rlv2) fn draw_scrap(
     pkg: &Package, detail: &Record<'_>, pool: &str, rng: &mut SeededRng,
 ) -> RuleResult<String> {
+    let mut items = scrap_pool(pkg, detail, pool)?;
+    Ok(items.swap_remove(rng_below(rng, items.len())))
+}
+
+pub(in crate::rlv2::rogue_6) fn scrap_pool(
+    pkg: &Package, detail: &Record<'_>, pool: &str,
+) -> RuleResult<Vec<String>> {
     use scrap::Kind::{Goods, Move, Passive};
     let kind: fn(scrap::Kind) -> bool = match pool {
         "pool_scrap_3" | "pool_scrap_8" | "pool_scrap_18" | "road_end" | "road_path" | "rare_vehicle" => |k| k == Move,
@@ -79,8 +86,8 @@ pub(in crate::rlv2) fn draw_scrap(
         }
     });
     items.sort_unstable();
-    let index = rng_below(rng, items.len());
-    items.get(index).cloned().or_internal("黑流树海零件池缺少符合条件的零件")
+    RuleError::internal_if(items.is_empty(), "黑流树海零件池缺少符合条件的零件")?;
+    Ok(items)
 }
 
 pub(in crate::rlv2) fn grant_scrap(

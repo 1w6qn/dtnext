@@ -2,7 +2,7 @@ use super::Event;
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use super::{
-    activity_seed, game_day_key, orundum_receipt, require_dyn_act_config, require_type, response_field,
+    activity_seed, checkin_window, game_day_key, orundum_receipt, require_dyn_act_config, require_type, response_field,
 };
 use crate::random;
 
@@ -35,18 +35,8 @@ struct ActivityDay {
 
 impl ActivityDay {
     fn read(package: &Package, id: &str, now: i64) -> RuleResult<Self> {
-        let basic = package
-            .activity_info(id)
-            .ok_or_else(|| RuleError::bad_request(format!("未知活动：{id}")))?;
-        let start = basic
-            .i64("StartTime")
-            .filter(|start| *start > 0)
-            .ok_or_else(|| RuleError::internal(format!("活动 {id} 缺少有效开始时间")))?;
-        let end = basic
-            .i64("EndTime")
-            .filter(|end| *end >= start)
-            .ok_or_else(|| RuleError::internal(format!("活动 {id} 缺少有效结束时间")))?;
-        RuleError::reject_if(!(start..=end).contains(&now), "当前不在矿区开放时间内")?;
+        let (start, end) = checkin_window(package, id, now)?;
+        RuleError::reject_if(now > end, "当前不在矿区开放时间内")?;
         let first = game_day_key(start);
         Ok(Self {
             first,
@@ -232,13 +222,9 @@ fn original_state(
         .unwrap_or_else(|| {
             // 导入的初版客户端存档只有当日落点，跨日锚来自玩家同步时间。
             let done = !activity.opened_position.is_empty();
-            let first = day.first;
-            let saved_day = state
-                .get_i64(&["status", "lastRefreshTs"])
+            let saved_day = crate::reset::imported_day(state)
                 .filter(|_| done)
-                .map_or(day.index, |ts| {
-                    (game_day_key(ts) - first + 1).clamp(0, day.last)
-                });
+                .map_or(day.index, |saved| (saved - day.first + 1).clamp(0, day.last));
             OriginalProgress {
                 day: saved_day,
                 found_vein: done && activity.opened_type == VEIN,

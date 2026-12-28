@@ -160,7 +160,7 @@ fn claim_milestones(
         response["milestoneList"] = json!(result.milestones);
     }
     if !medals.is_empty() {
-        response["pushMessage"] = json!([{"path":"medalFinish","payload":{"idList":medals}}]);
+        response["pushMessage"] = Value::Array(crate::system_push::medal_finish(&medals));
     }
     Ok(response)
 }

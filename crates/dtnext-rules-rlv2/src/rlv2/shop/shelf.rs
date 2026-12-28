@@ -5,6 +5,8 @@ mod draw;
 mod prices;
 mod stock;
 
+const JIYUAN_OPENING_SHOP: &[&str] = &["rlv2", "run", "jiyuanOpeningShop"];
+
 struct Shelf<'a, 'p> {
     pkg: &'a Package,
     detail: &'a Record<'p>,
@@ -96,13 +98,16 @@ pub(in crate::rlv2) fn build_shop_content(
         high_roll,
     };
     let mut draw = shelf.stock(state, round, rng);
+    if draw.fixed_candle {
+        crate::ext::ext_set_i64(state, JIYUAN_OPENING_SHOP, 1)?;
+    }
     if scrap_shop {
-        draw.scraps(rules.normal_slots.len() + 1);
+        draw.scraps(rules.normal_slots.len() + 1)?;
     } else {
         draw.ticket();
         draw.slots();
         if merchant.grid_merchant {
-            draw.scraps(1);
+            draw.scraps(1)?;
         }
     }
     let bank_effects = crate::rlv2::trader::bank_effects(detail, &has);

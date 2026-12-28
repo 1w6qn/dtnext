@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{ensure, Context as _, Result};
 use dtnext_data::Package;
 use dtnext_rules_core::character::{char_rarity, profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::squad::{parse_slots, parse_squad_slot, slot_json, SlotOptions, SquadSlot};
+use dtnext_rules_core::squad::{parse_slots, parse_squad_slot, selected_skill, slot_json, SlotOptions, SquadSlot};
 use dtnext_state::{PlayerState, STANDARD_SQUAD_SLOTS};
 use serde_json::{json, Map, Value};
 
 use super::{
-    add_unique, flag, list, number, roll, run_item, seed, stage, string, Context, INIT_GAP,
+    add_unique, list, number, roll, run_item, seed, stage, string, Context, INIT_GAP,
     NORM_GAP,
 };
 
@@ -57,22 +57,14 @@ fn is_unavailable(troop: &Value, id: &str) -> bool {
 }
 
 fn selected_profile(char: &Value, options: &SlotOptions) -> Result<()> {
-    let skill = options.skill_index();
-    let skills = list(&char["skills"]);
-    let unlocked = usize::try_from(skill)
-        .ok()
-        .and_then(|index| skills.get(index))
-        .is_some_and(|row| flag(&row["unlock"]));
     ensure!(
-        unlocked
-            || skills.is_empty() && skill == 0
-            || skill == -1 && !skills.iter().any(|row| flag(&row["unlock"])),
+        selected_skill(list(&char["skills"]), options.skill_index()).is_some(),
         "招募所选技能尚未解锁"
     );
     if let Some(equip) = options.current_equip.as_deref() {
         let current = &char["equip"][equip];
         ensure!(
-            current.is_object() && !flag(&current["locked"]),
+            dtnext_rules_core::equipment::selectable(current),
             "招募所选模组尚未解锁"
         );
     }
@@ -96,8 +88,10 @@ fn validate_slot(char: &Value, slot: &SquadSlot) -> Result<()> {
     Ok(())
 }
 
-fn own_char(ctx: &mut Context<'_>, slot: &SquadSlot) -> Result<Value> {
+fn own_char(ctx: &mut Context<'_>, slot: &mut SquadSlot) -> Result<Value> {
     let mut char = owned(ctx.player, slot.char_inst_id)?;
+    slot.bind_base_template(&char);
+    ensure!(slot.template_unlocked(ctx.player, ctx.package), "所选干员形态尚未解锁");
     validate_slot(&char, slot)?;
     let id = string(&char, "charId")?;
     let troop = &ctx.save["current"]["troop"];
@@ -181,8 +175,8 @@ pub(super) fn initial(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     );
     let mut team = Vec::with_capacity(required);
     let mut identities = BTreeSet::new();
-    for slot in slots {
-        let char = own_char(ctx, &slot)?;
+    for mut slot in slots {
+        let char = own_char(ctx, &mut slot)?;
         ensure!(
             identities.insert(string(&char, "charId")?.to_owned()),
             "重复招募同一干员"
@@ -228,7 +222,8 @@ fn assist_slot(assist: &Value) -> Result<(Value, SquadSlot)> {
         selected["currentTmpl"] = json!(id);
         selected["tmpl"] = json!({ id: {"skillIndex": patch["skillIndex"], "currentEquip": patch["currentEquip"]} });
     }
-    let slot = parse_squad_slot(&selected)?;
+    let mut slot = parse_squad_slot(&selected)?;
+    slot.bind_base_template(&char);
     validate_slot(&char, &slot)?;
     Ok((char, slot))
 }
@@ -336,7 +331,7 @@ fn generate_daily(ctx: &Context<'_>, day: i64, refresh: i64) -> Result<Value> {
         let Some(row) = ctx.package.character(id) else {
             continue;
         };
-        if !id.starts_with("char_") || row.bool("IsNotObtainable") == Some(true) {
+        if !row.is_obtainable_operator(id) {
             continue;
         }
         let Some(profession) = row.enum_value("Profession") else {
@@ -416,8 +411,8 @@ pub(super) fn daily(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
         "每日招募必须且只能选择一名干员"
     );
     let (char, slot) = if own.is_object() {
-        let slot = parse_squad_slot(own)?;
-        let char = own_char(ctx, &slot)?;
+        let mut slot = parse_squad_slot(own)?;
+        let char = own_char(ctx, &mut slot)?;
         let id = string(&char, "charId")?;
         if number(&char["charType"]) != DEFEND {
             let branch = ctx.package.character(id)

@@ -1,10 +1,10 @@
 use super::OPEN_SERVER_TABLE;
 use crate::reward_claim::slots::{collect_levels, SlotRule, SlotSelection};
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::reset::{game_day_key, game_day_start_from_key, weekday_from_game_day};
+use crate::reset::{game_day_key, weekday_from_game_day};
 use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared};
 pub(crate) use dtnext_rules_core::backflow::open_server::lookup;
-use dtnext_rules_core::backflow::open_server::{force_open_at, force_open_periods};
+use dtnext_rules_core::backflow::open_server::{force_open_at, force_open_periods, remaining_open_days};
 use dtnext_rules_core::mission::{
     MISSION_STATE_CLAIMED, MISSION_TABLE, load_group, mission_index, mission_node,
 };
@@ -17,6 +17,7 @@ use std::{collections::BTreeSet, sync::Arc};
 pub(crate) const START_TS: i64 = 1_793_505_600;
 const REFRESH_DAY: &[&str] = &["openServerV3", "refreshDay"];
 const FULL_OPEN_DAY: &[&str] = &["openServerV3", "fullOpenDay"];
+const FULL_OPEN_GRANTED_AT: &[&str] = &["openServerV3", "fullOpenGrantedAt"];
 const CHECK_IN: &[&str] = &["openServerV3", "checkIn"];
 const CHECK_IN_GROUP: &[&str] = &["openServerV3", "checkIn", "groupId"];
 const CHECK_IN_HISTORY: &[&str] = &["openServerV3", "checkIn", "history"];
@@ -29,7 +30,6 @@ const FULL_OPEN: &[&str] = &["openServerV3", "fullOpen"];
 const FULL_OPEN_REMAIN: &[&str] = &["openServerV3", "fullOpen", "remain"];
 const WEEKLY_TYPE: &str = "enum__Torappu_WeeklyType";
 
-/// The resource entitlement starts independently of the welcome missions panel.
 struct ResourceRules {
     unlock_stage: String,
     duration: i64,
@@ -336,7 +336,7 @@ pub fn repair_initial_guide(
 
 /// Import the official snapshot's already-refreshed welcome records before the
 /// first local sync can synthesize them or count the same login day twice.
-pub fn reconcile_imported_progress(
+pub(crate) fn reconcile_imported_progress(
     state: &mut PlayerState,
     package: &Package,
     captured_at: i64,
@@ -346,14 +346,27 @@ pub fn reconcile_imported_progress(
     }
     let Some(last_refresh) = state
         .get_i64(&["status", "lastRefreshTs"])
-        .filter(|ts| *ts >= START_TS && *ts <= captured_at)
+        .filter(|ts| *ts > 0 && *ts <= captured_at)
     else {
         return Ok(());
     };
+    let day = game_day_key(last_refresh);
+    if last_refresh < START_TS {
+        if super::active_schedule_id(package, last_refresh)?.is_some()
+            && ["chainLogin", "checkIn"].iter().any(|key| {
+                state.get(&["openServer", key, "history"])
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .is_some_and(|slots| !slots.is_empty())
+            })
+        {
+            ext_set_i64(state, super::REFRESH_DAY, day)?;
+        }
+        return Ok(());
+    }
     let Some(data) = config(package) else {
         return Ok(());
     };
-    let day = game_day_key(last_refresh);
     if let Some(group) = state
         .get_str(CHECK_IN_GROUP)
         .and_then(|id| lookup(data, "CheckInData", &id))
@@ -468,33 +481,40 @@ fn full_open_remaining(
     day: i64,
     force_open: &[(i64, i64)],
 ) -> Option<i64> {
-    let (remaining, from) = match (
+    let (remaining, from, granted_at) = match (
         state.get_i64(FULL_OPEN_REMAIN),
         ext_get_i64(state, FULL_OPEN_DAY),
     ) {
-        (Some(saved), from) => (saved.max(0), from.unwrap_or(day)),
+        (Some(saved), from) => (
+            saved.max(0),
+            from.or_else(|| crate::reset::imported_day(state)).unwrap_or(day),
+            ext_get_i64(state, FULL_OPEN_GRANTED_AT),
+        ),
         _ => {
             // 旧角色有实际开通时间才可迁移，不能把导入的通关状态当作今天首次开通。
             let start = state
                 .get_i64(&["openServer", "fullOpen", "startTs"])
                 .filter(|ts| *ts > 0)?;
-            (duration, game_day_key(start))
+            (duration, game_day_key(start), Some(start))
         }
     };
-    (from <= day).then(|| remaining_days(remaining, from, day, force_open))
+    (from <= day).then(|| {
+        remaining_open_days(remaining, from, day, granted_at, |ts| force_open_at(force_open, ts))
+    })
 }
 
-fn remaining_days(mut remaining: i64, from: i64, day: i64, force_open: &[(i64, i64)]) -> i64 {
-    // 按 04:00 游戏日结转；常规轮换开放不暂停新人窗口。
-    for elapsed in from..day {
-        if remaining == 0 {
-            break;
-        }
-        if !force_open_at(force_open, game_day_start_from_key(elapsed)) {
-            remaining -= 1;
-        }
+pub(super) fn legacy_resource_progress(package: &Package, start: i64, now: i64) -> Option<(i64, bool)> {
+    let constants = super::legacy_resources(package, now)?;
+    let from = game_day_key(start);
+    if start > now || from < game_day_key(constants.i64("ResFullOpenStartTime")?) {
+        return None;
     }
-    remaining
+    let rules = ResourceRules::load(package);
+    let rules = rules.as_ref().as_ref()?;
+    let remain = remaining_open_days(rules.duration, from, game_day_key(now), Some(start), |ts| {
+        force_open_at(&rules.force_open, ts)
+    });
+    Some((remain, remain > 0 && !force_open_at(&rules.force_open, now)))
 }
 
 fn refresh_full_open(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
@@ -553,6 +573,7 @@ pub(crate) fn on_resource_stage_clear(
         json!({ "today": today, "remain": rules.duration }),
     )?;
     ext_set_i64(state, FULL_OPEN_DAY, game_day_key(now))?;
+    ext_set_i64(state, FULL_OPEN_GRANTED_AT, now)?;
     Ok(())
 }
 
@@ -597,6 +618,13 @@ pub(crate) fn resource_zone_available(
     {
         return true;
     }
+    if now < START_TS && state
+        .get_i64(&["openServer", "fullOpen", "startTs"])
+        .and_then(|start| legacy_resource_progress(package, start, now))
+        .is_some_and(|(_, today)| today)
+    {
+        return true;
+    }
     if state.get_i64(FULL_OPEN_REMAIN) != Some(0)
         && rules.as_ref().as_ref().is_some_and(|rules| {
             rules.eligible(state, now)
@@ -611,18 +639,7 @@ pub(crate) fn resource_zone_available(
     {
         return true;
     }
-    if crate::backflow::resource_open(state, package, now) {
-        return true;
-    }
-    ["openServer", "playerReturn"].iter().any(|system| {
-        state
-            .get(&[system, "fullOpen", "today"])
-            .as_ref()
-            .is_some_and(|today| super::slot_value(today) == 1)
-            && state
-                .get_i64(&["status", "lastRefreshTs"])
-                .is_some_and(|last| last > 0 && game_day_key(last) == day)
-    })
+    crate::backflow::resource_open(state, package, now)
 }
 
 fn refresh(state: &mut PlayerState, package: &Package, now: i64, data: Record<'_>) -> RuleResult {
@@ -678,19 +695,11 @@ pub(crate) fn grant(
     now: i64,
     rewards: Vec<RewardBundle>,
 ) -> RuleResult<GrantOutcome> {
-    let mut contents = Vec::new();
-    for reward in rewards {
-        RuleError::internal_if(
-            reward.id.is_empty() || reward.count <= 0,
-            "新人欢迎奖励配置无效",
-        )?;
-        if reward.item_type == "ITEM_PACK" {
-            contents.extend(reward.unpack(package)?);
-        } else {
-            contents.push(reward);
-        }
-    }
-    let result = super::Welcome::New.grant(state, package, now, contents)?;
+    RuleError::internal_if(
+        rewards.iter().any(|reward| reward.id.is_empty() || reward.count <= 0),
+        "新人欢迎奖励配置无效",
+    )?;
+    let result = super::Welcome::New.grant(state, package, now, rewards)?;
     RuleError::internal_if(result.reward_items.is_empty(), "新人欢迎奖励未发放")?;
     Ok(result)
 }

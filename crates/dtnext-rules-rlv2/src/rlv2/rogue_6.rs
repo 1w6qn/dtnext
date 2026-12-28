@@ -70,7 +70,6 @@ pub(in crate::rlv2) mod battle_finish {
             }
             Ok(v)
         }
-        fn counts_attempt(&self) -> bool { false }
         fn after_attempt(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution) -> RuleResult<bool> {
             let b = p.battle;
             let report = b.outcome;
@@ -107,18 +106,13 @@ pub(in crate::rlv2) mod battle_finish {
         fn after_verdict(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, perfect: bool) -> RuleResult {
             let b = p.battle;
             apply_vehicle_and_shop(p, r, perfect)?;
-            p.deployment_stats(|_, _, _| {});
-            if r.victory {
-                run_counter_add(p.state, &["wonStages", b.stage], 1);
-                if b.kind == 134_217_728 { run_counter_add(p.state, &["visitedNodeTypes", "BATTLE_SAVAGE"], 1); }
+            if r.victory && b.kind == 134_217_728 {
+                run_counter_add(p.state, &["visitedNodeTypes", "BATTLE_SAVAGE"], 1);
             }
             if let Some(facts) = b.outcome.rogue_6().filter(|_| b.outcome.played_out()) {
                 p.pushes.extend(story::after_battle(p.state, p.pkg, p.player, b.stage, r.verdict.island, r.victory, &facts.ending, b.now)?);
             }
-            if r.victory {
-                if !matches!(b.stage, "ro6_b_5" | "ro6_b_5_b") { b.record_battle_type(p.state); }
-                p.record_training_victory()?;
-            }
+            if r.victory { p.record_training_victory()?; }
             apply_relic_layers(p, r, perfect)?;
             if b.hunt {
                 p.pushes.extend(mechanics::finish_hunt(p.state, p.pkg, p.player, r.victory, b.now)?);
@@ -208,11 +202,6 @@ pub(in crate::rlv2) mod battle_finish {
             let mut bonuses = experience::paid(p.state, p.pkg, &p.current, b.theme);
             bonuses.extend(relics::reward_bonus(p.pkg, &p.current, "rogue_6_exp"));
             Ok(Experience { base: p.result.verdict.base_award.map(|(exp, _)| exp), bonuses })
-        }
-        fn record_gain(&self, p: &mut RewardPhase<'_, '_, '_>, property: &Value, earn: &Value) -> RuleResult {
-            track_level_ups(p.state, property, p.before_level);
-            run_counter_add(p.state, &["hopeGained"], earn["populationMax"].i64_or_zero());
-            relic_archive::record_max(p.state, "maxCapacity", property["capacity"].i64_or_zero())
         }
         fn apply_gain(&self, p: &mut RewardPhase<'_, '_, '_>, property: &mut Value, earn: &mut Value) -> RuleResult {
             if (p.result.victory || p.result.verdict.special == Encounter::PerfectDuel || p.result.recovered > 0) && p.battle.outcome.played_out() {

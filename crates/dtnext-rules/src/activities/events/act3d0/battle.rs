@@ -1,5 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::RETRO_TABLE;
+use dtnext_rules_core::activity::retro;
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::{NativeDropGroups, StandardBattleStage};
 use super::{ORIGINAL, RERUN};
@@ -122,13 +122,8 @@ pub(crate) fn available(
             true
         }
         BattleEdition::Permanent => {
-            let start = package
-                .record(RETRO_TABLE, "StageValidInfo", stage_id)
-                .and_then(|row| row.i64("StartTs"));
-            start.is_some_and(|start| now >= start)
-                && state
-                    .get(&["retro", "block", PERMANENT, "open"])
-                    .is_some_and(|flag| flag.as_bool() == Some(true) || flag.as_i64() == Some(1))
+            retro::stage_archive(package, stage_id, now) == Some(PERMANENT)
+                && retro::block_open(state, PERMANENT)
         }
     }
 }
@@ -157,11 +152,6 @@ pub(crate) fn configure(
     }
     // 两期共用首通进度。展示条目没有数量，按本期道具重建一次，避免首通重复发放。
     stage.first_rewards.retain(|reward| !is_currency(&reward.id));
-    for reward in &mut stage.first_rewards {
-        if reward.count == 0 && matches!(reward.item_type.as_str(), "FURN" | "CHAR") {
-            reward.count = 1;
-        }
-    }
     let mut ticket_cost = 0;
     let mut first_coins = 0;
     let id = stage.stage_id.strip_prefix("a003_").unwrap_or(&stage.stage_id);
@@ -285,25 +275,12 @@ pub(crate) fn authored_repeat_drops(
     }
 }
 
-pub(crate) fn favor_boost(
+pub(crate) fn battle_favor(
     package: &Package,
     edition: BattleEdition,
     started_at: i64,
-    char_id: &str,
-) -> bool {
-    match edition {
-        BattleEdition::Original | BattleEdition::Rerun => edition.activity_id()
-            .and_then(|id| super::content::detail(package, id)).is_some_and(|detail| {
-            super::content::dict(detail, "FavorUpList").any(|(key, row)| {
-                key == char_id
-                    && row
-                        .i64("DisplayStartTime")
-                        .is_some_and(|start| started_at >= start)
-                    && row
-                        .i64("DisplayEndTime")
-                        .is_some_and(|end| started_at <= end)
-            })
-        }),
-        BattleEdition::Permanent => false,
-    }
+) -> RuleResult<Vec<&str>> {
+    let Some(id) = edition.activity_id() else { return Ok(Vec::new()) };
+    let detail = super::content::detail(package, id).or_internal("缺少火蓝之心活动配置")?;
+    crate::activities::shared::favor::roster(id, detail, started_at)
 }

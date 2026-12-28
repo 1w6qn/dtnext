@@ -51,23 +51,21 @@ impl Projection<'_> {
         room: &str,
         slot: &str,
     ) -> Option<(RoomStaff<'_>, Option<TrainingTarget>)> {
-        let members = self
+        let info = self
             .slots
             .iter()
-            .find(|info| info.slot_id == slot && info.room_type == room)
-            .map(|info| info.members.as_slice())
-            .unwrap_or(&[]);
+            .find(|info| info.slot_id == slot && info.room_type == room);
+        let members = info.map(|info| info.members.as_slice()).unwrap_or(&[]);
         let elapsed_training = self.elapsed && room == "TRAINING";
         let reset_production = matches!(room, "MANUFACTURE" | "TRADING" | "POWER")
             && crate::trading::PRODUCTION_IDLE.enabled(state);
-        if members.is_empty() && !elapsed_training && !reset_production {
+        let reset_hire = self.hire_tired_work && room == "HIRE";
+        if members.is_empty() && !elapsed_training && !reset_production && !reset_hire {
             return None;
         }
 
         let assistant = if elapsed_training {
-            state
-                .get_i64(&["building", "roomSlots", slot, "level"])
-                .filter(|level| *level > 0)?;
+            info?;
             training_assistant(state, slot, members).filter(|inst| {
                 self.active.contains_key(inst)
                     && read_building_ap(state, &inst.to_string()).unwrap_or(1.0) > 0.0
@@ -129,9 +127,6 @@ impl Projection<'_> {
             None
         };
         let formula_type = formula.as_ref().and_then(|row| row.str("BuffType"));
-        let formula_work_seconds = formula
-            .filter(|_| self.elapsed)
-            .and_then(|row| row.i64("CostPoint"));
         let (trade_order_limit, trade_stock, trade_stock_limit) = trade_limits(state, room, slot);
         let labor_capacity = state.get_i64_or_zero(&["building", "status", "labor", "maxValue"]);
         let warmup_secs = staff
@@ -151,7 +146,6 @@ impl Projection<'_> {
             &staff,
             training_target,
             formula_type,
-            formula_work_seconds,
             labor_capacity,
         );
         let central_bonus = self.central_bonus(room, slot, context.formula_type);
@@ -194,7 +188,6 @@ impl Projection<'_> {
         staff: &'a RoomStaff<'a>,
         training_target: Option<TrainingTarget>,
         formula_type: Option<&'a str>,
-        formula_work_seconds: Option<i64>,
         labor_capacity: i64,
     ) -> RoomMemberContext<'a> {
         RoomMemberContext {
@@ -213,7 +206,6 @@ impl Projection<'_> {
             manufacture_partner_presence: self.manufacture_partner_presence,
             meeting_level_sum: self.meeting_level_sum,
             training_room_level: self.training_room_level,
-            formula_work_seconds,
             formula_type_count: self.formula_type_count,
             formula_type,
             labor_capacity,

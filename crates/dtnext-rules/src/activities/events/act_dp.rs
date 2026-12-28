@@ -8,7 +8,7 @@ use dtnext_rules_core::stage::{StandardBattleStage, stage_conditions_satisfied};
 use crate::activities::shared::stages::resolve_stage_at;
 use crate::combat::stage_progress;
 use crate::activities::shared::battle::{BattleSlot, Report};
-use crate::reward_claim::{claimed_values, Medals, Selection};
+use crate::reward_claim::{claimed, Medals, Selection};
 use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
@@ -163,9 +163,7 @@ fn formation_size(
         RuleError::reject_if(assist.is_some(), "固定编队关卡不可使用助战")?;
         return Ok(0);
     }
-    let size = super::squad_size(state, package, squad, assist, [
-        "逐影编队包含未拥有的干员", "逐影编队包含重复干员", "逐影编队干员形态未解锁",
-    ])?;
+    let size = super::squad_size(state, package, squad, assist)?;
     let minimum = config.require_i64("FormationLeastNum")?;
     let maximum = config.require_i64("FormationMostNum")?;
     RuleError::reject_if(!(minimum..=maximum).contains(&(size as i64)), "逐影编队人数不符")?;
@@ -430,7 +428,7 @@ pub fn claim(
     }
     let reached = selection.ordered(available, "逐影之礼奖励尚未达成")?;
     let path = ["activity", TYPE, id, "milestone", "got"];
-    let got = claimed_values(state, &path);
+    let got = claimed(state, &path)?;
     reached.prepare(&got, |_, reward| {
         let reward = reward.or_internal("逐影之礼缺少奖励配置")?;
         let bundle = RewardBundle::from_record(package, reward)?;

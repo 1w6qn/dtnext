@@ -2046,6 +2046,21 @@
             }
         }
     },
+    "serverRules": {
+        "classicMissions": {
+            "unlockTime": 1611043200,
+            "runes": [
+                ["char_atk_1", "global_forbidloc_1", "global_lifepoint_1"],
+                ["enemy_hp_1", "global_costrecovery_1", "global_squadnum_1"],
+                ["enemy_bigbomdrock_2", "global_forbidloc_2"],
+                ["char_hp_2", "global_costrecovery_2"],
+                ["enemy_mdgint_bmod_3", "enemy_hp_2", "trap_change_1"],
+                ["enemy_atk_2", "char_atk_2", "global_costrecovery_2"],
+                ["global_squadnum_1", "global_forbidloc_2", "char_atk_3"],
+                ["enemy_bigbomdrock_3", "enemy_mdgint_amod_3"]
+            ]
+        }
+    },
     "playerDataDelta": {
         "modified": {
             "crisis": {

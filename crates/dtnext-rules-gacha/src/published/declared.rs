@@ -61,9 +61,8 @@ impl HistoricalRules {
         if five.len() != 3 || six.iter().any(|id| id.is_empty()) {
             return None;
         }
-        // 中坚 UP 名单来自原生配置，两档各占本星级出率的一半，五星条目排在六星之前。
-        projection.rate_up(FIVE_STAR, &five, 0.5);
         projection.rate_up(SIX_STAR, &six, 0.5);
+        projection.rate_up(FIVE_STAR, &five, 0.5);
         if pool.rule_type == "CLASSIC_DOUBLE" {
             projection.rule.kind = Kind::Double;
         }

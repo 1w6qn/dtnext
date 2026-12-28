@@ -6,7 +6,7 @@ pub use dtnext_rules_core::character::{
 use dtnext_rules_core::character::{
     built_in_skin_allowed, char_key, char_object, char_row, character_rarity, ProfileRow,
     initial_template_profile, template_unlocked, cost_items, costs_affordable, pay_costs,
-    set_char_value, AMIYA, GAME_DATA_TABLE,
+    set_char_value, GAME_DATA_TABLE,
 };
 use dtnext_data::record::strings;
 use dtnext_rules_core::tables::{FULL_POTENTIAL_CONTAINER, ITEM_TABLE};
@@ -103,7 +103,7 @@ pub fn set_default_skill(
     };
     if default_skill_index != -1
         && profile.skills().is_none_or(|skills| {
-            skills.get(default_skill_index as usize).and_then(|s| s.field_i64("unlock")) != Some(1)
+            !skills.get(default_skill_index as usize).is_some_and(dtnext_rules_core::character::skill_unlocked)
         })
     {
         return Ok(CharOutcome::empty(char_inst_id));
@@ -215,6 +215,17 @@ pub(crate) fn eligible_template_notices<'a>(state: &mut PlayerState, package: &'
     result
 }
 
+// 升变后基础职业也只存放在 tmpl[charId]，根节点保留客户端的空值。
+pub(crate) fn template_root_fields() -> [(&'static str, Value); 5] {
+    [
+        ("skin", Value::Null),
+        ("defaultSkillIndex", json!(-1)),
+        ("skills", json!([])),
+        ("currentEquip", Value::Null),
+        ("equip", json!({})),
+    ]
+}
+
 // 专精进行中或待领取时不能换职业，否则训练目标会随 currentTmpl 改变。
 pub fn change_char_template(
     state: &mut PlayerState,
@@ -250,29 +261,23 @@ pub fn change_char_template(
         None | Some(Value::Null) => Map::new(),
         _ => return Err(RuleError::internal("干员职业模板记录损坏")),
     };
+    if target == char_id && tmpls.is_empty() {
+        return Ok(CharOutcome { changed: false, result: 1, char_inst_id });
+    }
     for id in [char_id.as_str(), target] {
         if let Some(existing) = tmpls.get(id) {
             RuleError::internal_if(!existing.is_object(), "干员职业模板节点损坏")?;
         } else {
-            let Some(mut entry) = initial_template_profile(package, &char, &char_id, id) else {
+            let Some(entry) = initial_template_profile(package, &char, &char_id, id) else {
                 return Err(RuleError::internal(format!("缺少职业初始化数据: {id}")));
             };
-            if char_id == AMIYA && id == char_id.as_str() {
-                // 初始化保留旧本体的装备进度，但不能沿用精二前的基础模组占位状态。
-                let infos = crate::equip::catalog::char_equips(package, &char_id);
-                let evolve = char.field_i64("evolvePhase").unwrap_or(0);
-                let equips = entry.get_mut("equip").and_then(Value::as_object_mut)
-                    .or_internal("初始职业缺少模组表")?;
-                if let Some(selected) = crate::char_growth::reconcile_caster_equips(
-                    equips, char.field_str("currentEquip"), evolve, &infos,
-                ) {
-                    entry.insert("currentEquip".into(), selected.into());
-                }
-            }
             tmpls.insert(id.to_string(), Value::Object(entry));
         }
     }
     let mut changed = set_char_value(state, char_inst_id, "tmpl", Value::Object(tmpls))?;
+    for (field, value) in template_root_fields() {
+        changed |= set_char_value(state, char_inst_id, field, value)?;
+    }
     changed |= set_char_value(
         state,
         char_inst_id,
@@ -373,6 +378,14 @@ pub fn boost_potential(
         .record(ITEM_TABLE, FULL_POTENTIAL_CONTAINER, &char_id)
         .filter(|entry| entry.i64("Ts").is_some_and(|start| start <= now))
         .and_then(|entry| entry.str("ItemId"));
+    // 干员信物合并显示，优先消耗中坚信物。职业通用信物仍按玩家选择扣除。
+    let item_id = if record.nonempty_str("PotentialItemId") == Some(item_id) {
+        record.nonempty_str("ClassicPotentialItemId")
+            .filter(|id| state.inventory_count(id) > 0)
+            .unwrap_or(item_id)
+    } else {
+        item_id
+    };
     let item_type = dtnext_rules_core::item::item_type_name(package, item_id);
     let full_voucher = item_type.as_deref() == Some(FULL_POTENTIAL_VOUCHER);
     let mut count = 1;

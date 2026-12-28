@@ -1,4 +1,5 @@
 use super::Args;
+use anyhow::Context;
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -56,16 +57,19 @@ pub(super) struct PhaseRequests {
 }
 
 impl PhaseRequests {
-    pub(super) fn new(args: &Args, start: Instant, seconds: u64) -> (Self, Option<u64>) {
-        let scheduled = (args.rate > 0).then(|| {
-            let count = seconds.saturating_mul(args.rate);
-            if args.requests == 0 {
-                count
-            } else {
-                count.min(args.requests)
-            }
-        });
-        let deadline = start + Duration::from_secs(seconds);
+    pub(super) fn new(
+        args: &Args,
+        start: Instant,
+        seconds: u64,
+    ) -> anyhow::Result<(Self, Option<u64>)> {
+        let deadline = start
+            .checked_add(Duration::from_secs(seconds))
+            .context("压测时长超出时钟范围")?;
+        let scheduled = match (args.rate, args.requests) {
+            (0, _) => None,
+            (rate, 0) => Some(seconds.checked_mul(rate).context("计划请求数超出范围")?),
+            (rate, limit) => Some(seconds.saturating_mul(rate).min(limit)),
+        };
         let requests = Self {
             deadline,
             limit: args.requests,
@@ -82,7 +86,7 @@ impl PhaseRequests {
             }),
         };
 
-        (requests, scheduled)
+        Ok((requests, scheduled))
     }
     pub(super) async fn next(&self) -> Option<(u64, Instant)> {
         if let Some(pacer) = &self.pacer {

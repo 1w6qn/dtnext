@@ -296,7 +296,6 @@ pub mod stages {
     use std::collections::BTreeMap;
 
     use dtnext_data::Package;
-    use dtnext_rules_core::tables::RETRO_TABLE;
     use dtnext_state::PlayerState;
 
     use crate::activities::shared::{
@@ -307,12 +306,7 @@ pub mod stages {
     use super::super::content::ACTIVITY_TYPE;
 
     #[derive(Default)]
-    struct StageWindows(BTreeMap<String, ZoneWindows>);
-
-    struct ZoneWindows {
-        source_edition: String,
-        variants: Vec<Window>,
-    }
+    struct StageWindows(BTreeMap<String, Vec<Window>>);
 
     struct Window {
         id: String,
@@ -363,29 +357,11 @@ pub mod stages {
                             (from <= through).then_some(Window { id, from, through })
                         })
                         .collect();
-                    result.insert((*zone).to_owned(), ZoneWindows {
-                        source_edition: source.id.to_owned(),
-                        variants,
-                    });
+                    result.insert((*zone).to_owned(), variants);
                 }
             }
             Self(result)
         }
-    }
-
-    fn linked_archive<'a>(
-        package: &'a Package,
-        stage: &str,
-        source_edition: &str,
-        now: i64,
-    ) -> Option<&'a str> {
-        let archived_zone = package.retro_stage(stage)?.str("ZoneId")?;
-        let id = package.str(RETRO_TABLE, "ZoneToRetro", archived_zone)?;
-        let record = package.retro_activity(id)?;
-        let editions = record.list("LinkedActId")?;
-        (record.i64("StartTime").is_some_and(|ts| ts > 0 && ts <= now)
-            && (0..editions.len()).any(|i| editions.str(i) == Some(source_edition)))
-            .then_some(id)
     }
 
     enum StageAccess<'a> {
@@ -398,13 +374,13 @@ pub mod stages {
         let zone = package.stage(stage)?.str("ZoneId")?;
         let index = package.cached_projection(|| StageWindows::compile(package));
         let source = index.0.get(zone)?;
-        if let Some(active) = source.variants.iter()
+        if let Some(active) = source.iter()
             .filter(|period| (period.from..=period.through).contains(&now))
             .max_by_key(|period| period.from)
         {
             return Some(StageAccess::Event(active.id.clone()));
         }
-        Some(linked_archive(package, stage, &source.source_edition, now)
+        Some(dtnext_rules_core::activity::retro::stage_archive(package, stage, now)
             .map_or(StageAccess::Closed, StageAccess::Archive))
     }
 
@@ -419,10 +395,6 @@ pub mod stages {
         }
     }
 
-    pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-        matches!(stage_access(package, stage, now), Some(StageAccess::Archive(_)))
-    }
-
     pub(crate) fn player_stage_open(
         state: &mut PlayerState,
         package: &Package,
@@ -431,8 +403,7 @@ pub mod stages {
     ) -> bool {
         match stage_access(package, stage, now) {
             None | Some(StageAccess::Event(_)) => true,
-            Some(StageAccess::Archive(retro)) => state.get(&["retro", "block", retro, "open"])
-                .is_some_and(|open| open.as_bool() == Some(true) || open.as_i64() == Some(1)),
+            Some(StageAccess::Archive(id)) => dtnext_rules_core::activity::retro::block_open(state, id),
             Some(StageAccess::Closed) => false,
         }
     }

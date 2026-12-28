@@ -163,13 +163,6 @@ impl PlayerWorker {
         }
     }
 
-    /// Prepare a client-only view; the original candidate still goes to WAL.
-    pub(super) fn own_medal_boards_wire_view(&mut self) -> Option<PlayerState> {
-        let list = dtnext_rules::social_profile::own_medal_boards_for_wire(&mut self.player)?;
-        let mut view = self.player.fork();
-        view.set_value(&["social", "medalBoardList"], list).ok()?.then_some(view)
-    }
-
     pub(super) fn delta_reply(&mut self, encode: impl FnOnce(&[u8]) -> Vec<u8>) -> crate::ShardReply {
         crate::ShardReply::plain(encode(self.take_delta_part().as_bytes()))
     }

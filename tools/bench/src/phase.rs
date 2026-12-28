@@ -28,7 +28,7 @@ pub(super) async fn run_phase(
     let start = Instant::now();
 
     let timeout = Duration::from_millis(args.timeout_ms);
-    let (requests, scheduled) = PhaseRequests::new(args, start, seconds);
+    let (requests, scheduled) = PhaseRequests::new(args, start, seconds)?;
     let requests = Arc::new(requests);
 
     let mut tasks = Vec::with_capacity(args.connections);
@@ -75,7 +75,11 @@ pub(super) async fn run_phase(
     for task in tasks {
         task.await?;
     }
-    let elapsed_seconds = start.elapsed().as_secs_f64().max(0.001);
+    let elapsed_seconds = start.elapsed().as_secs_f64();
+    anyhow::ensure!(
+        elapsed_seconds > 0.0,
+        "测量时间低于时钟分辨率，无法计算吞吐量"
+    );
 
     Ok(metrics.summarize(&ops, &schedule, scheduled, elapsed_seconds))
 }

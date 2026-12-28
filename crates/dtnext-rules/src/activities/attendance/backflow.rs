@@ -1,6 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::main_entry_cleared;
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
+use dtnext_rules_core::tables::SANDBOX_TABLE;
 use dtnext_rules_core::backflow::{
     build_missions, finish, group, is_true, open_server::{lookup, OPEN_SERVER_TABLE},
     owned_current, refresh,
@@ -8,7 +9,7 @@ use dtnext_rules_core::backflow::{
     MISSION_CLAIMABLE, MISSION_CLAIMED, OPEN, SEEN,
 };
 pub(crate) use dtnext_rules_core::backflow::{
-    advance, campaign_open, owns_period, resource_open, Progress,
+    advance, campaign_open, resource_open, Progress,
 };
 pub use dtnext_rules_core::backflow::{needs_status_refresh, projects_campaign};
 pub use dtnext_rules_core::reward::GrantOutcome;
@@ -24,6 +25,7 @@ const MIN_OFFLINE: i64 = 30 * DAY;
 const UPGRADE: i64 = 1_773_115_200; // 2026-03-10 12:00 CST
 
 const SESSION_RETURN: &[&str] = &["backflow", "sessionReturn"];
+const NEWS_TYPE: &str = "enum__Torappu_ReturnNewsType";
 
 pub fn news_shop_preview(
     package: Option<&Package>,
@@ -41,9 +43,8 @@ pub fn news_shop_preview(
     ) else {
         return Value::Object(preview);
     };
-    const SANDBOX_NEWS: i64 = 3; // Torappu.ReturnNewsType.SANDBOX
     for entry in (0..news.len()).filter_map(|index| news.table(index)?.table("Value")) {
-        if entry.i64("JumpType") != Some(SANDBOX_NEWS) {
+        if entry.enum_name("JumpType", NEWS_TYPE) != Some("SANDBOX") {
             continue;
         }
         let id = some_or!(entry.nonempty_str("JumpPlace"), continue);
@@ -57,7 +58,22 @@ pub fn news_shop_preview(
     Value::Object(preview)
 }
 
-fn select_group(data: Record<'_>, offline: i64) -> Option<Record<'_>> {
+fn news_available(pkg: &Package, row: Record<'_>, now: i64) -> bool {
+    let Some(place) = row.nonempty_str("JumpPlace") else { return false };
+    let start = match row.enum_name("JumpType", NEWS_TYPE) {
+        Some("MAIN_SS") => pkg.zone_valid_info(place).and_then(|zone| zone.i64("StartTs")),
+        Some("ROGUE") => pkg.rogue_topic(place).and_then(|topic| topic.i64("StartTime")),
+        Some("SANDBOX") => pkg.root(SANDBOX_TABLE)
+            .and_then(|table| table.dict_record("BasicInfo", place))
+            .and_then(|topic| topic.i64("TopicStartTime")),
+        _ => None,
+    };
+    start.is_some_and(|start| start <= now)
+}
+
+fn select_group<'a>(
+    pkg: &Package, data: Record<'a>, offline: i64, now: i64,
+) -> Option<Record<'a>> {
     let tier = if offline >= 180 * DAY {
         180
     } else if offline >= 60 * DAY {
@@ -76,6 +92,11 @@ fn select_group(data: Record<'_>, offline: i64) -> Option<Record<'_>> {
                 .or_else(|| id.strip_prefix("return_"))?;
             let edition: u32 = tail.strip_prefix(&prefix)?.parse().ok()?;
             Some((edition, id, entry))
+        })
+        .filter(|(_, _, entry)| {
+            dtnext_data::record::strings(entry.list("NewsGroupId")).all(|id| {
+                lookup(data, "NewsDataMap", id).is_some_and(|row| news_available(pkg, row, now))
+            })
         })
         .max_by_key(|(edition, id, _)| (*edition, *id))
         .map(|(_, _, entry)| entry)
@@ -122,6 +143,7 @@ fn initialize(
         .i64("TaskDays").filter(|d| (1..=90).contains(d)).or_internal("回归任务期限无效")?;
     let start = latest_game_day_start(now);
     let end = start + duration * DAY;
+    let pack_sale_end = start + 14 * DAY;
     let resource_days = cfg.require_i64("AllOpenDays")?.clamp(0, 90);
     let campaign_days = cfg.require_i64("CampAllOpenDays")?.clamp(0, 90);
     let price_slots = MILESTONE.rule
@@ -133,7 +155,7 @@ fn initialize(
         json!({
             "hasBought":false, "groupId":id, "loginRecord":0, "recvStage":0,
             "checkinFinTs":start + row.require_i64("GetTime")?.clamp(0,90) * DAY,
-            "gpSaleEndAt":start + 14 * DAY
+            "gpSaleEndAt":pack_sale_end
         })
     } else {
         json!({"hasBought":false,"groupId":"","loginRecord":0,"recvStage":0,"checkinFinTs":0,"gpSaleEndAt":0})
@@ -145,7 +167,7 @@ fn initialize(
     if let Some(list) = cfg.list("GiftPackageIdList") {
         for i in 0..list.len() {
             if let Some(id) = list.str(i).filter(|id| !id.is_empty()) {
-                packs.insert(id.into(), json!({"boughtCount":0, "saleEndAt":end}));
+                packs.insert(id.into(), json!({"boughtCount":0, "saleEndAt":pack_sale_end}));
             }
         }
     }
@@ -207,13 +229,13 @@ pub fn refresh_online(state: &mut PlayerState, pkg: &Package, now: i64, login: b
     let offer = eligible
         .then(|| {
             let data = table(pkg)?;
-            Some((data, select_group(data, offline)?))
+            Some((data, select_group(pkg, data, offline, now)?))
         })
         .flatten();
 
     if let (true, Some((data, cfg))) = (login, offer) {
         initialize(state, pkg, data, cfg, now, last_online)?;
-    } else if current.is_some() {
+    } else {
         refresh(state, pkg, now)?;
     }
     if !login && offer.is_some() {

@@ -2,7 +2,6 @@ use crate::battle::activity::{DropRound, Drops};
 pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::credit_shop_coin;
-use crate::activities::shared::sidestory::{self, Archive};
 use dtnext_rules_core::stage::StandardBattleStage;
 
 pub(crate) use super::content::edition;
@@ -22,16 +21,8 @@ pub(crate) const FAVOR: [&str; 4] = [
 ];
 
 crate::activities::shared::sidestory::story_stages! {
-    "act27side_", [RERUN, ORIGINAL], Archive::ListedStage(RETRO);
+    "act27side_", RETRO;
     active: |pkg, now| edition(pkg, now, false),
-    entered: |_| true,
-    allowed: |state, _, archived| {
-        if archived {
-            sidestory::archive_unlocked(state, RETRO)
-        } else {
-            entered(state)
-        }
-    },
 }
 
 pub(crate) fn apply_original_challenge(
@@ -105,6 +96,7 @@ pub(crate) mod mission_rules {
     pub(crate) struct Act27sideBattle<'a> {
         pub stage: &'a str,
         pub rank: i64,
+        pub runs: i64,
         pub enemy_stats: &'a Value,
         pub extra_info: &'a Value,
     }
@@ -137,8 +129,8 @@ pub(crate) mod mission_rules {
             });
             saved.max(i64::from(reached))
         } else {
-            let clear = battle.map(|battle| (battle.stage, battle.rank));
-            some_or!(EditionClears::CountAll.progress(state, meta, saved, clear), return Ok(false))
+            let clear = battle.map(|battle| (battle.stage, battle.rank, battle.runs));
+            some_or!(edition_progress(state, meta, saved, clear), return Ok(false))
         };
         set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)
     }

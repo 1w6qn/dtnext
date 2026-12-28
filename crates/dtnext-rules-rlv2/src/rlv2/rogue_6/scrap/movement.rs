@@ -4,10 +4,10 @@ use dtnext_rules_core::prelude::*;
 
 use super::{
     add_value, broke, effective_buffs, gain, has_relic_buff, inventory, inventory_mut, kind,
-    module_definition, move_definition, positive_valuation, remove, scrap_mut, vehicle_change,
+    module_definition, move_definition, positive_valuation, remove, scrap_mut, vehicle_change, THEME,
 };
 use crate::rlv2::{
-    add_property_i64, event_kind, rng_below, rogue_6::reward_pools, run_counter_add, shop,
+    add_property_i64, event_kind, rng_below, rogue_6::reward_pools, run_counter_add, shop, RunRewards,
     SeededRng,
 };
 
@@ -48,7 +48,8 @@ pub(in crate::rlv2) fn movement_effects(
         node_kind,
         pushes: Vec::new(),
     };
-    movement.revalue_goods(distance, reveals)?;
+    super::on_nodes_revealed(movement.current, reveals)?;
+    movement.revalue_goods(distance)?;
     if shop::is_rogue_6_merchant(node_kind) {
         movement.grant_shop_rewards()?;
     }
@@ -69,7 +70,7 @@ fn valuation_trade(data: &Record<'_>) -> Option<(i64, i64)> {
 }
 
 impl Movement<'_> {
-    fn revalue_goods(&mut self, distance: i64, reveals: i64) -> RuleResult {
+    fn revalue_goods(&mut self, distance: i64) -> RuleResult {
         let trade = valuation_trade(&self.data);
         let node_kind = self.node_kind;
         let trace_len = self
@@ -86,8 +87,8 @@ impl Movement<'_> {
         };
         for item in items.values_mut() {
             let delta = match item.field_str("id") {
-                Some("rogue_6_scrap_G_03") => reveals,
-                Some("rogue_6_scrap_G_05") if distance > 0 => rng_below(&mut rng, 15) as i64 - 6,
+                // PRTS《引擎配件目录》给出两种变动值，未列权重，沿用等权抽取。
+                Some("rogue_6_scrap_G_05") if distance > 0 => [-6, 8][rng_below(&mut rng, 2)],
                 Some("rogue_6_scrap_G_10") if distance > 0 => -2,
                 Some("rogue_6_scrap_G_14") if distance > 0 => {
                     let Some((cost, gain)) = trade else { continue };
@@ -141,18 +142,16 @@ impl Movement<'_> {
         let used = active.field_i64("useCnt").unwrap_or(0);
         let count = def.require_i64("Count")?;
         RuleError::reject_if(used < 0 || used >= count, "加工品已耗尽")?;
-        match id.as_str() {
-            "rogue_6_scrap_M_09" => {
-                let max = self.player["property"]["population"]["max"].i64_or_zero();
-                self.player["property"]["population"]["max"] = json!(max.saturating_add(2));
-            }
-            "rogue_6_scrap_M_10" => add_property_i64(self.player, "gold", 4),
-            "rogue_6_scrap_M_12" => {
-                let remaining = self.current["module"]["gridZone"]["stepRemain"].i64_or_zero();
-                self.current["module"]["gridZone"]["stepRemain"] =
-                    json!(remaining.saturating_add(3));
-            }
-            _ => {}
+        let reward = match id.as_str() {
+            "rogue_6_scrap_M_09" => Some(("rogue_6_population", 2)),
+            "rogue_6_scrap_M_10" => Some(("rogue_6_gold", 4)),
+            "rogue_6_scrap_M_12" => Some(("rogue_6_ap", 3)),
+            _ => None,
+        };
+        if let Some((item, amount)) = reward {
+            let detail = self.pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
+            self.pushes.extend(RunRewards::new(self.pkg, THEME, &detail, self.now).from_effect()
+                .give(self.state, self.player, self.current, item, amount)?);
         }
         if used + 1 == count || has_relic_buff(self.pkg, self.current, "scrap_broken_on_use") {
             self.break_vehicle(inst, &id)?;

@@ -70,7 +70,7 @@ pub(in super::super) fn cook(ctx: &mut Context<'_>, req: &Value) -> Result<Value
     );
     let sub = ingredients(ctx, &req["sub"], "SUB", 2)?;
     main.sort_unstable();
-    let id = members(&ctx.data["foodData"])
+    let recipe_id = members(&ctx.data["foodData"])
         .find_map(|(id, food)| {
             values(&food["recipes"])
                 .any(|recipe| {
@@ -80,45 +80,29 @@ pub(in super::super) fn cook(ctx: &mut Context<'_>, req: &Value) -> Result<Value
                     recipe == main
                 })
                 .then_some(id.as_str())
-        })
-        .unwrap_or(string(&ctx.data["basicConst"], "failedCookFood")?);
+        });
+    let id = recipe_id.unwrap_or(string(&ctx.data["basicConst"], "failedCookFood")?);
     let mut costs = BTreeMap::new();
     // 客户端不把固定的第 0 槽（水）放进 main；每份成品独立消耗 1 份。
-    // 旧式 JSON 内容包没提供该字段时保留旧行为，不猜物品 ID。
-    let legacy_json = ctx
-        .package
-        .table("sandbox_perm_table")
-        .is_some_and(|table| table.json().is_some());
-    match ctx.data["basicConst"].get("specialMatWater") {
-        None if legacy_json => {}
-        water => {
-            let id = water
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-                .context("sandbox V2 cooking water is missing")?;
-            accumulate(&mut costs, id, count)?;
-        }
-    }
+    let water = string(&ctx.data["basicConst"], "specialMatWater")?;
+    accumulate(&mut costs, water, count)?;
     for material in main.into_iter().chain(sub.iter().copied()) {
         accumulate(&mut costs, material, count)?;
     }
     spend_items(ctx, &costs)?;
-    let new_book = !ctx.save["cook"]["book"][id].is_number();
+    let new_book = recipe_id.is_some() && !ctx.save["cook"]["book"][id].is_number();
     let instance = add_food(ctx, id, &sub, count)?;
-    let book = &mut ctx.save["cook"]["book"][id];
-    *book = json!(add_count(number(book), count)?);
+    if recipe_id.is_some() {
+        let book = &mut ctx.save["cook"]["book"][id];
+        *book = json!(add_count(number(book), count)?);
+    }
     super::super::world::record_craft(ctx, id, count);
     if !sub.is_empty() {
         super::achievement::record(ctx, "achieve_2_13", 1, 1);
     }
     super::achievement::add(ctx, "achieve_2_14", count, 30);
     let recipes = members(&ctx.save["cook"]["book"])
-        .filter(|(id, _)| {
-            id.rsplit('_')
-                .next()
-                .and_then(|suffix| suffix.parse::<i64>().ok())
-                .is_some_and(|index| index <= 43)
-        })
+        .filter(|(id, _)| values(&ctx.data["foodData"][id.as_str()]["recipes"]).next().is_some())
         .count() as i64;
     super::achievement::record(ctx, "achieve_2_15", recipes, 43);
     if ctx.data["foodData"][id]["duration"].as_i64() == Some(-1) {

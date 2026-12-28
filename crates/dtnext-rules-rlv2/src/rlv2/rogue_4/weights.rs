@@ -1,7 +1,16 @@
 use super::super::{rng_below, rogue_4_challenge, rogue_4_mechanics, Package, SeededRng, Value};
 use dtnext_rules_core::prelude::{RuleError, RuleOptionExt, RuleResult};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AlchemyPool {
+    Ordinary,
+    Advanced,
+    Rare,
+    Ssr,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -11,7 +20,9 @@ pub(in crate::rlv2) struct Observations {
     battle_groups: BTreeMap<String, Vec<((usize, bool, Vec<i64>), usize)>>,
     battle_fragments: Vec<(String, usize)>,
     battle_relics: BTreeMap<String, usize>,
-    alchemy_relics: BTreeMap<String, BTreeMap<String, usize>>,
+    // 原包的 PoolRarity 只标识配方档位。各档名单按 PRTS《想象实体图鉴》去伪存真标记映射到原包 ID。
+    alchemy_pools: BTreeMap<AlchemyPool, BTreeSet<String>>,
+    alchemy_relics: BTreeMap<AlchemyPool, BTreeMap<String, usize>>,
     eligible_prior: usize,
 }
 
@@ -22,6 +33,12 @@ fn data(pkg: &Package) -> RuleResult<&Observations> {
 pub(in crate::rlv2) fn decode_observations(row: &serde_json::Value) -> RuleResult<Observations> {
     let data: Observations = Observations::deserialize(row)
         .map_err(|e| RuleError::internal(format!("萨卡兹商店/掉落目录：{e}")))?;
+    for pool in [AlchemyPool::Ordinary, AlchemyPool::Advanced, AlchemyPool::Rare, AlchemyPool::Ssr] {
+        let members = data.alchemy_pools.get(&pool).filter(|ids| !ids.is_empty())
+            .or_internal("萨卡兹解读档位缺少候选名单")?;
+        let observed = data.alchemy_relics.get(&pool).or_internal("萨卡兹解读档位缺少观测记录")?;
+        RuleError::internal_if(observed.keys().any(|id| !members.contains(id)), "萨卡兹解读观测记录与档位不符")?;
+    }
     let valid = |weights: Vec<usize>| weights.into_iter().try_fold(0usize, usize::checked_add).is_some_and(|n| n > 0);
     RuleError::internal_if(data.eligible_prior == 0
         || !valid(data.shop_fragments.iter().map(|e| e.2).collect())
@@ -87,46 +104,35 @@ pub(in crate::rlv2) fn battle_relic_index(pkg: &Package, current: &Value, candid
         return Ok(rogue_4_challenge::choose_relic(pkg, current, candidates, rng));
     }
     let model = data(pkg)?;
-    relic_index(candidates, rng, Some(&model.battle_relics), model.eligible_prior)
+    relic_index(candidates, rng, &model.battle_relics, model.eligible_prior)
 }
 
-fn alchemy_observations<'a>(pkg: &'a Package, pool: &str, ssr: bool) -> RuleResult<&'a BTreeMap<String, usize>> {
-    let model = data(pkg)?;
-    let key = if ssr { "ssr" } else {
-        match pool {
-            "NORMAL" => "ordinary",
-            "RARE" | "SUPER_RARE" => "rare",
-            _ => return Err(RuleError::bad_request("本档解读缺少已观测收藏品")),
-        }
-    };
-    model.alchemy_relics.get(key).or_bad_request("本档解读缺少已观测收藏品")
+pub(super) fn alchemy_candidates<'a>(
+    pkg: &Package, candidates: &[&'a str], pool: AlchemyPool, count: usize,
+) -> RuleResult<Vec<&'a str>> {
+    let members = &data(pkg)?.alchemy_pools[&pool];
+    let available: Vec<_> = candidates.iter().copied().filter(|id| {
+        id.strip_prefix("rogue_4_relic_").is_some_and(|id| members.contains(id))
+    }).collect();
+    RuleError::reject_if(available.len() < count, "本档解读没有足够的合格收藏品；未扣除思绪")?;
+    Ok(available)
 }
 
-pub(in crate::rlv2) fn require_alchemy_relics(
-    pkg: &Package, current: &Value, candidates: &[&str], pool: &str, ssr: bool, count: usize,
-) -> RuleResult {
-    if current["game"]["mode"].as_str() != Some("CHALLENGE") {
-        let _ = alchemy_observations(pkg, pool, ssr)?;
-    }
-    RuleError::reject_if(candidates.len() < count, "本档解读没有足够的合格收藏品；未扣除思绪")
-}
-
-pub(in crate::rlv2) fn alchemy_relic_index(
-    pkg: &Package, current: &Value, candidates: &[&str], pool: &str, ssr: bool, rng: &mut SeededRng,
+pub(super) fn alchemy_relic_index(
+    pkg: &Package, current: &Value, candidates: &[&str], pool: AlchemyPool, rng: &mut SeededRng,
 ) -> RuleResult<usize> {
     if current["game"]["mode"].as_str() == Some("CHALLENGE") {
         return Ok(rogue_4_challenge::choose_relic(pkg, current, candidates, rng));
     }
-    let observed = alchemy_observations(pkg, pool, ssr)?;
-    let prior = data(pkg)?.eligible_prior;
-    relic_index(candidates, rng, Some(observed), prior)
+    let model = data(pkg)?;
+    relic_index(candidates, rng, &model.alchemy_relics[&pool], model.eligible_prior)
 }
 
 fn relic_index(
-    candidates: &[&str], rng: &mut SeededRng, observed: Option<&BTreeMap<String, usize>>, prior: usize,
+    candidates: &[&str], rng: &mut SeededRng, observed: &BTreeMap<String, usize>, prior: usize,
 ) -> RuleResult<usize> {
     pick(candidates.iter().enumerate().map(|(i, id)| {
-        let count = id.strip_prefix("rogue_4_relic_").and_then(|id| observed?.get(id)).copied().unwrap_or(0);
+        let count = id.strip_prefix("rogue_4_relic_").and_then(|id| observed.get(id)).copied().unwrap_or(0);
         (i, prior.saturating_add(count))
     }), rng).ok_or_else(|| RuleError::bad_request("本地萨卡兹藏品池没有可抽物品"))
 }
