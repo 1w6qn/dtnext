@@ -30,6 +30,59 @@ pub struct Release {
     pub dependencies: Dependencies,
 }
 
+impl Index {
+    pub fn release(&self, id: &str, requested: Option<&str>) -> Option<&Release> {
+        let mut releases = self.releases.iter().filter(|r| r.id == id);
+        match requested {
+            Some(exact) => releases.find(|r| r.version == exact),
+            None => releases.max_by_key(|r| version(&r.version)),
+        }
+    }
+}
+
+pub struct PackageVersion<'a> {
+    pub version: &'a str,
+    pub dependencies: &'a Dependencies,
+}
+
+pub type DependencyGraph<'a> = BTreeMap<&'a str, PackageVersion<'a>>;
+
+pub fn validate_graph(graph: &DependencyGraph<'_>) -> Result<()> {
+    fn visit<'a>(
+        id: &'a str,
+        graph: &DependencyGraph<'a>,
+        visiting: &mut BTreeSet<&'a str>,
+        complete: &mut BTreeSet<&'a str>,
+    ) -> Result<()> {
+        if complete.contains(id) {
+            return Ok(());
+        }
+        if !visiting.insert(id) {
+            return Err(format!("cyclic installed plugin dependency at {id}").into());
+        }
+        for (name, required) in graph[id].dependencies {
+            let node = graph
+                .get(name.as_str())
+                .ok_or_else(|| format!("{id} requires installed {name} {required}"))?;
+            if node.version != required.as_str() {
+                return Err(
+                    format!("{id} requires {name} {required}, found {}", node.version).into(),
+                );
+            }
+            visit(name, graph, visiting, complete)?;
+        }
+        visiting.remove(id);
+        complete.insert(id);
+        Ok(())
+    }
+
+    let (mut visiting, mut complete) = (BTreeSet::new(), BTreeSet::new());
+    for &id in graph.keys() {
+        visit(id, graph, &mut visiting, &mut complete)?;
+    }
+    Ok(())
+}
+
 pub fn local_id(id: &str) -> bool {
     id.len() > 6 && id.starts_with("local-") && id != "local-service" && signing::valid_id(id)
 }

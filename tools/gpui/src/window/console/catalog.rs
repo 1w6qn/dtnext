@@ -22,7 +22,7 @@ impl Catalog {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Console>) -> Self {
         let search = field("按名称、ID 或类型查询", w, cx);
         cx.subscribe_in(&search, w, |app, _, event: &InputEvent, w, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) && !app.busy {
+            if matches!(event, InputEvent::PressEnter { .. }) && !app.jobs.busy() {
                 app.search_catalog(w, cx);
             }
         })

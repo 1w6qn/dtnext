@@ -10,7 +10,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 
-use super::{DEFAULT_GAME_PORT, DEFAULT_MANAGE_PORT, Service, discover};
+use super::{DEFAULT_GAME_PORT, DEFAULT_MANAGE_PORT, Management, Service, discover};
 use crate::{
     backend,
     library::{self, Library, Slot},
@@ -229,8 +229,7 @@ impl Launch<'_> {
             slot: self.slot.to_owned(),
             release: self.release.to_owned(),
             log,
-            work: Some(work),
-            _import_parent: child.stdin.take().map(std::sync::Arc::new),
+            management: Some(Management::new(work, child.stdin.take())),
         };
         self.wait_until_ready(child, service)
     }

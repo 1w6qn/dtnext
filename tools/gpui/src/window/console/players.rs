@@ -376,7 +376,7 @@ impl Console {
             );
         }
         if v.uid().is_empty() {
-            let hint = if self.busy {
+            let hint = if self.jobs.busy() {
                 "正在读取玩家…"
             } else if v.query.read(cx).value().trim().is_empty() {
                 "暂无玩家存档。可以导入已有存档，或在游戏中创建角色后刷新。"

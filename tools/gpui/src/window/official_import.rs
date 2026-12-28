@@ -69,7 +69,7 @@ fn eligible(
 
 impl Desktop {
     pub(super) fn official_import(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.jobs.busy() {
             return;
         }
         let Some(release) = self
@@ -93,19 +93,22 @@ impl Desktop {
             Err(e) => return self.notice(e.to_string(), true, cx),
         };
         let release_id = release.id.clone();
-        self.dialog = None;
+        self.dialog.close();
+        let dialog = self.dialog.revision;
         self.run(
             "正在官服登录并只读同步…",
             move |repo| official::fetch(repo, &release, credentials),
             move |app, snapshot, w, cx| {
-                app.page = Page::Saves;
+                if app.dialog.revision != dialog {
+                    return;
+                }
                 let name = format!("官服导入-{}", snapshot.source.uid);
                 let name = cx.new(|c| {
                     InputState::new(w, c)
                         .placeholder("新本地存档名称")
                         .default_value(name.chars().take(32).collect::<String>())
                 });
-                app.dialog = Some(Dialog::OfficialImport(Draft {
+                app.dialog.show(Dialog::OfficialImport(Draft {
                     snapshot,
                     release_id,
                     name,
@@ -118,7 +121,7 @@ impl Desktop {
     }
 
     fn official_preview_new(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(Dialog::OfficialImport(draft)) = &self.dialog else {
+        let Some(Dialog::OfficialImport(draft)) = &self.dialog.current else {
             return;
         };
         let name = draft.name.read(cx).value().trim().to_owned();
@@ -129,7 +132,7 @@ impl Desktop {
     }
 
     fn official_preview_existing(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(Dialog::OfficialImport(draft)) = &self.dialog else {
+        let Some(Dialog::OfficialImport(draft)) = &self.dialog.current else {
             return;
         };
         let Some(service) = self.service.clone() else {
@@ -143,11 +146,11 @@ impl Desktop {
     }
 
     fn official_preview(&mut self, target: Destination, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(Dialog::OfficialImport(draft)) = &self.dialog else {
+        let Some(Dialog::OfficialImport(draft)) = &self.dialog.current else {
             return;
         };
         let snapshot = draft.snapshot.clone();
-        let identity = snapshot.data.clone();
+        let dialog = self.dialog.revision;
         let release_id = draft.release_id.clone();
         self.run(
             "正在计算真实存档差异…",
@@ -165,10 +168,10 @@ impl Desktop {
                 Ok(Preview { target, result })
             },
             move |app, result, _, _| {
-                if let Some(Dialog::OfficialImport(draft)) = &mut app.dialog {
-                    if Arc::ptr_eq(&draft.snapshot.data, &identity) {
-                        draft.preview = Some(result);
-                    }
+                if app.dialog.revision == dialog
+                    && let Some(Dialog::OfficialImport(draft)) = &mut app.dialog.current
+                {
+                    draft.preview = Some(result);
                 }
             },
             w,
@@ -177,7 +180,7 @@ impl Desktop {
     }
 
     fn confirm_official_import(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.jobs.busy() {
             return;
         }
         let Some(Dialog::OfficialImport(draft)) = self.dialog.take() else {
@@ -223,7 +226,6 @@ impl Desktop {
                 Ok((library::load(repo), message))
             },
             |app, (library, message), _, cx| {
-                app.page = Page::Saves;
                 app.finish_library_write(library, &message, cx);
                 app.refresh_service(cx);
             },
@@ -350,7 +352,7 @@ impl Desktop {
                         secondary("", "返回选择目标", p),
                         cx,
                         |app, _, _| {
-                            if let Some(Dialog::OfficialImport(draft)) = &mut app.dialog {
+                            if let Some(Dialog::OfficialImport(draft)) = &mut app.dialog.current {
                                 draft.preview = None;
                             }
                         },

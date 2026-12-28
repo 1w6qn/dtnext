@@ -205,16 +205,10 @@ pub(super) fn run(args: &Args) -> Result<Value> {
     ensure!(server.is_file(), "缺少 dtnext.exe，请先构建服务");
     let plan = check(args, &server)?;
     let game = client::game(args)?;
-    let install = args
-        .get("InstallStatePath")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            args.repo()
-                .join("tools/il2cpp/bridge/loader/install.state.json")
-        });
+    let install = client::install_path(args);
     let verify = || -> Result<()> {
         ensure!(
-            client::bridge_status_at(&install, &game) == "registered",
+            client::bridge_status_at(&install, &game) == client::BridgeStatus::Registered,
             "游戏目录和桥安装状态不匹配。"
         );
         ensure!(os::processes("Arknights").is_empty(), "请先正常退出游戏。");

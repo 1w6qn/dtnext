@@ -1,7 +1,9 @@
 mod art;
+mod client;
 mod console;
 mod controls;
 mod dialogs;
+mod jobs;
 mod logs;
 mod official_import;
 mod official_observation;
@@ -29,8 +31,10 @@ use crate::{
     native, path_text,
     service::{self, Backup, Service},
 };
+use client::{BridgeFiles, Client, Inspection, Plugins};
 use controls::*;
-use dialogs::Dialog;
+use dialogs::{Dialog, DialogSlot};
+use jobs::{Jobs, TaskWindow};
 
 fn resource_date(version: &str) -> String {
     let parts: Vec<_> = version.split('-').collect();
@@ -105,28 +109,6 @@ struct Preferences {
     custom: CustomColors,
 }
 
-#[derive(Clone, Copy)]
-enum BridgeFiles {
-    Missing,
-    MissingProxy,
-    Installable,
-    Unverified,
-    UpdateAvailable,
-    Current,
-}
-
-struct ClientComponents<'a> {
-    installed: bool,
-    files: BridgeFiles,
-    plugin_issue: Option<&'a str>,
-}
-
-impl ClientComponents<'_> {
-    fn can_edit_plugins(&self) -> bool {
-        self.installed && self.plugin_issue.is_none()
-    }
-}
-
 enum BackupView {
     Slots,
     Loading,
@@ -141,7 +123,7 @@ struct Desktop {
     prefs: Preferences,
     theme: Appearance,
     library: Library,
-    client: Value,
+    client: Client,
     service: Option<Service>,
     services: Vec<Service>,
     service_refresh: Option<Task<()>>,
@@ -150,38 +132,11 @@ struct Desktop {
     observation: official_observation::Observation,
     official: bool,
     history: bool,
-    dialog: Option<Dialog>,
-    busy: Option<&'static str>,
-    feedback: Option<(String, bool)>,
-    notice_seq: u64,
+    dialog: DialogSlot,
+    jobs: Jobs,
 }
 
 impl Desktop {
-    fn components(&self) -> ClientComponents<'_> {
-        let installed = self.client["bridgeStatus"] == "registered";
-        let artifact = &self.client["bridgeArtifact"];
-        let files = if artifact["bridgeReady"] != true {
-            BridgeFiles::Missing
-        } else if self.client["bridgeStatus"] == "clean" {
-            if artifact["proxyReady"] == true {
-                BridgeFiles::Installable
-            } else {
-                BridgeFiles::MissingProxy
-            }
-        } else if !installed {
-            BridgeFiles::Unverified
-        } else if artifact["updateAvailable"] == true {
-            BridgeFiles::UpdateAvailable
-        } else {
-            BridgeFiles::Current
-        };
-        ClientComponents {
-            installed,
-            files,
-            plugin_issue: self.client["pluginToolIssue"].as_str(),
-        }
-    }
-
     fn new(
         repo: PathBuf,
         theme: Appearance,
@@ -201,7 +156,7 @@ impl Desktop {
             theme,
             prefs,
             library: Library::default(),
-            client: Value::Null,
+            client: Client::default(),
             service: None,
             services: vec![],
             service_refresh: None,
@@ -210,10 +165,8 @@ impl Desktop {
             observation: Default::default(),
             official: false,
             history: false,
-            dialog: None,
-            busy: None,
-            feedback: None,
-            notice_seq: 0,
+            dialog: DialogSlot::default(),
+            jobs: Jobs::default(),
         };
         desktop.record("启动器", "启动器已就绪".into(), false);
         desktop.refresh(window, cx);
@@ -233,7 +186,7 @@ impl Desktop {
                         ticks += 1;
                         if ticks >= 8
                             && window.is_window_active()
-                            && app.busy.is_none()
+                            && !app.jobs.busy()
                             && matches!(app.page, Page::Home | Page::Server)
                         {
                             ticks = 0;
@@ -251,7 +204,7 @@ impl Desktop {
     }
 
     fn go(&mut self, page: Page, cx: &mut Context<Self>) {
-        self.dialog = None;
+        self.dialog.close();
         if page != Page::Saves {
             self.backups = BackupView::Slots;
         }
@@ -373,14 +326,10 @@ impl Render for Desktop {
                     .child(self.sidebar(narrow, cx))
                     .child(main),
             );
-        if let Some(dialog) = &self.dialog {
+        if let Some(dialog) = &self.dialog.current {
             root = root.child(self.modal(dialog, cx));
         }
-        let status = self
-            .busy
-            .map(|s| (s.to_owned(), false))
-            .or_else(|| self.feedback.clone());
-        if let Some((msg, error)) = status {
+        if let Some((msg, error)) = self.jobs.status() {
             let fg = if error { p.danger } else { p.accent };
             root = root.child(
                 row()
@@ -401,11 +350,11 @@ impl Render for Desktop {
                             .bg(p.panel)
                             .border_1()
                             .border_color(fg.opacity(0.55))
-                            .child(div().min_w_0().text_color(fg).child(msg))
-                            .when(self.busy.is_none(), |d| d.child(icon("x", 16., p.muted))),
+                            .child(div().min_w_0().text_color(fg).child(msg.to_owned()))
+                            .when(!self.jobs.busy(), |d| d.child(icon("x", 16., p.muted))),
                         cx,
                         |app, _, cx| {
-                            app.feedback = None;
+                            app.jobs.dismiss();
                             cx.notify();
                         },
                     )),

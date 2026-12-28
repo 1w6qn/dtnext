@@ -8,23 +8,36 @@ pub(super) enum Pick {
     Update,
 }
 
-pub(super) fn inspect(repo: &Path) -> Result<Value> {
-    let path = repo.join("run/native-gpui/game-directory.json");
-    let dir = if path.try_exists()? {
-        backend::read_json(&path, 16384)?["path"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned()
-    } else {
-        String::new()
-    };
-    job(repo, "client-inspect", &["-GameDir", &dir])
-}
-
 pub(super) fn save(repo: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     let dir = backend::subdirs(repo, &["run", "native-gpui"])?;
     ensure!(dir == repo.join("run/native-gpui"), "桌面配置目录被重定向");
     native::atomic(&dir.join(name), &serde_json::to_vec_pretty(value)?)
+}
+
+impl TaskWindow for Desktop {
+    fn jobs(&mut self) -> &mut Jobs {
+        &mut self.jobs
+    }
+
+    fn task_error(&mut self, error: anyhow::Error, _: &mut Window, cx: &mut Context<Self>) {
+        self.notice(format!("{error:#}"), true, cx);
+    }
+}
+
+struct Environment {
+    library: Result<Library>,
+    services: Result<Vec<Service>>,
+    client: Result<Client>,
+}
+
+impl Environment {
+    fn read(repo: &Path) -> Self {
+        Self {
+            library: library::load(repo),
+            services: service::discover(repo),
+            client: Client::inspect(repo),
+        }
+    }
 }
 
 impl Desktop {
@@ -36,20 +49,7 @@ impl Desktop {
     ) {
         let message = message.into();
         self.record("启动器", message.clone(), error);
-        self.feedback = Some((message, error));
-        self.notice_seq += 1;
-        let seq = self.notice_seq;
-        cx.spawn(async move |this, cx| {
-            Timer::after(Duration::from_secs(if error { 8 } else { 3 })).await;
-            let _ = this.update(cx, |app, cx| {
-                if app.notice_seq == seq {
-                    app.feedback = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
+        self.show_notice(message, error, cx);
     }
 
     pub(super) fn run<T: Send + 'static>(
@@ -60,60 +60,45 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy.is_some() {
-            return;
-        }
         self.service_refresh = None;
-        self.busy = Some(title);
-        self.feedback = None;
-        cx.notify();
         let repo = self.repo.clone();
-        let task = cx.background_executor().spawn(async move { work(&repo) });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |app, window, cx| {
-                app.busy = None;
-                match result {
-                    Ok(value) => done(app, value, window, cx),
-                    Err(err) => app.notice(format!("{err:#}"), true, cx),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.submit(title, move || work(&repo), done, window, cx);
     }
 
     pub(super) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.run(
             "正在检测本地环境…",
-            |repo| Ok((library::load(repo), service::discover(repo), inspect(repo))),
-            |app, (lib, services, client), _, cx| {
-                app.backups = BackupView::Slots;
-                match lib {
-                    Ok(lib) => app.library = lib,
-                    Err(e) => app.notice(format!("读取资源和存档失败 · {e:#}"), true, cx),
-                }
-                match services {
-                    Ok(v) => {
-                        app.set_services(v);
-                    }
-                    Err(e) => app.notice(format!("发现服务失败 · {e:#}"), true, cx),
-                }
-                match client {
-                    Ok(v) => {
-                        app.record(
-                            "客户端",
-                            v["message"].as_str().unwrap_or("已检测到客户端").into(),
-                            false,
-                        );
-                        app.client = v;
-                    }
-                    Err(e) => app.notice(format!("客户端检测失败 · {e:#}"), true, cx),
-                }
-            },
+            |repo| Ok(Environment::read(repo)),
+            |app, state, _, cx| app.apply_environment(state, cx),
             window,
             cx,
         );
+    }
+
+    fn apply_environment(&mut self, state: Environment, cx: &mut Context<Self>) {
+        self.backups = BackupView::Slots;
+        match state.library {
+            Ok(library) => self.library = library,
+            Err(e) => self.notice(format!("读取资源和存档失败 · {e:#}"), true, cx),
+        }
+        match state.services {
+            Ok(list) => self.set_services(list),
+            Err(e) => self.notice(format!("发现服务失败 · {e:#}"), true, cx),
+        }
+        match state.client {
+            Ok(client) => {
+                let message = client.message.as_deref().unwrap_or("已检测到客户端");
+                self.record("客户端", message.to_owned(), false);
+                self.client = client;
+            }
+            Err(e) => {
+                let message = format!("客户端检测失败 · {e:#}");
+                if !self.client.found {
+                    self.client.message = Some(message.clone());
+                }
+                self.notice(message, true, cx);
+            }
+        }
     }
 
     fn set_services(&mut self, list: Vec<Service>) {
@@ -178,29 +163,30 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.write_library("正在更新本地库…", "已更新本地库", update, w, cx);
+    }
+
+    fn write_library(
+        &mut self,
+        title: &'static str,
+        message: &'static str,
+        update: impl FnOnce(&Path) -> Result<()> + Send + 'static,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dialog = self.dialog.revision;
         self.run(
-            "正在更新本地库…",
+            title,
             move |repo| {
                 update(repo)?;
                 Ok(library::load(repo))
             },
-            |app, lib, _, cx| {
+            move |app, library, _, cx| {
                 app.history = false;
-                app.dialog = None;
-                app.finish_library_write(lib, "已更新本地库", cx);
-            },
-            w,
-            cx,
-        );
-    }
-
-    pub(super) fn open_acquire(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.run(
-            "正在检测本机资源版本…",
-            inspect,
-            |app, info, _, _| {
-                app.client = info;
-                app.dialog = Some(Dialog::Acquire(app.library.schemas.clone()));
+                if app.dialog.revision == dialog {
+                    app.dialog.close();
+                }
+                app.finish_library_write(library, message, cx);
             },
             w,
             cx,
@@ -209,36 +195,26 @@ impl Desktop {
 
     pub(super) fn acquire(&mut self, schemas: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
         let (Some(client), Some(version)) = (
-            self.client["version"].as_str(),
-            self.client["resourceVersion"].as_str(),
+            self.client.version.clone(),
+            self.client.resource_version.clone(),
         ) else {
             return self.notice("请先检测客户端和资源版本", true, cx);
         };
-        let game = self.game_path().to_owned();
-        let client = client.to_owned();
-        let version = version.to_owned();
-        self.run(
+        let game = self.client.path.clone();
+        self.write_library(
             "正在从本机客户端生成并校验资源包…",
-            move |repo| {
-                library::acquire(repo, &game, &client, &version, &schemas)?;
-                Ok(library::load(repo))
-            },
-            |app, library, _, cx| {
-                app.history = false;
-                if matches!(app.dialog, Some(Dialog::Acquire(_))) {
-                    app.dialog = None;
-                }
-                app.finish_library_write(library, "已获取并选用本机资源包", cx);
-            },
+            "已获取并选用本机资源包",
+            move |repo| library::acquire(repo, &game, &client, &version, &schemas),
             w,
             cx,
         );
     }
 
     pub(super) fn pick(&mut self, kind: Pick, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.jobs.busy() {
             return;
         }
+        let dialog = self.dialog.revision;
         let files = matches!(kind, Pick::Update);
         let prompt = match kind {
             Pick::Resources => "选择包含 release.json 的发布目录",
@@ -257,6 +233,9 @@ impl Desktop {
                 return;
             };
             let _ = this.update_in(cx, |app, w, cx| {
+                if app.dialog.revision != dialog || app.jobs.busy() {
+                    return;
+                }
                 let path = match result {
                     Ok(Some(mut paths)) if !paths.is_empty() => paths.remove(0),
                     Err(e) => return app.notice(e.to_string(), true, cx),
@@ -272,23 +251,14 @@ impl Desktop {
                                 cx,
                             );
                         }
-                        app.dialog = Some(Dialog::Acquire(Some(path)));
+                        app.dialog.show(Dialog::Acquire(Some(path)));
                     }
                     Pick::Resources => {
                         app.edit_library(move |repo| library::import(repo, &path), w, cx)
                     }
                     Pick::Client => app.run(
                         "正在核对客户端…",
-                        move |repo| {
-                            let info = job(repo, "client-inspect", &["-GameDir", &text])?;
-                            ensure!(info["found"] == true, "{}", info["message"]);
-                            save(
-                                repo,
-                                "game-directory.json",
-                                &serde_json::json!({"path":info["path"]}),
-                            )?;
-                            Ok(info)
-                        },
+                        move |repo| Client::select(repo, &text),
                         |app, info, _, cx| {
                             app.client = info;
                             app.notice("已保存安装目录", false, cx);
@@ -306,7 +276,11 @@ impl Desktop {
                             )?;
                             Ok((text, info))
                         },
-                        |app, (path, info), _, _| app.dialog = Some(Dialog::Update(path, info)),
+                        move |app, (path, info), _, _| {
+                            if app.dialog.revision == dialog {
+                                app.dialog.show(Dialog::Update(path, info));
+                            }
+                        },
                         w,
                         cx,
                     ),
@@ -320,7 +294,6 @@ impl Desktop {
         self.service_refresh = None;
         self.service = service;
         self.backups = BackupView::Slots;
-        self.dialog = None;
     }
 
     pub(super) fn service_changed(
@@ -337,17 +310,17 @@ impl Desktop {
     }
 
     pub(super) fn start(&mut self, launch: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.jobs.busy() {
             return;
         }
         let official = launch && self.official;
-        if launch && self.client["found"] != true {
+        if launch && !self.client.found {
             self.go(Page::Client, cx);
             return self.notice("请先选择游戏安装目录", true, cx);
         }
         if !official
             && launch
-            && (!self.components().installed || self.client["bridgeVersionMismatch"] == true)
+            && (!self.client.installed() || self.client.bridge_version_mismatch)
         {
             self.go(Page::Client, cx);
             return self.notice("请先安装或更新匹配的客户端桥", true, cx);
@@ -357,8 +330,8 @@ impl Desktop {
             release: self.library.selected_release.clone(),
             previous_pid: self.service.as_ref().map(|s| s.pid),
             client: launch.then(|| service::GameClient {
-                dir: self.game_path().to_owned(),
-                version: self.client["version"].as_str().map(str::to_owned),
+                dir: self.client.path.clone(),
+                version: self.client.version.clone(),
             }),
         };
         self.run(
@@ -404,7 +377,7 @@ impl Desktop {
     }
 
     pub(super) fn backups(&mut self, create: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.jobs.busy() {
             return;
         }
         let Some(s) = self.service.as_ref().filter(|s| {
@@ -451,43 +424,6 @@ impl Desktop {
                         }
                     }
                 }
-            },
-            w,
-            cx,
-        );
-    }
-    pub(super) fn plugins(
-        &mut self,
-        toggle: Option<(String, bool, String)>,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let dir = self.game_path().to_owned();
-        self.run(
-            "正在读取插件配置…",
-            move |repo| {
-                let backup = path_text(&repo.join("run/native-gpui/plugin-backups"));
-                let mut args = vec!["-GameDir", &dir];
-                if let Some((id, on, revision)) = &toggle {
-                    args.extend([
-                        "-PluginId",
-                        id,
-                        "-Key",
-                        "enabled",
-                        "-ValueJson",
-                        if *on { "true" } else { "false" },
-                        "-Revision",
-                        revision,
-                        "-BackupDir",
-                        &backup,
-                    ]);
-                }
-                let info = job(repo, "client-plugins", &args)?;
-                Ok((info, inspect(repo)?))
-            },
-            |app, (info, client), _, _| {
-                app.client = client;
-                app.dialog = Some(Dialog::Plugins(info));
             },
             w,
             cx,

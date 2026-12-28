@@ -1,14 +1,11 @@
 //! 外部插件共享版本化的 C ABI，不能跨动态库传递 Rust trait 对象。
 
-use std::collections::VecDeque;
 use std::ffi::{c_char, CStr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
-use serde::Serialize;
 
 use crate::plugin::loader::load_dynamic;
 #[cfg(any(windows, target_os = "android"))]
@@ -16,8 +13,10 @@ use crate::plugin::overlay::OverlayPlugin;
 
 pub mod automation;
 pub(crate) mod battle_video;
-include!("plugin/settings.rs");
 pub mod catalog;
+pub mod config;
+mod events;
+pub use events::{Event, EventFilter};
 pub mod copilot_import;
 pub mod hotkeys;
 pub mod loader;
@@ -45,39 +44,26 @@ pub struct PluginApi {
     pub emit: unsafe extern "C" fn(*const c_char, *const c_char, *const c_char),
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct Event {
-    pub seq: u64,
-    pub at_ms: u64,
-    pub plugin: String,
-    pub kind: String,
-    pub text: String,
+type Shutdown = unsafe extern "C" fn();
+
+struct DynamicPlugin {
+    name: String,
+    shutdown: Option<Shutdown>,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct EventFilter {
-    pub limit: Option<usize>,
-    pub since: Option<u64>,
-    pub plugin: Option<String>,
-    pub kind: Option<String>,
-}
-
-struct Inner {
-    events: VecDeque<Event>,
-    seq: u64,
-    dropped: u64,
+#[derive(Default)]
+struct Registry {
+    builtin: Vec<&'static str>,
+    dynamic: Vec<DynamicPlugin>,
 }
 
 pub struct PluginHost {
-    inner: Mutex<Inner>,
+    events: events::EventLog,
     api: PluginApi,
     dir: PathBuf,
-    capacity: usize,
-    lua_names: Mutex<Vec<&'static str>>,
-    dynamic: Mutex<Vec<String>>,
+    registry: Mutex<Registry>,
     stop: Arc<AtomicBool>,
     started: AtomicBool,
-    dynamic_shutdowns: Mutex<Vec<unsafe extern "C" fn()>>,
 }
 
 static HOST: OnceLock<Arc<PluginHost>> = OnceLock::new();
@@ -100,50 +86,36 @@ pub fn start_default() -> &'static Arc<PluginHost> {
 
 /// 启动一次插件系统；重复调用返回同一个宿主。
 pub fn start_once(dir: impl Into<PathBuf>) -> &'static Arc<PluginHost> {
-    if let Some(host) = global() {
-        return host;
-    }
-    let dir = dir.into();
-    let capacity = std::env::var("DTNEXT_PLUGIN_EVENTS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(DEFAULT_EVENT_CAPACITY);
-    let host = Arc::new(PluginHost::new(dir, capacity));
-    let _ = HOST.set(host.clone());
+    let host = HOST.get_or_init(|| {
+        let capacity = std::env::var("DTNEXT_PLUGIN_EVENTS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(DEFAULT_EVENT_CAPACITY);
+        Arc::new(PluginHost::new(dir.into(), capacity))
+    });
+    // 启动期间插件可能通过 ABI 回调宿主，先发布实例再启动。
     host.start();
-    global().expect("插件宿主已初始化")
+    host
 }
 
 impl PluginHost {
     pub fn new(dir: PathBuf, capacity: usize) -> PluginHost {
-        let capacity = capacity.max(1);
-        PluginHost {
-            inner: Mutex::new(Inner {
-                events: VecDeque::with_capacity(capacity.min(64)),
-                seq: 0,
-                dropped: 0,
-            }),
+        Self {
+            events: events::EventLog::new(capacity),
             api: PluginApi {
                 version: PLUGIN_API_VERSION,
                 log: api_log,
                 emit: api_emit,
             },
             dir,
-            capacity,
-            lua_names: Mutex::new(Vec::new()),
-            dynamic: Mutex::new(Vec::new()),
+            registry: Mutex::default(),
             stop: Arc::new(AtomicBool::new(false)),
             started: AtomicBool::new(false),
-            dynamic_shutdowns: Mutex::new(Vec::new()),
         }
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
-    }
-
-    pub fn event_capacity(&self) -> usize {
-        self.capacity
     }
 
     /// 共享 Lua 运行时独立启动，不受叠加层开关影响。
@@ -168,9 +140,8 @@ impl PluginHost {
             }
         }
 
-        let dir = self.dir.clone();
-        if dir.is_dir() {
-            unsafe { load_dynamic(self, &dir) };
+        if self.dir.is_dir() {
+            unsafe { load_dynamic(self, &self.dir) };
         }
     }
 
@@ -209,163 +180,56 @@ impl PluginHost {
         &self.api
     }
 
-    pub fn emit(&self, plugin: &str, kind: &str, text: impl AsRef<str>) {
-        let text = text.as_ref();
-        let text = if text.len() > 4000 {
-            let mut end = 4000;
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
-            let mut line = String::with_capacity(end + '…'.len_utf8());
-            line.push_str(&text[..end]);
-            line.push('…');
-            line
-        } else {
-            text.to_owned()
-        };
-        let plugin = plugin.to_owned();
-        let kind = kind.to_owned();
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        inner.seq += 1;
-        let seq = inner.seq;
-        let evicted = if inner.events.len() >= self.capacity {
-            inner.dropped += 1;
-            inner.events.pop_front()
-        } else {
-            None
-        };
-        inner.events.push_back(Event {
-            seq,
-            at_ms: now_ms(),
-            plugin,
-            kind,
-            text,
-        });
-        drop(inner);
-        drop(evicted);
-    }
-
     pub fn log(&self, text: &str) {
         crate::diagnostics::log("plugin", text);
     }
 
-    pub fn events(&self, filter: EventFilter) -> (Vec<Event>, u64, u64, u64) {
-        let limit = filter.limit.unwrap_or(100).min(1000);
-        self.event_page(filter.since, limit, |event| {
-            filter
-                .plugin
-                .as_deref()
-                .map_or(true, |plugin| event.plugin.eq_ignore_ascii_case(plugin))
-                && filter
-                    .kind
-                    .as_deref()
-                    .map_or(true, |kind| event.kind.eq_ignore_ascii_case(kind))
-        })
-    }
-
-    fn event_page(
-        &self,
-        since: Option<u64>,
-        limit: usize,
-        matches: impl Fn(&Event) -> bool,
-    ) -> (Vec<Event>, u64, u64, u64) {
-        let inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if let Some(since) = since {
-            let start = inner.events.partition_point(|event| event.seq <= since);
-            let events: Vec<Event> = inner
-                .events
-                .range(start..)
-                .filter(|event| matches(event))
-                .take(limit)
-                .cloned()
-                .collect();
-            // 满页时后面可能还有匹配项，不能把游标推进到环尾。
-            let cursor = if events.len() == limit {
-                events.last().map_or(since, |event| event.seq)
-            } else {
-                inner.seq
-            };
-            return (events, cursor, inner.dropped, inner.seq);
-        }
-
-        let mut out: Vec<Event> = inner
-            .events
-            .iter()
-            .rev()
-            .filter(|event| matches(event))
-            .take(limit)
-            .cloned()
-            .collect();
-        let (seq, dropped) = (inner.seq, inner.dropped);
-        drop(inner);
-        out.reverse();
-        (out, seq, dropped, seq)
+    fn registry(&self) -> std::sync::MutexGuard<'_, Registry> {
+        self.registry.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     pub fn plugin_list(&self) -> Vec<(String, &'static str, u64)> {
-        let mut out = Vec::new();
-        for name in self
-            .lua_names
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        let registry = self.registry();
+        let builtin = registry
+            .builtin
             .iter()
-        {
-            out.push((name.to_string(), "builtin", 0));
-        }
-        for name in self
+            .map(|name| (name.to_string(), "builtin", 0));
+        let dynamic = registry
             .dynamic
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
             .iter()
-        {
-            out.push((name.clone(), "dynamic", 0));
+            .map(|plugin| (plugin.name.clone(), "dynamic", 0));
+        builtin.chain(dynamic).collect()
+    }
+
+    fn register_dynamic(&self, name: String, shutdown: Option<Shutdown>) {
+        let mut registry = self.registry();
+        if !self.stop.load(Ordering::Acquire) {
+            registry.dynamic.push(DynamicPlugin { name, shutdown });
+            return;
         }
-        out
-    }
-
-    pub(crate) fn add_dynamic(&self, name: String) {
-        self.dynamic
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .push(name);
-    }
-
-    pub(crate) fn add_dynamic_shutdown(&self, shutdown: unsafe extern "C" fn()) {
-        self.dynamic_shutdowns
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .push(shutdown);
+        // 初始化返回前可能已经停机。任何外部回调都必须在释放注册表锁后执行。
+        drop(registry);
+        if let Some(shutdown) = shutdown {
+            unsafe { shutdown() };
+        }
     }
 
     pub fn shutdown(&self) {
         if self.stop.swap(true, Ordering::AcqRel) {
             return;
         }
-        // Plugin code and API pointers remain valid until process exit. Never dlclose
-        // a published plugin while its worker threads or callbacks may be in flight.
-        let shutdowns = std::mem::take(
-            &mut *self
-                .dynamic_shutdowns
-                .lock()
-                .unwrap_or_else(|p| p.into_inner()),
-        );
-        for shutdown in shutdowns.into_iter().rev() {
+        // 进程退出前保留动态库，避免使仍在运行的回调地址失效。
+        let shutdowns: Vec<_> = self
+            .registry()
+            .dynamic
+            .iter_mut()
+            .rev()
+            .filter_map(|plugin| plugin.shutdown.take())
+            .collect();
+        for shutdown in shutdowns {
             unsafe { shutdown() };
         }
     }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 unsafe fn c_str<'a>(text: *const c_char) -> &'a str {
@@ -428,6 +292,6 @@ pub fn emit_host(host: &PluginHost, kind: &str, text: impl AsRef<str>) {
 #[cfg(any(windows, target_os = "android"))]
 pub(crate) fn set_lua_names(names: Vec<&'static str>) {
     if let Some(host) = global() {
-        *host.lua_names.lock().unwrap_or_else(|p| p.into_inner()) = names;
+        host.registry().builtin = names;
     }
 }

@@ -22,7 +22,7 @@ impl Desktop {
                 cx,
                 move |a, _, _| {
                     a.official = official;
-                    a.dialog = None;
+                    a.dialog.close();
                 },
             ));
         }
@@ -67,7 +67,10 @@ impl Desktop {
                     p,
                 ),
                 cx,
-                move |a, _, _| a.switch_service(Some(item.clone())),
+                move |a, _, _| {
+                    a.switch_service(Some(item.clone()));
+                    a.dialog.close();
+                },
             ));
         }
 
@@ -122,7 +125,7 @@ impl Desktop {
                     .child(toggle(maxed, p)),
                 cx,
                 |a, _, _| {
-                    if let Some(Dialog::Slot(_, _, maxed)) = &mut a.dialog {
+                    if let Some(Dialog::Slot(_, _, maxed)) = &mut a.dialog.current {
                         *maxed = !*maxed;
                     }
                 },

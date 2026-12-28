@@ -28,14 +28,15 @@ impl Desktop {
         };
         let mut body = dialog_body().child(source(
             "游戏安装目录",
-            info["path"]
-                .as_str()
-                .unwrap_or("选择本机国服 PC 客户端")
-                .to_owned(),
+            if info.found {
+                info.path.clone()
+            } else {
+                "选择本机国服 PC 客户端".to_owned()
+            },
             Pick::Client,
         ));
         if let (Some(client), Some(version)) =
-            (info["version"].as_str(), info["resourceVersion"].as_str())
+            (info.version.as_deref(), info.resource_version.as_deref())
         {
             body = body
                 .child(label(
@@ -59,32 +60,21 @@ impl Desktop {
                     "首次获取需要与客户端版本匹配的表结构。也可以将表结构放入 data/schemas。",
                 );
             }
-        } else if info["resourceToolsMissing"] == true && self.repo.join("Cargo.toml").is_file() {
+        } else if info.resource_tools_missing && self.repo.join("Cargo.toml").is_file() {
             body = body
                 .child("缺少 data-package，需要先构建本地服务和工具。")
                 .child(click(
                     "build-tools",
                     secondary("box", "构建本地工具", p),
                     cx,
-                    |a, w, c| {
-                        a.run(
-                            "正在离线构建本地服务和工具…",
-                            |repo| {
-                                job(repo, "maintenance", &["-Kind", "tools"])?;
-                                tasks::inspect(repo)
-                            },
-                            |app, info, _, _| app.client = info,
-                            w,
-                            c,
-                        )
-                    },
+                    |a, w, c| a.inspect_client(Inspection::BuildTools, w, c),
                 ));
         } else {
             body = body.child(
-                info["versionMessage"]
-                    .as_str()
-                    .or_else(|| info["resourceVersionMessage"].as_str())
-                    .or_else(|| info["message"].as_str())
+                info.version_message
+                    .as_deref()
+                    .or(info.resource_version_message.as_deref())
+                    .or(info.message.as_deref())
                     .unwrap_or("请先选择游戏安装目录。")
                     .to_owned(),
             );

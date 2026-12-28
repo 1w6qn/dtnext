@@ -4,19 +4,19 @@ use std::{
 };
 
 use anyhow::Result;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use super::Service;
+use super::{Management, Service};
 use crate::{job, native::os};
 
-#[derive(Deserialize)]
-struct Listener {
-    pid: u32,
-    game: u16,
-    manage: u16,
-    slot: Option<String>,
-    release: Option<String>,
-    run: Option<String>,
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Listener {
+    pub pid: u32,
+    pub game: u16,
+    pub manage: u16,
+    pub slot: Option<String>,
+    pub release: Option<String>,
+    pub run: Option<String>,
 }
 
 pub fn discover(repo: &Path) -> Result<Vec<Service>> {
@@ -44,8 +44,7 @@ impl Listener {
             slot: self.slot.unwrap_or_default(),
             release: self.release.unwrap_or_default(),
             log: PathBuf::new(),
-            work: None,
-            _import_parent: None,
+            management: None,
         };
         if let Some(run) = self.run {
             let dir = repo.join("run/native-gpui/reports").join(run);
@@ -61,7 +60,7 @@ impl Listener {
                 && (!lease.try_exists()? || File::open(lease).is_ok())
                 && service.receipt().is_ok()
             {
-                service.work = Some(work);
+                service.management = Some(Management::new(work, None));
             }
         }
         Ok(Some(service))

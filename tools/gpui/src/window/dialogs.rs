@@ -30,6 +30,28 @@ fn dialog_body() -> Div {
     col().gap(px(10.)).w_full()
 }
 
+#[derive(Default)]
+pub(super) struct DialogSlot {
+    pub(super) current: Option<Dialog>,
+    pub(super) revision: u64,
+}
+
+impl DialogSlot {
+    pub(super) fn show(&mut self, dialog: Dialog) {
+        self.revision += 1;
+        self.current = Some(dialog);
+    }
+
+    pub(super) fn close(&mut self) {
+        self.take();
+    }
+
+    pub(super) fn take(&mut self) -> Option<Dialog> {
+        self.revision += 1;
+        self.current.take()
+    }
+}
+
 pub(super) enum Dialog {
     Mode,
     Slots,
@@ -40,7 +62,7 @@ pub(super) enum Dialog {
     Colors([Entity<InputState>; 4]),
     Acquire(Option<PathBuf>),
     Release(library::Release),
-    Plugins(Value),
+    Plugins(Plugins),
     PluginSummary,
     ClientInfo,
     Bridge(bool),
@@ -56,7 +78,7 @@ impl Desktop {
         match save(&self.repo, "desktop.json", &prefs) {
             Ok(()) => {
                 self.prefs = prefs;
-                self.dialog = None;
+                self.dialog.close();
             }
             Err(e) => self.notice(format!("无法保存设置 · {e:#}"), true, cx),
         }
@@ -68,7 +90,7 @@ impl Desktop {
         }
         self.theme = theme;
         theme.apply(cx);
-        self.dialog = None;
+        self.dialog.close();
         if let Appearance::Custom(custom) = theme {
             self.preferences(
                 Preferences {
@@ -213,7 +235,7 @@ impl Desktop {
                         let fields = [v.background, v.panel, v.text, v.accent].map(|rgb| {
                             c.new(|c| InputState::new(w, c).default_value(format!("#{rgb:06X}")))
                         });
-                        a.dialog = Some(Dialog::Colors(fields));
+                        a.dialog.show(Dialog::Colors(fields));
                     }
                     _ => a.appearance(theme, c),
                 })
@@ -244,7 +266,7 @@ impl Desktop {
                                 .child(icon("down", 17., p.accent)),
                         ),
                         cx,
-                        |a, _, _| a.dialog = Some(Dialog::StartPage),
+                        |a, _, _| a.dialog.show(Dialog::StartPage),
                     ))
                     .child(click(
                         "minimize-on-launch",
@@ -296,11 +318,12 @@ impl Desktop {
                 .default_value(name)
         });
         input.update(cx, |s, c| s.focus(w, c));
-        self.dialog = Some(Dialog::Slot(slot.map(|s| s.id.clone()), input, false));
+        self.dialog
+            .show(Dialog::Slot(slot.map(|s| s.id.clone()), input, false));
     }
 
     fn confirm(&mut self, w: &mut Window, c: &mut Context<Self>) {
-        match self.dialog.as_ref() {
+        match self.dialog.current.as_ref() {
             Some(Dialog::Slot(id, input, maxed)) => {
                 let name = input.read(c).value().to_string();
                 let id = id.clone();
@@ -344,30 +367,14 @@ impl Desktop {
             Some(Dialog::Acquire(Some(schemas))) => self.acquire(schemas.clone(), w, c),
             Some(Dialog::Release(r)) => self.verify(r.id.clone(), w, c),
             Some(Dialog::ClientInfo | Dialog::PluginSummary) => {
-                let plugins = matches!(self.dialog, Some(Dialog::PluginSummary));
-                self.dialog = None;
-                self.run(
-                    "正在离线构建客户端桥和插件配置工具…",
-                    |repo| {
-                        job(repo, "maintenance", &["-Kind", "client-bridge"])?;
-                        tasks::inspect(repo)
-                    },
-                    move |app, info, w, c| {
-                        app.client = info;
-                        if plugins && app.components().can_edit_plugins() {
-                            app.plugins(None, w, c);
-                        } else {
-                            app.dialog = Some(Dialog::ClientInfo);
-                        }
-                    },
-                    w,
-                    c,
-                );
+                let plugins = matches!(self.dialog.current, Some(Dialog::PluginSummary));
+                self.dialog.close();
+                self.inspect_client(Inspection::BuildBridge { plugins }, w, c);
             }
             Some(Dialog::Bridge(update)) => {
                 let op = if *update { "update" } else { "install" };
-                let dir = self.game_path().to_owned();
-                self.dialog = None;
+                let dir = self.client.path.clone();
+                self.dialog.close();
                 self.run(
                     "正在处理客户端桥…",
                     move |repo| {
@@ -385,7 +392,7 @@ impl Desktop {
             }) => {
                 let service = service.clone();
                 let restart_with = restart_with.clone();
-                self.dialog = None;
+                self.dialog.close();
                 self.run(
                     if restart_with.is_some() {
                         "正在重启服务…"
@@ -408,7 +415,7 @@ impl Desktop {
             Some(Dialog::Update(path, info)) => {
                 let path = path.clone();
                 let sha = info["sha256"].as_str().unwrap_or_default().to_owned();
-                self.dialog = None;
+                self.dialog.close();
                 self.run(
                     "正在准备更新…",
                     move |repo| {
@@ -456,7 +463,7 @@ impl Desktop {
             Dialog::Bridge(update) => {
                 let body = dialog_body()
                     .child("请先退出游戏。确认后将更改以下游戏目录的客户端桥。")
-                    .child(self.game_path().to_owned());
+                    .child(self.client.path.clone());
 
                 Modal::new("客户端桥", body).submit(if *update { "更新" } else { "安装" })
             }
@@ -492,7 +499,7 @@ impl Desktop {
                     .justify_between()
                     .child(bold(title, 22., p.text))
                     .child(click("dismiss", ghost("x", "", p.muted), cx, |a, _, _| {
-                        a.dialog = None
+                        a.dialog.close();
                     })),
             );
         if matches!(dialog, Dialog::ClientInfo | Dialog::PluginSummary) {
@@ -508,7 +515,7 @@ impl Desktop {
                         "cancel",
                         secondary("", "取消", p),
                         cx,
-                        |a, _, _| a.dialog = None,
+                        |a, _, _| a.dialog.close(),
                     ))
                     .child(click("confirm", primary("", text, p), cx, Self::confirm)),
             );

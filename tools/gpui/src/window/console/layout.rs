@@ -373,17 +373,10 @@ impl Render for Console {
         if let Some(dialog) = &self.confirmation {
             body = body.child(self.modal(dialog, cx));
         }
-        if self.busy && !self.progress.is_empty() {
+        if self.jobs.progress().is_some() {
             body = body.child(div().absolute().inset_0().occlude());
         }
-        let message = if self.progress.is_empty() {
-            self.feedback
-                .as_ref()
-                .map(|(msg, error)| (msg.as_str(), *error))
-        } else {
-            Some((self.progress, false))
-        };
-        if let Some((message, error)) = message {
+        if let Some((message, error)) = self.jobs.status() {
             let color = if error { p.danger } else { p.accent };
             body = body.child(
                 row()
@@ -406,7 +399,7 @@ impl Render for Console {
                             .text_color(color)
                             .child(message.to_owned()),
                         cx,
-                        |a, _, _| a.feedback = None,
+                        |a, _, _| a.jobs.dismiss(),
                     )),
             );
         }

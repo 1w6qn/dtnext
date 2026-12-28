@@ -543,11 +543,12 @@ fn catalogue(repo: &Path) -> Result<Value> {
     Ok(json!({"schema":1, "components":rows}))
 }
 
-pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
+pub(super) fn maintenance(args: &Args) -> Result<Value> {
+    build::run(args.repo(), args.req("Kind")?)
+}
+
+pub(super) fn run(args: &Args) -> Result<Value> {
     let repo = args.repo();
-    if op == "maintenance" {
-        return build::run(repo, args.req("Kind")?);
-    }
     let action = args.req("Action")?;
     if action == "list" {
         return catalogue(repo);

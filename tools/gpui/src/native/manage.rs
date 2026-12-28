@@ -1,261 +1,6 @@
 //! 管理请求只发给当前窗口绑定的本机服务。
-mod discovery {
-    use super::{backend, os};
-    use anyhow::Result;
-    use regex::Regex;
-    use serde::Deserialize;
-    use serde_json::{Value, json};
-    use std::{
-        net::{Ipv4Addr, SocketAddrV4},
-        path::Path,
-    };
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-
-    #[derive(Deserialize)]
-    struct ServiceListeners {
-        listen: SocketAddrV4,
-        manage: ManageListener,
-    }
-
-    #[derive(Deserialize)]
-    struct ManageListener {
-        listen: SocketAddrV4,
-    }
-
-    fn desktop_port(address: SocketAddrV4) -> Option<u16> {
-        (*address.ip() == Ipv4Addr::LOCALHOST && address.port() >= 1024).then_some(address.port())
-    }
-
-    // 发现外部服务只检查桌面启动配置与监听归属，不读取管理凭据。
-    pub(super) fn discover(repo: &Path) -> Result<Value> {
-        let repo = repo.canonicalize()?;
-        let reports = repo.join("run/native-gpui/reports");
-        let pids: Vec<_> = os::processes("dtnext")
-            .into_iter()
-            .map(Pid::from_u32)
-            .collect();
-        if pids.is_empty() {
-            return Ok(json!([]));
-        }
-        let mut system = System::new();
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&pids),
-            ProcessRefreshKind::new().with_cmd(UpdateKind::Always),
-        );
-        let directory = Regex::new(r"^service-[0-9]+-[0-9]+$")?;
-        let slot_pattern = Regex::new(r"^(normal|maxed|slot-[a-f0-9]{16})$")?;
-        let found = system
-        .processes()
-        .iter()
-        .filter_map(|(id, process)| {
-            let pid = id.as_u32();
-            let handle = os::Process::server(&repo, pid)?;
-            let args = process.cmd();
-            let argument = |key: &str| args.windows(2).find(|pair| pair[0] == key).and_then(|pair| pair[1].to_str());
-            let slot = argument("--launcher-slot").filter(|s| slot_pattern.is_match(s));
-            let release = if slot.is_some() { Some(argument("--resource-release").filter(|id| backend::hex64(id))?) } else { None };
-            if slot.is_none() && !args.iter().any(|arg| arg == "--launcher-stdin") {
-                return None;
-            }
-            let config = Path::new(&args.windows(2).find(|pair| pair[0] == "--config")?[1]);
-            let parent = config.parent()?;
-            if config.file_name()? != "server.toml"
-                || !directory.is_match(parent.file_name()?.to_str()?)
-                || !config.is_absolute()
-                || !os::plain(config)
-                || parent.parent()?.canonicalize().ok()? != reports
-            {
-                return None;
-            }
-            let text = String::from_utf8(backend::read_limit(config, 16384).ok()?).ok()?;
-            let listeners: ServiceListeners = toml::from_str(&text).ok()?;
-            let game = desktop_port(listeners.listen)?;
-            let manage = desktop_port(listeners.manage.listen)?;
-            (game != manage
-                && handle.running()
-                && os::listening(game, pid)
-                && os::listening(manage, pid))
-            .then(|| json!({"pid":pid, "game":game, "manage":manage, "slot":slot, "release":release, "run":slot.and_then(|_| parent.file_name()?.to_str())}))
-        })
-        .collect();
-        Ok(Value::Array(found))
-    }
-}
-mod overview {
-    use super::{STRONGHOLD, Session, save, status};
-    use anyhow::{Result, ensure};
-    use reqwest::StatusCode;
-    use serde_json::{Value, json};
-    use std::{thread, time::Instant};
-
-    fn operator(key: &str, row: &Value) -> Option<Value> {
-        let id = row["charId"].as_str().filter(|s| !s.is_empty())?;
-        let instance = key
-            .parse::<u64>()
-            .ok()
-            .filter(|n| *n > 0)
-            .or_else(|| row["instId"].as_u64());
-        let form = row["currentTmpl"]
-            .as_str()
-            .and_then(|id| row["tmpl"].get(id));
-        let field = |k: &str| {
-            form.and_then(|v| v.get(k))
-                .filter(|v| !v.is_null())
-                .unwrap_or(&row[k])
-        };
-        let equipment = field("currentEquip")
-            .as_str()
-            .and_then(|id| field("equip").get(id));
-        let skills: Vec<_> = field("skills")
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|skill| {
-            let skill_id = skill["skillId"].as_str().filter(|s| !s.is_empty())?;
-            let unlock = skill["unlock"]
-                .as_bool()
-                .or_else(|| skill["unlock"].as_i64().map(|n| n == 1));
-            Some(
-                json!({"id":skill_id, "unlock":unlock, "specializeLevel":skill["specializeLevel"]}),
-            )
-        })
-        .collect();
-        Some(json!({
-            "id":id, "instanceId":instance, "level":row["level"], "phase":row["evolvePhase"],
-            "gainTime":row["gainTime"], "favorPoint":row["favorPoint"], "potential":row["potentialRank"],
-            "skillLevel":row["mainSkillLvl"], "exp":row["exp"], "currentTmpl":row["currentTmpl"],
-            "defaultSkillIndex":field("defaultSkillIndex"),
-            "equipLevel":equipment.and_then(|e| e.get("level")),
-            "equipLocked":equipment.and_then(|e| e["locked"].as_bool().or_else(|| e["locked"].as_i64().map(|n| n != 0))),
-            "skills":skills, "currentEquip":field("currentEquip"), "skin":field("skin"),
-        }))
-    }
-
-    fn squads(troop: &Value) -> Vec<Value> {
-        troop["squads"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .take(32)
-            .map(|(key, squad)| {
-                let slots = &squad["slots"];
-                let instances: Vec<_> = slots
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .take(save::SQUAD_SLOTS)
-                    .map(save::instance)
-                    .collect();
-                let members: Vec<_> = instances
-                    .iter()
-                    .map(|id| {
-                        let key = id.as_ref()?.to_string();
-                        troop["chars"].get(key)?.get("charId")?.as_str()
-                    })
-                    .collect();
-                // 防止异常成员被当作空位回写。
-                json!({"id":key, "name":squad["name"], "members":members,
-            "memberInstances":save::readable_slots(slots).then_some(instances)})
-            })
-            .collect()
-    }
-
-    fn items(inventory: &Value) -> Vec<Value> {
-        inventory
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(id, value)| {
-                let count = value.as_i64().filter(|n| *n > 0)?;
-                Some(json!({"id":id, "count":count}))
-            })
-            .take(4096)
-            .collect()
-    }
-
-    fn projection(session: &Session, key: &str) -> Result<Value> {
-        if key == "stronghold" {
-            let row = session.get(STRONGHOLD)?;
-            ensure!(
-                row["uid"] == "1" && !row["seasons"].is_null(),
-                "卫戍协议存档回执不符。"
-            );
-            Ok(row)
-        } else {
-            session.partition(key)
-        }
-    }
-
-    pub(super) fn read(session: &Session) -> Result<Value> {
-        let started = Instant::now();
-        let finish = |mut view: Value, projection: Option<Instant>| {
-            if let Some((_, trace)) = &session.trace {
-                let mut trace = trace.lock().unwrap();
-                trace["httpWallUs"] = json!(
-                    projection
-                        .unwrap_or_else(Instant::now)
-                        .duration_since(started)
-                        .as_micros() as u64
-                );
-                trace["projectionUs"] = json!(projection.map(|t| t.elapsed().as_micros() as u64));
-                view["readTrace"] = trace.take();
-            }
-            view
-        };
-        let status = match session.partition("status") {
-            Ok(value) => value,
-            Err(e) if status(&e) == Some(StatusCode::NOT_FOUND) => {
-                return Ok(finish(json!({"found":false, "source":"live"}), None));
-            }
-            Err(e) => return Err(e),
-        };
-        // 可选分区独立读取，缺失时仍展示其余存档。
-        let [
-            troop,
-            inventory,
-            building,
-            rogue,
-            shop,
-            replays,
-            history,
-            stronghold,
-        ] = thread::scope(|scope| {
-            [
-                "troop",
-                "inventory",
-                "buildingOverview",
-                "rlv2Overview",
-                "shop",
-                "replayIndex",
-                "gachaHistory",
-                "stronghold",
-            ]
-            .map(|key| scope.spawn(move || projection(session, key)))
-            .map(|job| job.join().ok().and_then(Result::ok))
-        });
-        let journey = session.partition("journeyOverview").ok();
-        let projection_started = Instant::now();
-        ensure!(session.ready(), "请求期间服务已停止。");
-        let roster = troop.as_ref().and_then(|v| v["chars"].as_object());
-        let operators: Vec<_> = roster
-            .into_iter()
-            .flatten()
-            .take(600)
-            .filter_map(|(key, row)| operator(key, row))
-            .collect();
-        let view = json!({
-            "journey":journey, "found":true, "source":"live", "uid":"1", "name":status["nickName"], "level":status["level"],
-            "gold":status["gold"], "orundum":status["diamondShard"], "ap":status["ap"],
-            "stage":status["mainStageProgress"], "operatorCount":roster.map(|map| map.len()),
-            "exp":status["exp"], "maxAp":status["maxAp"], "socialPoint":status["socialPoint"],
-            "recruitLicense":status["recruitLicense"], "operators":operators,
-            "items":inventory.as_ref().map(items), "squads":troop.as_ref().map(squads),
-            "drawHistory":history, "replays":replays, "shopStatus":shop, "rogue":rogue,
-            "building":building, "stronghold":stronghold,
-        });
-        Ok(finish(view, Some(projection_started)))
-    }
-}
+mod discovery;
+mod overview;
 mod save;
 
 use super::{Args, os};
@@ -283,36 +28,45 @@ impl std::error::Error for MissingSnapshot {}
 
 const STRONGHOLD: &str = "players/1/stronghold/save";
 
-pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
-    match op {
-        "server-discover" => return discovery::discover(args.repo()),
-        "save-squad" => return save::squad(args),
-        _ => {}
-    }
-    let session = Session::open(args, op == "save-overview")?;
-    match op {
-        "manage-query" => query(&session, args),
-        "friends" => friends(&session, args),
-        "base-snapshot" => session.partition("basePlanSnapshot").map_err(|error| {
+pub(super) fn job(name: &str) -> Option<super::Job> {
+    Some(match name {
+        "server-discover" => |args| discovery::discover(args.repo()),
+        "save-squad" => save::squad,
+        "save-overview" => save_overview,
+        "base-snapshot" => base_snapshot,
+        "manage-query" => |args| with_session(args, query),
+        "friends" => |args| with_session(args, friends),
+        "save-action" => |args| with_session(args, save::action),
+        "save-replay" => |args| with_session(args, save::replay),
+        "save-base-room" => |args| with_session(args, room),
+        "save-stronghold" => |args| with_session(args, stronghold),
+        _ => return None,
+    })
+}
+
+fn with_session(args: &Args, run: fn(&Session, &Args) -> Result<Value>) -> Result<Value> {
+    run(&Session::open(args, false)?, args)
+}
+
+fn base_snapshot(args: &Args) -> Result<Value> {
+    Session::open(args, false)?
+        .partition("basePlanSnapshot")
+        .map_err(|error| {
             if status(&error) == Some(StatusCode::NOT_FOUND) {
                 MissingSnapshot.into()
             } else {
                 error
             }
-        }),
-        "save-overview" => {
-            if let Some(key) = args.get("Journey") {
-                ensure!(regex::Regex::new(r"^journey(Inbox[0-9]{1,6}|Gate[A-Za-z0-9_~-]{1,53}|Shop(?:[0-9]{1,6}_[A-Za-z0-9_-]{1,42})?|Target[0-9]{1,19})$")?.is_match(key), "无效的玩家详情。");
-                session.partition(key)
-            } else {
-                overview::read(&session)
-            }
-        }
-        "save-action" => save::action(&session, args),
-        "save-replay" => save::replay(&session, args),
-        "save-base-room" => room(&session, args),
-        "save-stronghold" => stronghold(&session, args),
-        _ => bail!("未知管理操作。"),
+        })
+}
+
+fn save_overview(args: &Args) -> Result<Value> {
+    let session = Session::open(args, true)?;
+    if let Some(key) = args.get("Journey") {
+        ensure!(regex::Regex::new(r"^journey(Inbox[0-9]{1,6}|Gate[A-Za-z0-9_~-]{1,53}|Shop(?:[0-9]{1,6}_[A-Za-z0-9_-]{1,42})?|Target[0-9]{1,19})$")?.is_match(key), "无效的玩家详情。");
+        session.partition(key)
+    } else {
+        overview::read(&session)
     }
 }
 
@@ -381,10 +135,11 @@ impl Session {
         service: &crate::service::Service,
         token: Option<String>,
     ) -> Result<Self> {
-        let mut session = Self::connect(repo, service.pid, service.manage, false, || match token {
-            Some(value) => Ok(value),
-            None => Self::token_file(service.managed_work()?),
-        })?;
+        let mut session =
+            Self::connect(repo, service.pid, service.manage, false, || match token {
+                Some(value) => Ok(value),
+                None => Self::token_file(service.managed_work()?),
+            })?;
         session.game = Some(service.game);
         Ok(session)
     }
@@ -490,9 +245,21 @@ impl Session {
         })?;
         let code = response.status();
         let bytes = response.bytes().map_err(|err| {
-            if writing { anyhow::Error::new(err).context(WRITE_UNCONFIRMED) } else { anyhow::Error::new(err) }
+            if writing {
+                anyhow::Error::new(err).context(WRITE_UNCONFIRMED)
+            } else {
+                anyhow::Error::new(err)
+            }
         })?;
-        ensure!(self.ready(), "{}", if writing { WRITE_UNCONFIRMED } else { "请求期间服务已停止。" });
+        ensure!(
+            self.ready(),
+            "{}",
+            if writing {
+                WRITE_UNCONFIRMED
+            } else {
+                "请求期间服务已停止。"
+            }
+        );
         Ok((code, bytes.to_vec()))
     }
 
@@ -506,11 +273,18 @@ impl Session {
             {
                 return Err(failure.context(message.to_owned()));
             }
-            return if writing { Err(failure.context(WRITE_UNCONFIRMED)) } else { Err(failure) };
+            return if writing {
+                Err(failure.context(WRITE_UNCONFIRMED))
+            } else {
+                Err(failure)
+            };
         }
         let started = Instant::now();
-        let mut envelope: Value = dtnext_json::from_slice(&bytes)
-            .context(if writing { WRITE_UNCONFIRMED } else { "管理查询没有返回有效结果。" })?;
+        let mut envelope: Value = dtnext_json::from_slice(&bytes).context(if writing {
+            WRITE_UNCONFIRMED
+        } else {
+            "管理查询没有返回有效结果。"
+        })?;
         if let Some((id, trace)) = &self.trace
             && let Some(key) = route.strip_prefix("players/1/partitions/")
         {
@@ -524,7 +298,12 @@ impl Session {
         }
         ensure!(
             envelope["ok"] == true && envelope.get("data").is_some(),
-            "{}", if writing { WRITE_UNCONFIRMED } else { "管理查询没有返回有效结果。" }
+            "{}",
+            if writing {
+                WRITE_UNCONFIRMED
+            } else {
+                "管理查询没有返回有效结果。"
+            }
         );
         Ok(envelope["data"].take())
     }

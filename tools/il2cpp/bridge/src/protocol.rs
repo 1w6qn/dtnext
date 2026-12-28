@@ -2,10 +2,11 @@
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::host::Arg;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Request {
     pub id: u64,
@@ -21,7 +22,7 @@ pub struct Request {
     pub argc: Option<i32>,
     /// 写入用的十六进制字节（`"0a0b"`）。
     pub hex: Option<String>,
-    pub args: Vec<serde_json::Value>,
+    pub args: Vec<Value>,
     /// `hook_method`：是否先调用原方法（需要能搬移入口指令），再决定返回值。
     pub call_original: Option<bool>,
     pub limit: Option<u64>,
@@ -34,87 +35,41 @@ pub struct Request {
     pub now: Option<bool>,
 }
 
-impl Default for Request {
-    fn default() -> Self {
-        Request {
-            id: 0,
-            op: String::new(),
-            class: None,
-            object: None,
-            field: None,
-            method: None,
-            name: None,
-            namespace: None,
-            image: None,
-            argc: None,
-            hex: None,
-            args: Vec::new(),
-            call_original: None,
-            limit: None,
-            since: None,
-            kind: None,
-            code: None,
-            chunk: None,
-            now: None,
-        }
-    }
-}
-
 impl Request {
     pub fn from_line(line: &str) -> Result<Request> {
-        let value: serde_json::Value = dtnext_json::from_str(line).context("请求不是合法 JSON")?;
+        let value: Value = dtnext_json::from_str(line).context("请求不是合法 JSON")?;
         Self::from_value(value)
     }
 
-    pub fn from_value(value: serde_json::Value) -> Result<Request> {
-        let obj = value.as_object().context("请求必须是 JSON 对象")?;
-        let op = obj
-            .get("op")
-            .and_then(|v| v.as_str())
-            .context("请求缺少字符串字段 op")?
-            .to_string();
-        let id = obj.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
-        let class = obj.get("class").map(parse_u64).transpose()?;
-        let object = obj.get("object").map(parse_u64).transpose()?;
-        let field = string_field(obj, "field")?;
-        let method = string_field(obj, "method")?;
-        let name = string_field(obj, "name")?;
-        let namespace = string_field(obj, "namespace")?;
-        let image = string_field(obj, "image")?;
-        let hex = string_field(obj, "hex")?;
-        let argc = obj.get("argc").and_then(|v| v.as_i64()).map(|v| v as i32);
-        let args = obj
-            .get("args")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let call_original = obj.get("call_original").and_then(|v| v.as_bool());
-        let limit = obj.get("limit").and_then(|v| v.as_u64());
-        let since = obj.get("since").and_then(|v| v.as_u64());
-        let kind = string_field(obj, "kind")?;
-        let code = string_field(obj, "code")?;
-        let chunk = string_field(obj, "chunk")?;
-        let now = obj.get("now").and_then(|v| v.as_bool());
+    pub fn from_value(mut value: Value) -> Result<Request> {
+        let obj = value.as_object_mut().context("请求必须是 JSON 对象")?;
+        let Some(Value::String(op)) = obj.remove("op") else {
+            bail!("请求缺少字符串字段 op");
+        };
+        let args = match obj.remove("args") {
+            Some(Value::Array(args)) => args,
+            _ => Vec::new(),
+        };
         Ok(Request {
-            id,
+            id: obj.get("id").and_then(Value::as_u64).unwrap_or(0),
             op,
-            class,
-            object,
-            field,
-            method,
-            name,
-            namespace,
-            image,
-            argc,
-            hex,
+            class: obj.get("class").map(parse_u64).transpose()?,
+            object: obj.get("object").map(parse_u64).transpose()?,
+            field: string_field(obj, "field")?,
+            method: string_field(obj, "method")?,
+            name: string_field(obj, "name")?,
+            namespace: string_field(obj, "namespace")?,
+            image: string_field(obj, "image")?,
+            hex: string_field(obj, "hex")?,
+            argc: obj.get("argc").and_then(Value::as_i64).map(|n| n as i32),
             args,
-            call_original,
-            limit,
-            since,
-            kind,
-            code,
-            chunk,
-            now,
+            call_original: obj.get("call_original").and_then(Value::as_bool),
+            limit: obj.get("limit").and_then(Value::as_u64),
+            since: obj.get("since").and_then(Value::as_u64),
+            kind: string_field(obj, "kind")?,
+            code: string_field(obj, "code")?,
+            chunk: string_field(obj, "chunk")?,
+            now: obj.get("now").and_then(Value::as_bool),
         })
     }
 
@@ -123,22 +78,19 @@ impl Request {
     }
 }
 
-fn string_field(
-    obj: &serde_json::Map<String, serde_json::Value>,
-    key: &str,
-) -> Result<Option<String>> {
-    match obj.get(key) {
-        None | Some(serde_json::Value::Null) => Ok(None),
-        Some(serde_json::Value::String(s)) => Ok(Some(s.clone())),
+fn string_field(obj: &mut serde_json::Map<String, Value>, key: &str) -> Result<Option<String>> {
+    match obj.remove(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
         Some(_) => bail!("字段 {key} 必须是字符串"),
     }
 }
 
 /// 解析 `u64` 指针：接受 `"0x..."`/`"123"` 字符串或 JSON 整数。
-pub fn parse_u64(value: &serde_json::Value) -> Result<u64> {
+pub fn parse_u64(value: &Value) -> Result<u64> {
     match value {
-        serde_json::Value::Number(n) => n.as_u64().context("指针必须是 u64"),
-        serde_json::Value::String(s) => parse_hex_u64(s),
+        Value::Number(n) => n.as_u64().context("指针必须是 u64"),
+        Value::String(s) => parse_hex_u64(s),
         _ => bail!("指针必须是字符串或整数"),
     }
 }
@@ -159,13 +111,13 @@ pub struct Response {
     pub id: u64,
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<serde_json::Value>,
+    pub data: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
 impl Response {
-    pub fn ok(id: u64, data: serde_json::Value) -> Response {
+    pub fn ok(id: u64, data: Value) -> Response {
         Response {
             id,
             ok: true,
@@ -194,12 +146,12 @@ impl Arg {
     /// 支持的写法：`null` / `true` / `"文本"` / 整数（按有符号 64 位传） /
     /// 小数（按 f64 传）/ 显式对象 `{"i4":1}`、`{"i8":1}`、`{"u8":1}`、
     /// `{"r4":1.5}`、`{"r8":1.5}`、`{"str":"x"}`、`{"ptr":"0x1234"}`。
-    pub fn from_json(value: &serde_json::Value) -> Result<Arg> {
+    pub fn from_json(value: &Value) -> Result<Arg> {
         match value {
-            serde_json::Value::Null => Ok(Arg::Null),
-            serde_json::Value::Bool(b) => Ok(Arg::Bool(*b)),
-            serde_json::Value::String(s) => Ok(Arg::Str(s.clone())),
-            serde_json::Value::Number(n) => {
+            Value::Null => Ok(Arg::Null),
+            Value::Bool(b) => Ok(Arg::Bool(*b)),
+            Value::String(s) => Ok(Arg::Str(s.clone())),
+            Value::Number(n) => {
                 if let Some(i) = n.as_i64() {
                     Ok(Arg::I8(i))
                 } else if let Some(f) = n.as_f64() {
@@ -208,7 +160,7 @@ impl Arg {
                     bail!("不支持的数字：{n}")
                 }
             }
-            serde_json::Value::Object(obj) => {
+            Value::Object(obj) => {
                 if let Some(v) = obj.get("i4") {
                     return Ok(Arg::I4(v.as_i64().context("i4 需要整数")? as i32));
                 }

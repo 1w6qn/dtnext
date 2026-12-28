@@ -51,10 +51,7 @@ struct Console {
     catalog: catalog::Catalog,
     capture: capture::Capture,
     confirmation: Option<Confirmation>,
-    busy: bool,
-    progress: &'static str,
-    feedback: Option<(String, bool)>,
-    clear_feedback: Option<Task<()>>,
+    jobs: Jobs,
 }
 
 impl Desktop {
@@ -116,6 +113,28 @@ fn encode(value: &str) -> String {
     percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
 
+impl TaskWindow for Console {
+    fn jobs(&mut self) -> &mut Jobs {
+        &mut self.jobs
+    }
+
+    fn task_error(&mut self, error: anyhow::Error, w: &mut Window, cx: &mut Context<Self>) {
+        if Session::unauthorized(&error) {
+            self.logout(w, cx);
+            self.notice("管理令牌无效，请重新登录。", true, cx);
+        } else {
+            if self
+                .session
+                .as_ref()
+                .is_some_and(|session| !session.ready())
+            {
+                self.logout(w, cx);
+            }
+            self.notice(format!("{error:#}"), true, cx);
+        }
+    }
+}
+
 impl Console {
     fn new(
         repo: PathBuf,
@@ -151,10 +170,7 @@ impl Console {
             catalog: catalog::Catalog::new(w, cx),
             capture: capture::Capture::new(w, cx),
             confirmation: None,
-            busy: false,
-            progress: "",
-            feedback: None,
-            clear_feedback: None,
+            jobs: Jobs::default(),
         };
         if app.service.managed() {
             app.login(None, w, cx);
@@ -167,7 +183,7 @@ impl Console {
                 if this
                     .update_in(cx, |app, w, cx| {
                         if app.session.is_none()
-                            || app.busy
+                            || app.jobs.busy()
                             || app.confirmation.is_some()
                             || !w.is_window_active()
                         {
@@ -219,7 +235,7 @@ impl Console {
     }
 
     fn login(&mut self, token: Option<String>, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.jobs.busy() {
             return;
         }
         self.token = Self::token_input(w, cx);
@@ -242,7 +258,7 @@ impl Console {
     }
 
     fn logout(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.jobs.busy() {
             return;
         }
         self.session = None;
@@ -253,7 +269,7 @@ impl Console {
         self.catalog = catalog::Catalog::new(w, cx);
         self.capture = capture::Capture::new(w, cx);
         self.confirmation = None;
-        self.feedback = None;
+        self.jobs.dismiss();
         cx.notify();
     }
 
@@ -265,39 +281,9 @@ impl Console {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy || self.confirmation.is_some() {
-            return;
+        if self.confirmation.is_none() {
+            self.submit(title, work, done, w, cx);
         }
-        self.busy = true;
-        self.progress = title;
-        if !title.is_empty() {
-            self.feedback = None;
-        }
-        cx.notify();
-        let task = cx.background_executor().spawn(async move { work() });
-        cx.spawn_in(w, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |app, w, cx| {
-                app.busy = false;
-                app.progress = "";
-                match result {
-                    Ok(data) => done(app, data, w, cx),
-                    Err(e) => {
-                        if Session::unauthorized(&e) {
-                            app.logout(w, cx);
-                            app.notice("管理令牌无效，请重新登录。", true, cx);
-                        } else {
-                            if app.session.as_ref().is_some_and(|session| !session.ready()) {
-                                app.logout(w, cx);
-                            }
-                            app.notice(format!("{e:#}"), true, cx);
-                        }
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn run<T: Send + 'static>(
@@ -323,7 +309,7 @@ impl Console {
             .update(cx, |_, window, app| {
                 window.activate_window();
                 launcher.update(app, |desktop, ctx| {
-                    if desktop.busy.is_some() {
+                    if desktop.jobs.busy() {
                         desktop.notice("启动台正在执行其他操作，请稍后再导入", true, ctx);
                         return;
                     }
@@ -342,15 +328,7 @@ impl Console {
     }
 
     fn notice(&mut self, msg: impl Into<String>, error: bool, cx: &mut Context<Self>) {
-        self.feedback = Some((msg.into(), error));
-        self.clear_feedback = Some(cx.spawn(async move |this, cx| {
-            Timer::after(Duration::from_secs(if error { 8 } else { 3 })).await;
-            let _ = this.update(cx, |app, cx| {
-                app.feedback = None;
-                cx.notify();
-            });
-        }));
-        cx.notify();
+        self.show_notice(msg.into(), error, cx);
     }
 
     fn confirm(
@@ -384,7 +362,7 @@ impl Console {
     }
 
     fn navigate(&mut self, page: Section, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.jobs.busy() {
             return;
         }
         self.section = page;

@@ -362,15 +362,15 @@ impl InputState {
 
 /// 把新事件喂给叠加层。
 fn feed_events(host: &PluginHost, seq: &mut u64) {
-    let (events, cursor, _, _) = host.event_page(Some(*seq), MAX_FEED_PER_TICK, |event| {
+    let page = host.events.page(Some(*seq), MAX_FEED_PER_TICK, |event| {
         !event.plugin.eq_ignore_ascii_case("overlay")
             && matches!(
                 event.kind.as_str(),
                 "log" | "warning" | "error" | "status" | "lua"
             )
     });
-    let mut batch = Vec::with_capacity(events.len());
-    for event in &events {
+    let mut batch = Vec::with_capacity(page.events.len());
+    for event in &page.events {
         batch.push(format!(
             "{{{}, {}}}",
             lua_quote(&event.kind),
@@ -389,7 +389,7 @@ fn feed_events(host: &PluginHost, seq: &mut u64) {
         }
         FED.fetch_add(batch.len() as u64, Ordering::Relaxed);
     }
-    *seq = cursor;
+    *seq = page.cursor;
 }
 
 fn run(host: Arc<PluginHost>, stop: Arc<AtomicBool>) {

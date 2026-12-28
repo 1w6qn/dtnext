@@ -19,9 +19,6 @@ fn chapter(s: &library::Slot) -> String {
 }
 
 impl Desktop {
-    pub(super) fn game_path(&self) -> &str {
-        self.client["path"].as_str().unwrap_or_default()
-    }
     pub(super) fn slot(&self) -> Option<&library::Slot> {
         self.library
             .slots
@@ -51,13 +48,15 @@ impl Desktop {
         } else {
             status("未发现本地服务", p.muted)
         };
-        let client = self.client["version"]
-            .as_str()
+        let client = self
+            .client
+            .version
+            .as_deref()
             .map(|v| format!("Windows   {v}"))
             .unwrap_or_else(|| {
-                if self.client.is_null() {
+                if self.client.pending() {
                     "检测中…"
-                } else if self.game_path().is_empty() {
+                } else if self.client.path.is_empty() {
                     "选择安装目录"
                 } else {
                     "版本未知"
@@ -65,8 +64,9 @@ impl Desktop {
                 .into()
             });
         let version = if self.official {
-            self.client["resourceVersion"]
-                .as_str()
+            self.client
+                .resource_version
+                .as_deref()
                 .map(resource_date)
                 .unwrap_or_else(|| "未检测到".into())
         } else {
@@ -100,7 +100,7 @@ impl Desktop {
                 )
                 .child(icon("down", 17., white())),
                 cx,
-                |a, _, _| a.dialog = Some(Dialog::Mode),
+                |a, _, _| a.dialog.show(Dialog::Mode),
             ))
             .child(
                 bold("明日方舟", if compact { 36. } else { 44. }, white())
@@ -121,7 +121,7 @@ impl Desktop {
                     if a.library.slots.is_empty() {
                         a.slot_dialog(None, w, c)
                     } else {
-                        a.dialog = Some(Dialog::Slots)
+                        a.dialog.show(Dialog::Slots)
                     }
                 },
             ));
@@ -242,8 +242,10 @@ impl Desktop {
             if self.history && selected {
                 continue;
             }
-            let mismatch = self.client["version"]
-                .as_str()
+            let mismatch = self
+                .client
+                .version
+                .as_deref()
                 .is_some_and(|v| v != r.client);
             let mut item = row()
                 .w_full()
@@ -283,7 +285,7 @@ impl Desktop {
                 ("version-info", i),
                 ghost("more", "", p.text),
                 cx,
-                move |a, _, _| a.dialog = Some(Dialog::Release(r.clone())),
+                move |a, _, _| a.dialog.show(Dialog::Release(r.clone())),
             )));
             count += 1;
         }
@@ -313,7 +315,7 @@ impl Desktop {
                             "acquire",
                             primary("download", "获取资源包", p),
                             cx,
-                            Self::open_acquire,
+                            |a, w, c| a.inspect_client(Inspection::Resources, w, c),
                         )),
                 ),
             )
@@ -358,11 +360,14 @@ impl Desktop {
     }
 
     pub(super) fn verify(&mut self, id: String, w: &mut Window, c: &mut Context<Self>) {
+        let dialog = self.dialog.revision;
         self.run(
             "正在校验资源文件…",
             move |repo| library::verify(repo, &id),
-            |a, _, _, c| {
-                a.dialog = None;
+            move |a, _, _, c| {
+                if a.dialog.revision == dialog {
+                    a.dialog.close();
+                }
                 a.notice("资源校验通过", false, c);
             },
             w,
@@ -542,18 +547,15 @@ impl Desktop {
     pub(super) fn client_page(&self, compact: bool, cx: &Context<Self>) -> Div {
         let p = self.theme.palette();
         let info = &self.client;
-        let found = info["found"] == true;
+        let found = info.found;
         let head = if found {
             summary(
                 "已检测到客户端",
                 rgb(0x8cefc7).into(),
-                format!(
-                    "Windows  {}",
-                    info["version"].as_str().unwrap_or("版本未知")
-                ),
+                format!("Windows  {}", info.version.as_deref().unwrap_or("版本未知")),
                 format!(
                     "资源版本    {}",
-                    info["resourceVersion"].as_str().unwrap_or("未检测到")
+                    info.resource_version.as_deref().unwrap_or("未检测到")
                 ),
                 compact,
             )
@@ -561,37 +563,38 @@ impl Desktop {
             summary(
                 "Windows",
                 white(),
-                if info.is_null() {
+                if info.pending() {
                     "检测中…"
                 } else {
                     "未选择客户端"
                 },
-                info["message"]
-                    .as_str()
+                info.message
+                    .as_deref()
                     .unwrap_or("正在查找游戏目录…")
                     .to_owned(),
                 compact,
             )
         };
         let path = if found {
-            self.game_path()
+            info.path.as_str()
         } else {
             "尚未指定目录"
         }
         .to_owned();
-        let components = self.components();
-        let install = matches!(components.files, BridgeFiles::Installable);
-        let update = matches!(components.files, BridgeFiles::UpdateAvailable);
-        let mut plugins = info["configuredPlugins"]
-            .as_array()
+        let files = info.bridge_files();
+        let install = matches!(files, BridgeFiles::Installable);
+        let update = matches!(files, BridgeFiles::UpdateAvailable);
+        let mut plugins = info
+            .configured_plugins
+            .as_ref()
             .map(|v| {
                 format!(
                     "已启用  {}  个插件",
-                    v.iter().filter(|v| v["enabled"] == true).count()
+                    v.iter().filter(|v| v.enabled() == Some(true)).count()
                 )
             })
             .unwrap_or_else(|| "未读取插件配置".into());
-        if components.plugin_issue.is_some() {
+        if info.plugin_tool_issue.is_some() {
             plugins.push_str(" · 仅查看配置");
         }
         let buttons = row()
@@ -607,7 +610,7 @@ impl Desktop {
                     "open-dir",
                     secondary("external", "", p).px(px(10.)),
                     cx,
-                    |a, _, c| c.open_with_system(Path::new(a.game_path())),
+                    |a, _, c| c.open_with_system(Path::new(&a.client.path)),
                 ))
             });
         let mut bridge_row = row()
@@ -624,12 +627,12 @@ impl Desktop {
                         row()
                             .gap(px(16.))
                             .child(bold("客户端桥", 20., p.text))
-                            .when(components.installed, |d| d.child(status("已安装", p.good))),
+                            .when(info.installed(), |d| d.child(status("已安装", p.good))),
                     )
                     .child(
                         label(
-                            info["bridgeCompatibility"]
-                                .as_str()
+                            info.bridge_compatibility
+                                .as_deref()
                                 .unwrap_or("请先选择游戏安装目录")
                                 .to_owned(),
                             15.,
@@ -656,18 +659,9 @@ impl Desktop {
                     cx,
                     move |a, w, c| {
                         if update || install {
-                            a.dialog = Some(Dialog::Bridge(update))
+                            a.dialog.show(Dialog::Bridge(update))
                         } else {
-                            a.run(
-                                "正在检查本地组件…",
-                                tasks::inspect,
-                                |app, info, _, _| {
-                                    app.client = info;
-                                    app.dialog = Some(Dialog::ClientInfo);
-                                },
-                                w,
-                                c,
-                            )
+                            a.inspect_client(Inspection::Components, w, c)
                         }
                     },
                 ))
@@ -675,7 +669,7 @@ impl Desktop {
                     "more-bridge",
                     ghost("more", "", p.text),
                     cx,
-                    |a, _, _| a.dialog = Some(Dialog::ClientInfo),
+                    |a, _, _| a.dialog.show(Dialog::ClientInfo),
                 ));
         }
         col()
@@ -720,16 +714,7 @@ impl Desktop {
                         )
                         .child(icon("right", 23., p.text)),
                     cx,
-                    |a, w, c| {
-                        let components = a.components();
-                        if components.plugin_issue.is_some() {
-                            a.dialog = Some(Dialog::PluginSummary);
-                        } else if components.can_edit_plugins() {
-                            a.plugins(None, w, c);
-                        } else {
-                            a.notice("请先选择游戏目录并核对客户端桥安装状态", true, c);
-                        }
-                    },
+                    Self::open_plugins,
                 )),
             )
     }
@@ -769,7 +754,7 @@ impl Desktop {
                             .border_color(white().opacity(0.45)),
                         cx,
                         move |a, _, _| {
-                            a.dialog = Some(Dialog::Stop {
+                            a.dialog.show(Dialog::Stop {
                                 restart_with: restart.then(|| service.restart_target(&a.library)),
                                 service: service.clone(),
                             });
@@ -789,7 +774,7 @@ impl Desktop {
                         ),
                         cx,
                         move |a, _, _| {
-                            a.dialog = Some(Dialog::Stop {
+                            a.dialog.show(Dialog::Stop {
                                 service: service.clone(),
                                 restart_with: Some(target.clone()),
                             })
@@ -865,7 +850,7 @@ impl Desktop {
                                 "instances",
                                 ghost("server", "切换实例", p.accent),
                                 cx,
-                                |a, _, _| a.dialog = Some(Dialog::Services),
+                                |a, _, _| a.dialog.show(Dialog::Services),
                             ))
                         })
                         .child(click(

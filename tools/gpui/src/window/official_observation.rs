@@ -118,9 +118,7 @@ impl Desktop {
             }
             obs::Block::EnableMonitor => {
                 self.go(Page::Client, cx);
-                if self.client["bridgeStatus"] == "registered"
-                    && !self.client["pluginToolIssue"].is_string()
-                {
+                if self.client.can_edit_plugins() {
                     self.plugins(None, w, cx);
                 } else {
                     self.refresh(w, cx);

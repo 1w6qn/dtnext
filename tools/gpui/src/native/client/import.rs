@@ -1,4 +1,7 @@
-use super::{Args, backend, create_file, fs, game, local_drive, os, path_text, resolve, same_path};
+use super::{
+    Args, backend, create_file, fs, game, local_drive, os, path_text, same_path,
+    tool::{self, Purpose},
+};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -186,7 +189,7 @@ pub(super) fn run(args: &Args) -> Result<Value> {
             .is_some_and(|p| same_path(&p, &game.join("Arknights.exe"))),
         "请仅运行所选目录的官服客户端。"
     );
-    let (cli, _) = resolve(args.repo(), &game, "runtime")?;
+    let cli = tool::resolve(args.repo(), &game, Purpose::Runtime)?;
     let parent = args.repo().join("run/native-gpui/reports");
     let out = Path::new(args.req("OutputDir")?);
     ensure!(

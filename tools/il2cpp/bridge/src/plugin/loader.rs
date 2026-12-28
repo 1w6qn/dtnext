@@ -130,10 +130,8 @@ pub unsafe fn load_dynamic(host: &std::sync::Arc<crate::plugin::PluginHost>, dir
             continue;
         }
         let shutdown = native::symbol(module, c"il2cpp_plugin_shutdown".as_ptr());
-        if !shutdown.is_null() {
-            host.add_dynamic_shutdown(std::mem::transmute(shutdown));
-        }
-        host.add_dynamic(name.clone());
+        let shutdown = (!shutdown.is_null()).then(|| std::mem::transmute(shutdown));
+        host.register_dynamic(name.clone(), shutdown);
         host.log(&format!("插件已加载：{name}（{}）", path.display()));
     }
 }

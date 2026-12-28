@@ -34,7 +34,7 @@ impl Capture {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Console>) -> Self {
         let search = field("路径 / UID / 查询串", w, cx);
         cx.subscribe_in(&search, w, |app, _, event: &InputEvent, w, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) && !app.busy {
+            if matches!(event, InputEvent::PressEnter { .. }) && !app.jobs.busy() {
                 app.refresh_capture(w, cx);
             }
         })
@@ -205,7 +205,7 @@ impl Console {
     }
 
     pub(super) fn tick_capture(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.capture.paused && !self.busy {
+        if !self.capture.paused && !self.jobs.busy() {
             self.load_capture(self.capture.query.clone(), w, cx);
         }
     }
@@ -364,7 +364,7 @@ impl Console {
                         ))
                     }),
             )
-            .child(c.records(compact, self.busy, p, cx));
+            .child(c.records(compact, self.jobs.busy(), p, cx));
         col()
             .gap(px(16.))
             .flex_shrink_0()
@@ -407,7 +407,7 @@ fn selector(
                 menu = menu.item(PopupMenuItem::new(name).checked(selected == i).on_click(
                     move |_, w, cx| {
                         let _ = owner.update(cx, |app, cx| {
-                            if !app.busy {
+                            if !app.jobs.busy() {
                                 set(&mut app.capture, i);
                                 app.refresh_capture(w, cx);
                             }

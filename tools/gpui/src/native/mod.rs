@@ -3,6 +3,7 @@ mod client;
 mod history;
 mod launch;
 mod manage;
+pub(crate) use client::BridgeStatus;
 pub(crate) use manage::Session;
 pub(crate) mod official;
 pub(crate) mod official_observation;
@@ -11,7 +12,7 @@ mod update;
 pub(crate) mod versions;
 
 use crate::{backend, path_text};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -69,6 +70,19 @@ impl Args {
     }
 }
 
+type Job = fn(&Args) -> Result<Value>;
+
+fn job(name: &str) -> Option<Job> {
+    match name {
+        "client-action" => Some(launch::run),
+        "client-remote" => Some(launch::launch_remote),
+        "history" => Some(history::run),
+        "tool-versions" => Some(versions::run),
+        "maintenance" => Some(versions::maintenance),
+        _ => client::job(name).or_else(|| manage::job(name)),
+    }
+}
+
 fn execute() -> Result<Value> {
     let mut tokens = std::env::args().skip(2);
     let name = tokens.next().context("缺少桌面任务名")?;
@@ -76,19 +90,8 @@ fn execute() -> Result<Value> {
         return update::run(tokens);
     }
     let args = Args::parse(crate::find_repo()?, tokens)?;
-    let op = name.as_str();
-    match op {
-        "client-action" | "client-remote" => launch::run(op, &args),
-        "history" => history::run(&args),
-        "tool-versions" | "maintenance" => versions::run(op, &args),
-        "client-inspect" | "client-live" | "client-plugins" | "client-bridge"
-        | "bridge-resolve" | "official-import" => client::run(op, &args),
-        "base-snapshot" | "manage-query" | "save-action" | "save-base-room" | "save-overview"
-        | "save-replay" | "save-squad" | "save-stronghold" | "friends" | "server-discover" => {
-            manage::run(op, &args)
-        }
-        _ => bail!("未知桌面任务"),
-    }
+    let run = job(&name).context("未知桌面任务")?;
+    run(&args)
 }
 
 pub(super) fn entry() -> i32 {

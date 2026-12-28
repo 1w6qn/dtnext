@@ -3,18 +3,18 @@ use super::*;
 impl Desktop {
     pub(super) fn client_details(&self) -> Div {
         let mut body = dialog_body();
-        for key in [
-            "bridgeCompatibility",
-            "versionMessage",
-            "resourceVersionMessage",
-            "pluginMessage",
-        ] {
-            if let Some(text) = self.client[key].as_str() {
-                body = body.child(text.to_owned());
-            }
+        for text in [
+            &self.client.bridge_compatibility,
+            &self.client.version_message,
+            &self.client.resource_version_message,
+            &self.client.plugin_message,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            body = body.child(text.clone());
         }
-        let components = self.components();
-        body = body.child(match components.files {
+        body = body.child(match self.client.bridge_files() {
             BridgeFiles::Missing => "未找到用于比对的本地 DLL，无法检查更新。",
             BridgeFiles::MissingProxy => "安装文件缺少代理加载器。",
             BridgeFiles::Installable => "本地安装文件已就绪。",
@@ -22,7 +22,7 @@ impl Desktop {
             BridgeFiles::UpdateAvailable => "本地构建与已安装的 DLL 不同，尚未替换。",
             BridgeFiles::Current => "已安装的 DLL 与本地构建一致。",
         });
-        if components.plugin_issue.is_none() {
+        if self.client.plugin_tool_issue.is_none() {
             body = body.child("插件配置工具可用。");
         }
 
@@ -32,9 +32,9 @@ impl Desktop {
     pub(super) fn plugin_summary(&self) -> Div {
         let p = self.theme.palette();
         let mut body = dialog_body();
-        if let Some(items) = self.client["configuredPlugins"].as_array() {
+        if let Some(items) = &self.client.configured_plugins {
             for item in items {
-                let state = match item["enabled"].as_bool() {
+                let state = match item.enabled() {
                     Some(true) => "已启用",
                     Some(false) => "已停用",
                     None => "使用默认值",
@@ -44,64 +44,42 @@ impl Desktop {
                         .justify_between()
                         .h(px(32.))
                         .flex_shrink_0()
-                        .child(
-                            label(
-                                item["label"].as_str().unwrap_or_default().to_owned(),
-                                16.,
-                                p.text,
-                            )
-                            .truncate(),
-                        )
+                        .child(label(item.label.clone(), 16., p.text).truncate())
                         .child(label(state, 14., p.muted)),
                 );
             }
-        } else if let Some(error) = self.client["pluginMessage"].as_str() {
+        } else if let Some(error) = self.client.plugin_message.as_deref() {
             body = body.child(error.to_owned());
         }
 
         body
     }
 
-    pub(super) fn plugin_editor(&self, info: &Value, cx: &Context<Self>) -> Div {
+    pub(super) fn plugin_editor(&self, info: &Plugins, cx: &Context<Self>) -> Div {
         let p = self.theme.palette();
         let mut body = dialog_body();
-        if let Some(rows) = info["rows"].as_array() {
-            for (i, item) in rows.iter().enumerate() {
-                let Some(field) = item["fields"]
-                    .as_array()
-                    .and_then(|fields| fields.iter().find(|f| f["key"] == "enabled"))
-                else {
-                    continue;
-                };
-                let on = field["value"] == true;
-                let id = item["id"].as_str().unwrap_or_default().to_owned();
-                let revision = info["revision"].as_str().unwrap_or_default().to_owned();
-                let item_row = row().justify_between().h(px(38.)).child(label(
-                    item["label"].as_str().unwrap_or(&id).to_owned(),
-                    16.,
-                    p.text,
-                ));
-                body = if item["explanation"] == "" && info["running"] != true {
-                    body.child(click(
-                        ("plugin", i),
-                        item_row.child(toggle(on, p)),
-                        cx,
-                        move |a, w, c| a.plugins(Some((id.clone(), !on, revision.clone())), w, c),
-                    ))
+        for (i, (name, on, change)) in info.switches().enumerate() {
+            let item =
+                row()
+                    .justify_between()
+                    .h(px(38.))
+                    .child(label(name.to_owned(), 16., p.text));
+            body = if let Some(change) = change {
+                body.child(click(
+                    ("plugin", i),
+                    item.child(toggle(on, p)),
+                    cx,
+                    move |a, w, c| a.plugins(Some(change.clone()), w, c),
+                ))
+            } else {
+                let state = if on {
+                    "已启用 · 只读"
                 } else {
-                    body.child(item_row.child(label(
-                        if on {
-                            "已启用 · 只读"
-                        } else {
-                            "已停用 · 只读"
-                        },
-                        14.,
-                        p.muted,
-                    )))
+                    "已停用 · 只读"
                 };
-            }
+                body.child(item.child(label(state, 14., p.muted)))
+            };
         }
-
         body
     }
 
@@ -111,17 +89,16 @@ impl Desktop {
         submit: &mut Option<&'static str>,
     ) -> Div {
         let p = self.theme.palette();
-        let components = self.components();
-        if let Some(message) = components.plugin_issue {
+        if let Some(message) = &self.client.plugin_tool_issue {
             content = content.child(div().text_color(p.warning).child(message.to_owned()));
         }
-        if components.plugin_issue.is_some()
+        if self.client.plugin_tool_issue.is_some()
             || matches!(
-                components.files,
+                self.client.bridge_files(),
                 BridgeFiles::Missing | BridgeFiles::MissingProxy
             )
         {
-            if self.client["canBuildBridge"] == true {
+            if self.client.can_build_bridge {
                 content = content.child(
                     div()
                         .text_color(p.muted)

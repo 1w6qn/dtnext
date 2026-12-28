@@ -1,20 +1,20 @@
 mod discovery;
 mod import;
+mod management;
 mod startup;
 
 use std::{
-    fs::File,
-    io::Write,
     path::{Path, PathBuf},
-    thread::sleep,
-    time::{Duration, Instant},
+    sync::Arc,
 };
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{backend, job, library::Release, native::os, path_text};
+use crate::{job, library::Release, path_text};
+pub(crate) use discovery::Listener;
+use management::Management;
 
 pub use discovery::discover;
 pub use import::import_channel;
@@ -32,8 +32,7 @@ pub struct Service {
     pub slot: String,
     pub release: String,
     pub log: PathBuf,
-    work: Option<PathBuf>,
-    _import_parent: Option<std::sync::Arc<std::process::ChildStdin>>,
+    management: Option<Arc<Management>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -45,64 +44,6 @@ pub struct Backup {
 }
 
 impl Service {
-    pub fn managed(&self) -> bool {
-        self.work.is_some()
-    }
-
-    pub(crate) fn managed_work(&self) -> Result<&Path> {
-        let work = self.work.as_deref().context("非托管服务需要输入管理令牌")?;
-        self.receipt()?;
-        Ok(work)
-    }
-
-    fn receipt(&self) -> Result<Vec<u8>> {
-        let run = self.log.parent().context("没有桌面托管记录")?;
-        let marker = run.join("host.json");
-        ensure!(os::plain(&marker), "托管凭据位置已变化");
-        let bytes = backend::read_limit(&marker, 2048)?;
-        let record: Value = dtnext_json::from_slice(&bytes)?;
-        ensure!(
-            record["schema"] == 1
-                && record["pid"] == self.pid
-                && record["slot"] == self.slot
-                && record["release"] == self.release
-                && record["run"].as_str() == run.file_name().and_then(|s| s.to_str())
-                && !run.join("stop.request").try_exists()?
-                && !run.join("stopped.json").try_exists()?,
-            "实例已变化或正在停服，请刷新"
-        );
-        Ok(bytes)
-    }
-
-    pub fn stop(&self) -> Result<()> {
-        let work = self.work.as_ref().context("仅能停止本机桌面托管的服务")?;
-        let receipt = self.receipt()?;
-        let run = self.log.parent().context("没有托管目录")?;
-        // 服务端逐字节核对身份，写完分片快照后才出具同一份回执。
-        let mut request = tempfile::NamedTempFile::new_in(run)?;
-        request.write_all(&receipt)?;
-        request.as_file().sync_all()?;
-        request
-            .persist_noclobber(run.join("stop.request"))
-            .map_err(|err| err.error)?;
-        let started = Instant::now();
-        loop {
-            if File::open(work.join("host.lock")).is_ok() {
-                ensure!(
-                    backend::read_limit(&run.join("stopped.json"), 2048)
-                        .is_ok_and(|data| data == receipt),
-                    "未收到正常停服回执，请检查服务日志"
-                );
-                return Ok(());
-            }
-            ensure!(
-                started.elapsed() < Duration::from_secs(60),
-                "停服请求已发送，等待保存回执超时"
-            );
-            sleep(Duration::from_millis(200));
-        }
-    }
-
     fn launch(&self, repo: &Path, release: &Release, game_dir: &str) -> Result<()> {
         self.request(
             repo,
@@ -126,8 +67,7 @@ impl Service {
     }
 
     fn request(&self, repo: &Path, operation: &str, options: &[&str]) -> Result<Value> {
-        let work = self.work.as_ref().context("请选择本机托管服务")?;
-        self.receipt()?;
+        let work = self.checked_work("请选择本机托管服务")?;
         let pid = self.pid.to_string();
         let port = self.manage.to_string();
         let game = self.game.to_string();

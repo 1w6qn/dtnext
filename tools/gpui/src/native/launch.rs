@@ -600,13 +600,19 @@ fn incompatible(log: &Path) -> bool {
         .any(|s| s.contains("存档目录格式不兼容"))
 }
 
-pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
+pub(super) fn launch_remote(args: &Args) -> Result<Value> {
+    let game = client::game(args)?;
+    ensure!(
+        client::bridge_status(args.repo(), &game) == client::BridgeStatus::Registered,
+        "找不到装有已登记桥的游戏客户端。"
+    );
+    remote(args, &game)
+}
+
+pub(super) fn run(args: &Args) -> Result<Value> {
+    use client::BridgeStatus;
     let game = client::game(args)?;
     let status = client::bridge_status(args.repo(), &game);
-    if op == "client-remote" {
-        ensure!(status == "registered", "找不到装有已登记桥的游戏客户端。");
-        return remote(args, &game);
-    }
     let action = args.req("Action")?;
     let private = match action {
         "private" | "configure-private" => true,
@@ -615,7 +621,7 @@ pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
     };
     let configure = action.starts_with("configure-");
     ensure!(
-        status == "registered" || (!private && status == "clean"),
+        status == BridgeStatus::Registered || (!private && status == BridgeStatus::Clean),
         "客户端桥未安装或安装记录不匹配。"
     );
     let service = private.then(|| local_service(args, &game)).transpose()?;
@@ -624,7 +630,7 @@ pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
             json!({"action":action,"bridge":status,"version":client::version(&game)?,"checkOnly":true}),
         );
     }
-    if status == "clean" {
+    if status == BridgeStatus::Clean {
         closed(args.repo())?;
         return if configure {
             Ok(json!({"action":action,"changed":false}))
