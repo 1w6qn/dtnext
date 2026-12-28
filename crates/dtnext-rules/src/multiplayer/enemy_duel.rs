@@ -6,7 +6,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use serde::{Deserialize, Serialize};
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
-use crate::reward_claim::{self, DuplicateIds, Medals, Request, Requirement};
+use crate::reward_claim::{self, Medals, Request, Requirement};
 use content::{active_stage, Activity, TYPE};
 pub(crate) use settle::rank_progress;
 use settle::ResultData;
@@ -45,8 +45,10 @@ pub fn is_activity(package: &Package, activity_id: &str) -> bool {
     content::basic(package, activity_id).is_some()
 }
 
-pub fn refresh(state: &mut PlayerState, package: Option<&Package>, now: i64) -> RuleResult {
-    let package = some_or!(package.filter(|_| entry_unlocked(state)), return Ok(()));
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
+    if !entry_unlocked(state) {
+        return Ok(());
+    }
     let mut ids: Vec<_> = content::details(package).map(|(id, _)| id).collect();
     ids.sort_unstable();
     for id in ids {
@@ -429,7 +431,7 @@ fn claim(
     });
     let claim = Request::one_or_all(id, point, now)
         .select(rows, "争锋频道奖励尚未开放或积分不足")?
-        .direct(&got, DuplicateIds::Keep)?
+        .direct(&got)?
         .grant_recorded(state, package, now, &path, got, Medals::Push(activity.id))?;
     Ok(if id.is_some() {
         json!({"items":claim.items})

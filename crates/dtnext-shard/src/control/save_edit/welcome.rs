@@ -88,10 +88,7 @@ impl SavePartition<'_> {
             return Err(Conflict);
         }
         worker
-            .commit_save_edit(uid, now, |staged| {
-                *staged = candidate;
-                Ok(())
-            })
+            .commit_save_edit(uid, now, candidate)
             .map_err(|err| {
                 tracing::warn!(
                     uid,

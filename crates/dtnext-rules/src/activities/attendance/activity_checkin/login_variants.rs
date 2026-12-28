@@ -1,9 +1,8 @@
-use super::Event;
 use dtnext_rules_core::prelude::*;
 use super::{
-    activity_state, activity_window, checkin_window, game_day_key,
+    activity_state, activity_window, checkin_window, detail, flat_expiries, game_day_key, granted_json,
     json_reward, orundum_receipt, require_dyn_act_config, require_type,
-    response_field, write_activity,
+    response_field, rewards_from_record, write_activity, Event, HISTORY,
 };
 use crate::random;
 
@@ -164,7 +163,7 @@ pub(super) fn refresh_unique(
     activity_window(package, activity_id, now)?;
     let path = ["activity", UNIQUE, activity_id, "reward"];
     if !state.contains(&path) {
-        state.set_i64(&path, 1)?;
+        state.set_i64(&path, HISTORY.ready)?;
     }
     Ok(())
 }
@@ -193,21 +192,49 @@ fn has_reward_item(state: &mut PlayerState, reward: &RewardBundle) -> bool {
     }
 }
 
-pub(super) fn unique_claim(
+#[derive(Clone, Copy)]
+pub(super) enum Login {
+    Standard,
+    Unique,
+}
+
+pub(super) fn login_claim(
     state: &mut PlayerState,
     event: Event<'_>,
+    login: Login,
 ) -> RuleResult<Map<String, Value>> {
-    let Event { package, now, id: activity_id } = event;
-    require_type(package, activity_id, UNIQUE)?;
-    activity_window(package, activity_id, now)?;
-    let path = ["activity", UNIQUE, activity_id, "reward"];
-    if let Some(marker) = state.object_row(&path) {
-        let marker = marker.as_i64().or_internal("唯一登录奖励领取标记无效")?;
-        if marker == 0 {
-            return Ok(response_field("reward", &[]));
-        }
+    let Event { package, now, id } = event;
+    let (family, rule) = match login {
+        Login::Standard => ("LOGIN_ONLY", "领取活动登录奖励"),
+        Login::Unique => (UNIQUE, "按持有情况领取唯一登录奖励"),
+    };
+    require_type(package, id, family)?;
+    activity_window(package, id, now)?;
+    let path = ["activity", family, id, "reward"];
+    let marker = match login {
+        Login::Standard => state.get_i64(&path),
+        Login::Unique => state.object_row(&path)
+            .map(|value| value.as_i64().or_internal("唯一登录奖励领取标记无效")).transpose()?,
+    };
+    if marker == Some(HISTORY.claimed) {
+        return Ok(response_field("reward", &[]));
     }
-    let config = require_dyn_act_config(package, activity_id)?;
+    let items = match login {
+        Login::Standard => {
+            let config = detail(package, "DefaultLoginData", id)
+                .ok_or_else(|| RuleError::bad_request(format!("活动 {id} 没有登录奖励配置")))?;
+            let rewards = rewards_from_record(package, config, "ItemList")?;
+            granted_json(&event.grant(state, &rewards, Some(&flat_expiries(config)))?)
+        }
+        Login::Unique => grant_unique(state, event)?,
+    };
+    crate::reward_claim::mark(state, &path, HISTORY.claimed, rule)?;
+    Ok(Map::from_iter([("reward".into(), items)]))
+}
+
+fn grant_unique(state: &mut PlayerState, event: Event<'_>) -> RuleResult<Value> {
+    let Event { package, id, .. } = event;
+    let config = require_dyn_act_config(package, id)?;
     let rows = config
         .field_array("itemList").filter(|rows| !rows.is_empty()).or_internal("唯一登录缺少奖励配置")?;
     let rewards = rows.iter().map(|row| json_reward(package, &row["rewardItem"]))
@@ -218,7 +245,5 @@ pub(super) fn unique_claim(
             (!check || !has_reward_item(state, &reward)).then_some(reward)
         })
         .collect::<Vec<_>>();
-    let items = event.grant_login(state, &rewards, None)?;
-    state.set_i64(&path, 0)?;
-    Ok(Map::from_iter([("reward".into(), items)]))
+    event.grant_login(state, &rewards, None)
 }

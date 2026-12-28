@@ -56,7 +56,7 @@ player_operation! { |uid, now|
     /// 从已有账号读取留言板，访问好友时不能新建其存档。
     MessageBoardSnapshot {} [Skip] => message_board_snapshot();
     SetCardShowMedal { boards: Vec<dtnext_rules::MedalBoardChoice> } [Ordinary] =>
-        commit_user_request_checked(persist::OP_SET_CARD_SHOW_MEDALS, |player, package| {
+        request(persist::OP_SET_CARD_SHOW_MEDALS).commit_action(|player, package| {
             let previous = player.player.version();
             dtnext_rules::set_card_show_medals(&mut player.player, package, &boards)?;
             let view = (player.player.version() != previous)
@@ -72,7 +72,7 @@ player_operation! { |uid, now|
             Ok(crate::ShardReply::plain(response::set_card_show_medal_body(part.as_bytes())))
         });
     ReceiveSocialPoint {} [Ordinary] =>
-        commit_user_request_checked(persist::OP_RECEIVE_SOCIAL_POINT_V2, |player, package| {
+        request(persist::OP_RECEIVE_SOCIAL_POINT_V2).commit_action(|player, package| {
             if let Some(package) = package {
                 // Expire the preceding day's excess before today's new grant.
                 // Refreshing the separately stored reward is not a credit.
@@ -86,7 +86,7 @@ player_operation! { |uid, now|
 }
 
 player_rules! { |now, player|
-    SetAssistCharList { assist_char_list: Vec<serde_json::Value> } [user OP_SET_ASSIST_CHAR_LIST_V2]
+    SetAssistCharList { assist_char_list: Vec<serde_json::Value> } [commit_action OP_SET_ASSIST_CHAR_LIST_V2]
         |_| outcome = dtnext_rules::set_assist_char_list(player.package.as_deref(), &assist_char_list)
         log("player::account", count = outcome.count, "setAssistCharList") => set_assist_char_list_body;
 }

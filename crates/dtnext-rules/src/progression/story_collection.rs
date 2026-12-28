@@ -124,7 +124,7 @@ pub mod legacy {
             .to_json()
         };
         init(state, id)?;
-        state.set_i64(&claimed, 1)?;
+        crate::reward_claim::mark(state, &claimed, 1, "旧故事集累计点数达到领奖档位")?;
         Ok(ClaimedReward { reward: output })
     }
 

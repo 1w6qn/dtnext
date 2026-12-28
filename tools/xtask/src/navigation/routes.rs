@@ -114,7 +114,7 @@ fn trace(
     };
     let mut trace = Trace::default();
     let operations = source::operations()?;
-    if let Some(op) = operations.iter().find(|op| op.covers(domain, action)) {
+    if let Some(op) = operations.iter().find(|op| op.domain.as_deref() == Some(domain)) {
         let binding = "crates/dtnext-net/src/bindings/ordinary.rs";
         let line = fs::read_to_string(binding)?
             .lines()
@@ -221,6 +221,7 @@ struct Trace {
     rules: Vec<String>,
     operations: BTreeSet<String>,
     policies: BTreeSet<String>,
+    refreshes: BTreeSet<String>,
     write_inputs: BTreeMap<String, BTreeSet<String>>,
     updates: BTreeSet<String>,
 }
@@ -247,35 +248,35 @@ fn action_arm<'a>(body: &'a [Token], variant: &str) -> Option<(usize, &'a [Token
         if word(ts, action) != "action" || word(ts, action + 1) != "{" {
             return;
         }
-        let arms = &ts[action + 1].inner;
-        for (j, t) in arms.iter().enumerate() {
-            if t.word != variant || j < 3 || word(arms, j - 3) != "Action" {
-                continue;
-            }
-            let mut n = j + 1 + usize::from(matches!(word(arms, j + 1), "{" | "("));
-            while word(arms, n) == "|" && word(arms, n + 1) == "Action" {
-                n += 5;
-            }
-            if word(arms, n) != "=" || word(arms, n + 1) != ">" {
-                continue;
-            }
-            let expr = &arms[n + 2..];
-            let len = if word(expr, 0) == "{" {
-                1
-            } else {
-                expr.iter()
-                    .position(|t| t.word == ",")
-                    .unwrap_or(expr.len())
-            };
-            let scope = if len == 1 && word(expr, 0) != "{" {
-                body
-            } else {
-                &expr[..len]
-            };
-            found = Some((t.line, scope));
+        if let Some((line, arm)) = variant_arm(&ts[action + 1].inner, "Action", variant) {
+            let scope = if arm.len() == 1 && word(arm, 0) != "{" { body } else { arm };
+            found = Some((line, scope));
         }
     });
     found
+}
+
+fn variant_arm<'a>(arms: &'a [Token], family: &str, variant: &str) -> Option<(usize, &'a [Token])> {
+    for (j, t) in arms.iter().enumerate() {
+        if t.word != variant || j < 3 || word(arms, j - 3) != family {
+            continue;
+        }
+        let mut n = j + 1 + usize::from(matches!(word(arms, j + 1), "{" | "("));
+        while word(arms, n) == "|" && word(arms, n + 1) == family {
+            n += 5 + usize::from(matches!(word(arms, n + 5), "{" | "("));
+        }
+        if word(arms, n) != "=" || word(arms, n + 1) != ">" {
+            continue;
+        }
+        let expr = &arms[n + 2..];
+        let len = if word(expr, 0) == "{" {
+            1
+        } else {
+            expr.iter().position(|t| t.word == ",").unwrap_or(expr.len())
+        };
+        return Some((t.line, &expr[..len]));
+    }
+    None
 }
 
 fn path(ts: &[Token], i: usize) -> String {

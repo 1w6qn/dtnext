@@ -57,7 +57,7 @@ mod worker {
             } else {
                 OP_SHOP_REFRESH_MONTHLY
             };
-            self.commit_user_request_checked(uid, now, operation, |player, _| {
+            self.request(uid, now, operation).commit_action(|player, _| {
                 let state = &mut player.player;
                 if matches!(kind, Kind::Low | Kind::High | Kind::Classic | Kind::Extra) {
                     dtnext_rules::refresh_monthly_shop(state, &tables, now)?;
@@ -179,7 +179,7 @@ mod worker {
             } else {
                 OP_SHOP_DECOMPOSE_POTENTIAL
             };
-            self.commit_user_request_checked(uid, now, operation, |player, package| {
+            self.request(uid, now, operation).commit_action(|player, package| {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法分解潜能道具"))?;
                 let outcome = dtnext_rules::decompose_potential_item(
@@ -212,11 +212,8 @@ mod worker {
         ) -> ShardResult {
             self.require_purchase_allowed(uid, good_id, false)?;
             let tables = self.resources.shop.clone();
-            self.commit_user_request_checked(
-                uid,
-                now,
-                OP_SHOP_USE_VOUCHER_SKIN,
-                |player, package| {
+            self.request(uid, now, OP_SHOP_USE_VOUCHER_SKIN)
+                .commit_action(|player, package| {
                     dtnext_rules::use_voucher_skin(
                         &mut player.player,
                         package,
@@ -229,8 +226,7 @@ mod worker {
                     )?
                     .require_accepted()?;
                     Ok(player.delta_reply(response::shop_use_voucher_skin_body))
-                },
-            )
+                })
         }
 
         pub(super) fn template_shop_get_good_list(

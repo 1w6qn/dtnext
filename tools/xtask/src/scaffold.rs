@@ -152,10 +152,9 @@ pub fn refresh(_state: &mut PlayerState, _package: &Package, _now: i64) -> RuleR
 "#
     ));
     registration.push_str(&format!(r#"
-// 如需在线刷新，完成 refresh 后再加入 crates/dtnext-shard/src/activities/refresh.rs 的 refresh_personal_activities
-self.refresh_open_activity(
-    uid, now, {op}, rules::{domain}::rewarding, rules::{domain}::refresh,
-)?;
+// 如需在线刷新，完成 refresh 后加入 crates/dtnext-shard/src/activities/refresh.rs
+// 在 refresh_personal_activities 的 refresh_group 列表中按执行顺序插入
+refresh!({op}, rules::{domain}::refresh).open(rules::{domain}::rewarding),
 "#));
 }
 

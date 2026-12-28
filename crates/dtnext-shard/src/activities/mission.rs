@@ -1,5 +1,5 @@
 use crate::player_ops::activity::ActivityMissionClaim;
-use dtnext_rules::mission::{ActivityClaim, collection, confirm_activity_missions, mission_only};
+use dtnext_rules::mission::{ActivityClaim, confirm_activity_missions};
 
 use crate::{
     persist, response, ShardError, ShardReply, ShardResult,
@@ -7,20 +7,6 @@ use crate::{
 };
 
 impl ShardWorker {
-    pub(crate) fn refresh_collection(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_activity_if_needed(
-            uid, now, persist::OP_COLLECTION, collection::needs_refresh, collection::refresh,
-        )
-    }
-
-    pub(crate) fn refresh_mission_only(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_activity_if_needed(
-            uid, now, persist::OP_ACTIVITY_MISSION,
-            |state, package, now| mission_only::reward_open(package, now) || mission_only::has_entry(state),
-            mission_only::refresh,
-        )
-    }
-
     pub(crate) fn confirm_activity_mission(
         &mut self,
         uid: &str,
@@ -45,11 +31,8 @@ impl ShardWorker {
         if activity_id == dtnext_rules::rune::ACTIVITY_ID {
             return self.claim_act5d1(uid, now, claim, encode);
         }
-        self.commit_event_request(
-            uid,
-            now,
-            persist::OP_ACTIVITY_MISSION,
-            |player, package| {
+        self.request(uid, now, persist::OP_ACTIVITY_MISSION)
+            .commit_events(|player, package| {
                 let package = package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
                 let outcome = confirm_activity_missions(
                     &mut player.player, package, now, activity_id, claim,
@@ -58,7 +41,6 @@ impl ShardWorker {
                 let delta = player.take_delta_part();
                 let bytes = encode(&items, delta.as_bytes());
                 Ok(ShardReply::plain(bytes))
-            },
-        )
+            })
     }
 }

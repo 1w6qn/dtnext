@@ -1,5 +1,4 @@
 use super::*;
-use crate::commit::PlayerWrite;
 use autochess::AutoChessData;
 use dtnext_rules::TemplateShopTables;
 use dtnext_store::wal::AppendDurability;
@@ -146,13 +145,11 @@ impl Command<'_> {
             rooms,
             ..
         } = *self;
-        let write = PlayerWrite::new(now, persist::OP_AUTOCHESS, self.durability());
         let mut held = None;
-        let result = worker.commit_with_receipt(
-            uid,
-            write,
-            |player, package| self.execute(player, package, &mut held),
-            |worker, staged, (mut reply, events)| {
+        let result = worker.request(uid, now, persist::OP_AUTOCHESS)
+            .durability(self.durability())
+            .commit_with(|receipt, player, package| {
+                let (mut reply, events) = self.execute(player, package, &mut held)?;
                 let rewards = if matches!(
                     action,
                     "buyGood"
@@ -161,14 +158,13 @@ impl Command<'_> {
                         | "multiBattleFinish"
                         | "finishGuideBattle"
                 ) {
-                    worker.reward_notices(uid, staged, now)?
+                    receipt.rewards(&mut player.player)?
                 } else {
                     Vec::new()
                 };
                 reply.attach_push_batches(events, rewards, true)?;
                 Ok(reply)
-            },
-        );
+            });
         if let (Some(guard), Some(rooms)) = (held, rooms) {
             // WAL 末帧结果不确定时保留待提交记录，待重启校验后再决定发布或丢弃。
             if worker.store.as_ref().is_some_and(ShardStore::wal_usable) {

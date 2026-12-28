@@ -7,16 +7,6 @@ use crate::server::{PostContext, assist, bad_request};
 
 crate::bindings::forward_commands! {
     rlv2 => [Rlv2Command] {
-        buy_goods(req) => Rlv2Command::ShopAction {
-            buy: req.select,
-            recycle: Vec::new(),
-            leave: req.leave.unwrap_or(0) != 0,
-        };
-        leave_shop(_) => Rlv2Command::ShopAction {
-            buy: Vec::new(),
-            recycle: Vec::new(),
-            leave: true,
-        };
         battle_finish(req) => Rlv2Command::BattleFinish {
             data: req.data,
             sky_snapshot: req.rlv2_data["battleSnapshot"].as_str().map(str::to_owned),
@@ -33,6 +23,8 @@ crate::bindings::forward_commands! {
         } => Rlv2Command::ScrapChangeVehicle { inst_id };
     };
     manual { get_ticket_assist_list, }
+    [Rlv2Command, recycle = Vec::new()] { buy_goods as ShopAction, }
+    [Rlv2Command, buy = Vec::new(), recycle = Vec::new(), leave = true] { leave_shop as ShopAction, }
     [Rlv2Command] {
         scrap_lose_scrap as ScrapDiscard,
         special_zone_leave as LeaveSpecialZone,

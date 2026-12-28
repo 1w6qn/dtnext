@@ -1,21 +1,15 @@
-use dtnext_contract::{request, response};
 use dtnext_rules::{BuyOutcome, GrantedItem, ShopListKind, ShopPurchase};
-use dtnext_shard::player_ops::shop::{ShopDecomposePotential, ShopList};
-use dtnext_shard::{self as shard, PlayerUpdate, player_ops};
+use dtnext_shard::player_ops::shop::ShopList;
+use dtnext_shard::player_ops;
 use serde_json::to_vec;
 
 use super::PlayerResponse;
 use crate::server::PostContext;
 
 crate::bindings::forward_commands! {
-    shop {
-        decompose_potential_item(req) => ShopDecomposePotential {
-            classic: false, char_inst_ids: req.char_inst_id_list,
-        };
-        decompose_classic_potential_item(req) => ShopDecomposePotential {
-            classic: true, char_inst_ids: req.char_inst_id_list,
-        };
-    };
+    shop;
+    [player_ops::shop, classic = false] { decompose_potential_item as ShopDecomposePotential, }
+    [player_ops::shop, classic = true] { decompose_classic_potential_item as ShopDecomposePotential, }
     [ShopList { kind = ShopListKind }] {
         low_good_list as Low, high_good_list as High, classic_good_list as Classic,
         extra_good_list as Extra, lmtgs_good_list as Lmtgs, epgs_good_list as Epgs,
@@ -59,7 +53,31 @@ fn with_result(
     Ok(body(0, &items, delta))
 }
 
-macro_rules! encode_purchase {
+macro_rules! bind_purchases {
+    ($domain:ident($purchase:ident);
+        $($action:ident $(=> $variant:ident)? $(($kind:ident))? $(, $op:ident)?;)+
+    ) => {
+        macro_rules! bind {
+            $(($action, $cmd:ident, $request:ident, $input:tt, $encoder:ident, $output:tt, [() ()]) => {
+                $crate::bindings::player_commands! {
+                    $action(req: dtnext_contract::request::$request) =>
+                        dtnext_shard::PlayerUpdate::$domain($(dtnext_shard::$op,)? |_out, delta| {
+                            $crate::bindings::shop::bind_purchases!(
+                                dtnext_contract::response::$encoder, _out, delta, $output
+                            )
+                        }).bind($crate::bindings::mapped_command!(
+                            req, $purchase $(::$variant)?, $input $(, kind: ShopListKind::$kind)?
+                        ));
+                }
+            };)+
+            ($other:ident, manual) => {};
+            ($other:ident, $cmd:ident, $request:ident, $input:tt, $encoder:ident, $output:tt, $policy:tt) => {};
+        }
+        dtnext_contract::for_each_delta_handler!($domain, bind);
+    };
+    ($body:path, $out:ident, $delta:ident, {item_list: Json, delta: Delta}) => {
+        Ok($body(&serde_json::to_vec(&$out.items)?, $delta))
+    };
     ($body:path, $out:ident, $delta:ident, {result: I64, items: Json, delta: Delta}) => {
         with_result($out, $delta, $body)
     };
@@ -74,26 +92,10 @@ macro_rules! encode_purchase {
     };
 }
 
-macro_rules! bind_purchases {
-    ($($action:ident => $variant:ident $(($kind:ident))?, $op:ident;)+) => {
-        macro_rules! bind {
-            $(($action, $cmd:ident, $request:ident, $input:tt, $encoder:ident, $output:tt, [new mapped ()]) => {
-                crate::bindings::player_commands! {
-                    $action(req: request::$request) => PlayerUpdate::shop(shard::$op, |_out, delta| {
-                        encode_purchase!(response::$encoder, _out, delta, $output)
-                    }).bind(crate::bindings::mapped_command!(
-                        req, ShopPurchase::$variant, $input $(, kind: ShopListKind::$kind)?
-                    ));
-                }
-            };)+
-            ($other:ident, manual) => {};
-            ($other:ident, $cmd:ident, $request:ident, $input:tt, $encoder:ident, $output:tt, $policy:tt) => {};
-        }
-        dtnext_contract::for_each_delta_handler!(shop, bind);
-    };
-}
+pub(crate) use bind_purchases;
 
 bind_purchases! {
+    shop(ShopPurchase);
     buy_classic_good => Store(Classic), OP_SHOP_BUY_CLASSIC_GOOD;
     buy_epgs_good => Store(Epgs), OP_SHOP_BUY_EPGS_GOOD;
     buy_extra_good => Store(Extra), OP_SHOP_BUY_EXTRA_GOOD;

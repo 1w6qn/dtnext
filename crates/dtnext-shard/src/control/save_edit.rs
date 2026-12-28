@@ -36,11 +36,6 @@ struct SavePartition<'a> {
     before: String,
 }
 
-enum SaveWrite {
-    Partition(Value),
-    Run(PlayerState),
-}
-
 impl ShardWorker {
     pub(super) fn control_edit_save(
         &mut self,
@@ -102,16 +97,12 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
-        change: impl FnOnce(&mut PlayerState) -> ShardResult<()>,
+        candidate: PlayerState,
     ) -> ShardResult<()> {
-        self.commit_required_request(
-            uid,
-            now,
-            persist::OP_OPERATOR_EDIT_SAVE,
-            AppendDurability::Sync,
-            "存档持久化不可用",
-            |staged, _| change(&mut staged.player),
-        )?;
+        self.request(uid, now, persist::OP_OPERATOR_EDIT_SAVE)
+            .durability(AppendDurability::Sync)
+            .require_store("存档持久化不可用")
+            .commit_state(candidate)?;
         self.players
             .get_mut(uid)
             .expect("edited player is resident")
@@ -187,22 +178,17 @@ impl SavePartition<'_> {
         let pending = if run {
             self.stage_run(player, edit, value_changed, &mut result)?
         } else if apply && value_changed {
-            Some((guard(uid, key, &edit.value)?, SaveWrite::Partition(edit.value)))
+            let after = guard(uid, key, &edit.value)?;
+            let mut staged = player.fork();
+            staged.import_partition_with_delta(key, edit.value).map_err(storage)?;
+            Some((after, staged))
         } else {
             None
         };
         let before = self.before;
-        let revision = if let Some((after, write)) = pending {
+        let revision = if let Some((after, candidate)) = pending {
             worker
-                .commit_save_edit(uid, now, |staged| match write {
-                    SaveWrite::Partition(value) => staged
-                        .import_partition_with_delta(key, value)
-                        .map_err(crate::anyhow_to_shard),
-                    SaveWrite::Run(candidate) => {
-                        *staged = candidate;
-                        Ok(())
-                    }
-                })
+                .commit_save_edit(uid, now, candidate)
                 .map_err(|err| {
                     tracing::warn!(
                         uid,

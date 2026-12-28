@@ -184,7 +184,7 @@ pub mod main_buff {
         out.reward_items
             .extend(items.iter().map(GrantedItem::to_json));
         merge_items(&mut out.items, items);
-        write_node(state, mission, MISSION_STATE_CLAIMED, 1, 1)?;
+        common::mark_progress_claimed(state, mission, MissionProgress { target: 1, value: 1 })?;
         complete_rewardless_activity_group(state, ID, group)?;
         out.changed = true;
         Ok(())
@@ -303,9 +303,7 @@ pub mod mission_only {
             return Ok(out);
         }
         grant_mission_rewards(state, pkg, now, &group.rewards, &mut out, &group.ty)?;
-        out.group_rewards = out.reward_items.clone();
-        state.set_i64(GROUP_PATH, 1)?;
-        out.changed = true;
+        common::mark_group_claimed(state, GROUP_PATH, &mut out)?;
         Ok(out)
     }
 }

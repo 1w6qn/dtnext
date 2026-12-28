@@ -152,12 +152,12 @@ impl Ledger {
             .expect("validated shop rewards")
     }
 
-    pub(super) fn record_claims<'a>(&mut self, ids: impl Iterator<Item = &'a str>) {
+    pub(super) fn record_claims(&mut self, ids: Vec<String>) {
         self.0
             .get_mut("mainRewardRecv")
             .and_then(Value::as_array_mut)
             .expect("validated shop rewards")
-            .extend(ids.map(|id| json!(id)));
+            .extend(ids.into_iter().map(Value::String));
     }
 }
 

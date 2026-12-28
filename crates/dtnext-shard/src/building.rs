@@ -3,7 +3,8 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::resources::{BuildingTables, ShardResources};
-use crate::{anyhow_to_shard, PlayerWorker, ShardError, ShardResult, ShardWorker};
+use crate::commit::PlayerRequest;
+use crate::{anyhow_to_shard, PlayerWorker, ShardError, ShardResult};
 
 pub(super) fn is_stationed_instance(player: &mut PlayerState, target: i64) -> bool {
     player
@@ -56,17 +57,14 @@ fn initialize_current_building_skill_scope(
     .map_err(anyhow_to_shard)
 }
 
-impl ShardWorker {
-    pub(super) fn commit_building_scope_request(
-        &mut self,
-        uid: &str,
-        now: i64,
-        op: u16,
+impl PlayerRequest<'_> {
+    pub(super) fn commit_building_scope(
+        self,
         scope_inst: Option<i64>,
         action: impl Fn(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        let resources = self.resources.clone();
-        self.commit_user_request_checked(uid, now, op, move |staged, package| {
+        let now = self.now();
+        self.commit_with(move |receipt, staged, package| {
             if scope_inst.is_some_and(|id| !is_stationed_instance(&mut staged.player, id))
                 || package.is_none()
             {
@@ -74,7 +72,7 @@ impl ShardWorker {
             }
 
             let original = staged.player.fork();
-            initialize_current_building_skill_scope(&mut staged.player, &resources, now)?;
+            initialize_current_building_skill_scope(&mut staged.player, receipt.resources(), now)?;
             let after_tick = staged.player.version();
             let reply = action(staged, package)?;
             // 业务未改变状态时，撤销单独的基建结算并按原状态重新生成回包。
@@ -85,29 +83,22 @@ impl ShardWorker {
             Ok(reply)
         })
     }
-    pub(super) fn commit_recycle_request(
-        &mut self,
-        uid: &str,
-        now: i64,
-        op: u16,
-        action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult,
-    ) -> ShardResult {
-        self.commit_event_request(uid, now, op, |staged, package| {
-            let package =
-                package.ok_or_else(|| ShardError::unavailable("content package unavailable"))?;
-            action(staged, package)
-        })
-    }
-    pub(super) fn commit_timed_building_request(
-        &mut self,
-        uid: &str,
-        now: i64,
-        op: u16,
+
+    pub(super) fn commit_building(
+        self,
         action: impl FnOnce(&mut PlayerWorker, &BuildingTables) -> ShardResult,
     ) -> ShardResult {
-        let resources = self.resources.clone();
-        self.commit_event_request(uid, now, op, move |staged, _| {
-            initialize_current_building_skill_scope(&mut staged.player, &resources, now)?;
+        self.commit_with(|receipt, player, _| action(player, &receipt.resources().building))
+    }
+
+    pub(super) fn commit_timed_building(
+        self,
+        action: impl FnOnce(&mut PlayerWorker, &BuildingTables) -> ShardResult,
+    ) -> ShardResult {
+        let now = self.now();
+        self.commit_events_with(move |receipt, staged, _| {
+            let resources = receipt.resources();
+            initialize_current_building_skill_scope(&mut staged.player, resources, now)?;
             action(staged, &resources.building)
         })
     }

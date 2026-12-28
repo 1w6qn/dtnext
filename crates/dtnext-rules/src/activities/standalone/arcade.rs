@@ -9,7 +9,7 @@ use dtnext_rules_core::activity::stage_cleared;
 use serde::{Deserialize, Serialize};
 use crate::activities::shared::battle::{BattleSlot, Report};
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::reward_claim::{self, DuplicateIds, Medals, Request, Selection};
+use crate::reward_claim::{self, Medals, Request, Selection};
 use content::{Activity, BadgeGoal, TYPE};
 use report::BattleStats;
 
@@ -360,6 +360,6 @@ pub fn claim(
     let selection = milestones.map_or(Selection::All, Selection::List);
     Request { selection, points, now }
         .milestones(activity.milestones, "博物馆兑换台奖励不存在或积分不足")?
-        .direct(&got, DuplicateIds::Keep)?
+        .direct(&got)?
         .grant_recorded(state, package, now, &got_path, got, Medals::Push(activity_id))
 }

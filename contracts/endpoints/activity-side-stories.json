@@ -25,6 +25,7 @@
         },
         {
           "name": "battle_data",
+          "command": { "via": "non-null" },
           "wire": [
             "battleData"
           ],
@@ -34,6 +35,7 @@
         },
         {
           "name": "complete_time",
+          "command": { "via": "skip" },
           "wire": [
             "completeTime"
           ],
@@ -43,6 +45,7 @@
         },
         {
           "name": "is_cheat",
+          "command": { "via": "skip" },
           "wire": [
             "isCheat"
           ],
@@ -933,6 +936,7 @@
         },
         {
           "name": "reward",
+          "command": { "via": "decode-or-default" },
           "wire": [
             "reward"
           ],
@@ -942,7 +946,6 @@
       ]
     },
     "handler": "act13side::daily_mission_random",
-    "update": { "adapter": true },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1199,6 +1202,7 @@
         },
         {
           "name": "battle_data",
+          "command": { "via": "non-null" },
           "wire": [
             "battleData"
           ],
@@ -1207,9 +1211,10 @@
         }
       ]
     },
-    "handler": "act24side::battle_finish",
+    "handler": "activity_battle::act24side_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "act24side_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -1337,6 +1342,7 @@
         },
         {
           "name": "use_practice_ticket",
+          "command": { "via": "or-default" },
           "wire": [
             "usePracticeTicket"
           ],
@@ -1353,6 +1359,7 @@
         },
         {
           "name": "assist_friend",
+          "command": { "via": "skip" },
           "wire": [
             "assistFriend"
           ],
@@ -1361,6 +1368,7 @@
         },
         {
           "name": "is_replay",
+          "command": { "via": "or-default" },
           "wire": [
             "isReplay"
           ],
@@ -1369,6 +1377,7 @@
         },
         {
           "name": "start_ts",
+          "command": { "via": "skip" },
           "wire": [
             "startTs"
           ],
@@ -1377,6 +1386,7 @@
         },
         {
           "name": "pry",
+          "command": { "via": "skip" },
           "wire": [
             "pry"
           ],
@@ -1385,6 +1395,7 @@
         },
         {
           "name": "battle_type",
+          "command": { "via": "skip" },
           "wire": [
             "battleType"
           ],
@@ -1393,6 +1404,7 @@
         },
         {
           "name": "is_retro",
+          "command": { "via": "skip" },
           "wire": [
             "isRetro"
           ],
@@ -1401,6 +1413,7 @@
         },
         {
           "name": "multiple",
+          "command": { "via": "skip" },
           "wire": [
             "multiple"
           ],
@@ -1409,6 +1422,7 @@
         },
         {
           "name": "extra",
+          "command": { "via": "skip" },
           "wire": [
             "extra"
           ],
@@ -1417,9 +1431,10 @@
         }
       ]
     },
-    "handler": "act24side::battle_start",
+    "handler": "activity_battle::act24side_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "act24side_battle_start",
       "fields": [
         {
           "name": "result",
@@ -3597,9 +3612,10 @@
         }
       ]
     },
-    "handler": "act20side::judge",
+    "handler": "exhibition::judge",
     "auth": true,
     "response_layout": {
+      "encoder": "act20side_judge",
       "fields": [
         {
           "name": "versus",
@@ -3646,9 +3662,10 @@
         }
       ]
     },
-    "handler": "act20side::pick",
+    "handler": "exhibition::pick",
     "auth": true,
     "response_layout": {
+      "encoder": "act20side_pick",
       "fields": [
         {
           "name": "items",

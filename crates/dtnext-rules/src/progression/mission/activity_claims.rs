@@ -68,7 +68,7 @@ mod act55side_claims {
         if !group_unlocked(state, &group) {
             return Ok(out);
         }
-        for meta in requested_missions(ID, claim, &group, &missions, DuplicateIds::Skip) {
+        for meta in requested_missions(ID, claim, &group, &missions) {
             out.changed |= stage_records::refresh_capped(state, pkg, meta)?;
             confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out)?;
         }
@@ -136,7 +136,7 @@ mod default_activity_claims {
         let mut next = state.fork();
         event::refresh(&mut next, package, now)?;
         let playing = event::playing(package, now);
-        for meta in requested_missions(event::ID, claim, &group, &missions, DuplicateIds::Skip) {
+        for meta in requested_missions(event::ID, claim, &group, &missions) {
             out.changed |= act9d0::update_mission(&mut next, package, meta, playing, None)?;
             confirm_loaded_activity_mission(&mut next, package, now, meta, &group, &mut out)?;
         }
@@ -314,94 +314,65 @@ pub fn confirm_activity_missions(
     activity_id: &str,
     claim: ActivityClaim<'_>,
 ) -> RuleResult<MissionOutcome> {
-    if let Some(activity) = StageMissionActivity::for_edition(activity_id) {
-        if activity.open_edition(state, pkg, now, true) != Some(activity_id) {
-            return Ok(MissionOutcome::default());
+    let open = if let Some(activity) = StageMissionActivity::for_edition(activity_id) {
+        activity.open_edition(state, pkg, now, true) == Some(activity_id)
+    } else {
+        match activity_id {
+            crate::default_activity::ID => return default_activity_claims::confirm(state, pkg, now, claim),
+            mission_only::ID => match claim {
+                ActivityClaim::Group(mission_only::ID) => return mission_only::confirm_group(state, pkg, now),
+                ActivityClaim::Group(_) => return Ok(MissionOutcome::default()),
+                _ => mission_only::reward_open(pkg, now),
+            },
+            main_buff::ID => !matches!(claim, ActivityClaim::Group(_)) && main_buff::claim_open(pkg, now),
+            crate::act5d0::ORIGINAL | crate::act5d0::RERUN => true,
+            crate::multiplayer::interlock::ID => return interlock::claim(state, pkg, now, claim),
+            crate::multiplay::ID => crate::multiplay::mission_reward_activity(state, pkg, now).is_some(),
+            crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
+                crate::act11d0::edition_at(pkg, now, true) == Some(activity_id) && act11d0::unlocked(state)
+            }
+            id if act19side::is_edition(id) => act19side::claim_open(state, pkg, now, id),
+            id if uses_racing_activity_group(pkg, id) => true,
+            crate::act21side::ORIGINAL | crate::act21side::RERUN => {
+                crate::act21side::edition_at(pkg, now, true) == Some(activity_id)
+            }
+            id if act25side::is_edition(id) => act25side::claim_open(state, pkg, now, id),
+            id if act24side::is_edition(id) => true,
+            crate::act27side::ORIGINAL | crate::act27side::RERUN => true,
+            id if act29side::is_edition(id) => act29side::claim_open(state, pkg, now, id),
+            crate::act32side::ID => crate::act32side::rewarding(pkg, now) && crate::act32side::unlocked(state),
+            crate::act36side::ID => true,
+            crate::act42side::content::ORIGINAL | crate::act42side::content::RERUN => {
+                act42side::claim_open(state, pkg, now, activity_id)
+            }
+            id if act44side::is_edition(id) => act44side::claim_open(state, pkg, now, id),
+            crate::act45side::ID => act45side::claim_open(state, pkg, now),
+            crate::autochess::data::ACTIVITY_ID => {
+                return crate::autochess::regulation_missions::confirm(state, pkg, now, claim)
+            }
+            id if crate::autochess::data::is_legacy_activity(id) => {
+                return crate::autochess::confirm_legacy_missions(state, pkg, id, now, claim)
+            }
+            crate::autochess_verify1::ID => {
+                return crate::autochess_verify1::progression::confirm_missions(state, pkg, now, claim)
+            }
+            crate::halfidle::ID => crate::halfidle::missions::active(state, pkg, now),
+            crate::arkodc::ACTIVITY_ID | crate::act54side::ID => true,
+            crate::act55side::ID => return act55side_claims::confirm(state, pkg, now, claim),
+            crate::mainline_bp::ID => return crate::mainline_bp::claim_missions(state, pkg, now, claim),
+            id if crate::mainss::is_activity(pkg, id) => mainss::claim_open(state, pkg, now, id),
+            id if collection::is_activity(pkg, id) => return collection::confirm(state, pkg, now, id, claim),
+            id if is_boss_rush(pkg, id) => true,
+            id if crate::act9d0::is_activity(pkg, id) => act9d0::claim_open(state, pkg, now, id),
+            id if crate::multiplay_v3::is_activity(pkg, id) => true,
+            crate::multiplay_verify2::ID => crate::multiplay_verify2::missions::available(state, pkg, now),
+            _ => return Ok(MissionOutcome::default()),
         }
-        return confirm_activity_ids(state, pkg, now, activity_id, claim, DuplicateIds::Skip);
-    }
-    let (open, duplicates) = match activity_id {
-        crate::default_activity::ID => return default_activity_claims::confirm(state, pkg, now, claim),
-        mission_only::ID => match claim {
-            ActivityClaim::Group(mission_only::ID) => return mission_only::confirm_group(state, pkg, now),
-            ActivityClaim::Group(_) => return Ok(MissionOutcome::default()),
-            _ => (mission_only::reward_open(pkg, now), DuplicateIds::Keep),
-        },
-        main_buff::ID => (
-            !matches!(claim, ActivityClaim::Group(_)) && main_buff::claim_open(pkg, now),
-            DuplicateIds::Keep,
-        ),
-        crate::act5d0::ORIGINAL | crate::act5d0::RERUN => (true, DuplicateIds::Keep),
-        crate::multiplayer::interlock::ID => return interlock::claim(state, pkg, now, claim),
-        crate::multiplay::ID => (crate::multiplay::mission_reward_activity(state, pkg, now).is_some(), DuplicateIds::Keep),
-        crate::act11d0::ORIGINAL | crate::act11d0::RERUN => (
-            crate::act11d0::edition_at(pkg, now, true) == Some(activity_id) && act11d0::unlocked(state),
-            DuplicateIds::Skip,
-        ),
-        id if act19side::is_edition(id) => (act19side::claim_open(state, pkg, now, id), DuplicateIds::Skip),
-        id if uses_racing_activity_group(pkg, id) => (true, DuplicateIds::Skip),
-        crate::act21side::ORIGINAL | crate::act21side::RERUN => (
-            crate::act21side::edition_at(pkg, now, true) == Some(activity_id),
-            DuplicateIds::Skip,
-        ),
-        id if act25side::is_edition(id) => (act25side::claim_open(state, pkg, now, id), DuplicateIds::Skip),
-        id if act24side::is_edition(id) => (true, DuplicateIds::Skip),
-        crate::act27side::ORIGINAL | crate::act27side::RERUN => (true, DuplicateIds::Keep),
-        id if act29side::is_edition(id) => (act29side::claim_open(state, pkg, now, id), DuplicateIds::Skip),
-        crate::act32side::ID => (
-            crate::act32side::rewarding(pkg, now) && crate::act32side::unlocked(state),
-            DuplicateIds::Skip,
-        ),
-        crate::act36side::ID => (true, DuplicateIds::Keep),
-        crate::act42side::content::ORIGINAL | crate::act42side::content::RERUN => (
-            act42side::claim_open(state, pkg, now, activity_id),
-            DuplicateIds::Skip,
-        ),
-        id if act44side::is_edition(id) => (act44side::claim_open(state, pkg, now, id), DuplicateIds::Skip),
-        crate::act45side::ID => (act45side::claim_open(state, pkg, now), DuplicateIds::Keep),
-        crate::autochess::data::ACTIVITY_ID => {
-            return crate::autochess::regulation_missions::confirm(state, pkg, now, claim)
-        }
-        id if crate::autochess::data::is_legacy_activity(id) => {
-            return crate::autochess::confirm_legacy_missions(state, pkg, id, now, claim)
-        }
-        crate::autochess_verify1::ID => {
-            return crate::autochess_verify1::progression::confirm_missions(state, pkg, now, claim)
-        }
-        crate::halfidle::ID => (crate::halfidle::missions::active(state, pkg, now), DuplicateIds::Skip),
-        crate::arkodc::ACTIVITY_ID | crate::act54side::ID => (true, DuplicateIds::Skip),
-        crate::act55side::ID => return act55side_claims::confirm(state, pkg, now, claim),
-        crate::mainline_bp::ID => return crate::mainline_bp::claim_missions(state, pkg, now, claim),
-        id if crate::mainss::is_activity(pkg, id) => {
-            (mainss::claim_open(state, pkg, now, id), DuplicateIds::Keep)
-        }
-        id if collection::is_activity(pkg, id) => return collection::confirm(state, pkg, now, id, claim),
-        id if is_boss_rush(pkg, id) => (true, DuplicateIds::Skip),
-        id if crate::act9d0::is_activity(pkg, id) => {
-            (act9d0::claim_open(state, pkg, now, id), DuplicateIds::Skip)
-        }
-        id if crate::multiplay_v3::is_activity(pkg, id) => (true, DuplicateIds::Skip),
-        crate::multiplay_verify2::ID => (
-            crate::multiplay_verify2::missions::available(state, pkg, now),
-            DuplicateIds::Skip,
-        ),
-        _ => return Ok(MissionOutcome::default()),
     };
-    if !open {
-        return Ok(MissionOutcome::default());
-    }
-    confirm_activity_ids(state, pkg, now, activity_id, claim, duplicates)
-}
-
-fn confirm_activity_ids(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    activity_id: &str,
-    claim: ActivityClaim<'_>,
-    duplicates: DuplicateIds,
-) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
+    if !open {
+        return Ok(out);
+    }
     let Some((group, missions)) = activity_missions(pkg, activity_id) else {
         return match activity_id {
             main_buff::ID => Err(RuleError::internal("第十二章战备支援缺少任务组")),
@@ -409,7 +380,7 @@ fn confirm_activity_ids(
             _ => Ok(out),
         };
     };
-    let mut requested = requested_missions(activity_id, claim, &group, &missions, duplicates).peekable();
+    let mut requested = requested_missions(activity_id, claim, &group, &missions).peekable();
     match activity_id {
         crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
             if requested.peek().is_none() {
@@ -444,13 +415,13 @@ pub(super) fn requested_missions<'a>(
     claim: ActivityClaim<'a>,
     group: &'a GroupDef,
     missions: &'a [MissionDef],
-    duplicates: DuplicateIds,
 ) -> impl Iterator<Item = &'a MissionDef> {
     let selection = match Selection::missions(activity_id, claim) {
         Selection::All => Selection::List(&group.mission_ids),
         selection => selection,
     };
-    selection.in_request_order(missions, |meta| meta.id.as_str(), duplicates)
+    selection.in_request_order(missions.iter().map(|meta| (meta.id.as_str(), meta)))
+        .map(|(_, meta)| meta)
 }
 
 const ARKHUB_MISSION_COIN_ITEM: &str = "act1arkhub_token_seal";

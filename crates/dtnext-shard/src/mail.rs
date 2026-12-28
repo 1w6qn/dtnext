@@ -166,7 +166,7 @@ impl ShardWorker {
             Some(list) => list,
             None => self.mail_seed_row(uid, now)?,
         };
-        self.refresh_collection(uid, now)?;
+        crate::activities::refresh::COLLECTION.commit(self, uid, now)?;
         let mut list = self.mail_deliver_collection_refunds(uid, now, list)?;
         self.resolve_mail_archive(uid, &mut list)?;
         Ok(list)
@@ -262,12 +262,9 @@ impl ShardWorker {
             rows.push((MAIL_SEQ_KEY.to_owned(), encode_mail(&sequence)?));
         }
         rows.extend(extra_rows);
-        self.store
-            .as_mut()
-            .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?
-            .commit_aux_only(uid, crate::commit::PlayerWrite::joint(0, crate::persist::OP_MAIL_DELIVERY)
-                .with_rows(rows, "邮件存储需要分片持久化"))
-            .map_err(anyhow_to_shard)?;
+        self.request(uid, 0, crate::persist::OP_MAIL_DELIVERY)
+            .with_rows(rows, "邮件存储需要分片持久化")
+            .commit_aux()?;
         self.invalidate_mail_meta(uid);
         Ok(())
     }
@@ -319,9 +316,9 @@ impl ShardWorker {
 
         let mut rows = inbox_rows(uid, &list)?;
         rows.push((MAIL_SEQ_KEY.to_owned(), encode_mail(&next)?));
-        let write = crate::commit::PlayerWrite::joint(now, crate::persist::OP_MAIL_DELIVERY)
-            .with_rows(rows, "邮件存储需要分片持久化");
-        self.commit_state(uid, write, prepared)?;
+        self.request(uid, now, crate::persist::OP_MAIL_DELIVERY)
+            .with_rows(rows, "邮件存储需要分片持久化")
+            .commit_state(prepared)?;
         self.invalidate_mail_meta(uid);
         Ok(list)
     }
@@ -334,7 +331,7 @@ impl ShardWorker {
             .filter(|cache| cache.from <= now && cache.until.is_none_or(|until| now < until))
             .map(|cache| cache.bytes.clone());
         let list = if let Some(bytes) = cached {
-            self.refresh_collection(uid, now)?;
+            crate::activities::refresh::COLLECTION.commit(self, uid, now)?;
             let live = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
             if !dtnext_rules::mission::collection::has_pending_refunds(live) {
                 return Ok(ShardReply::plain(bytes));
@@ -663,9 +660,9 @@ impl ShardWorker {
             MailReplyKind::Remove => crate::persist::OP_MAIL_REMOVE,
             _ => crate::persist::OP_MAIL_CLAIM,
         };
-        let write = crate::commit::PlayerWrite::joint(now, operation)
-            .with_rows(rows, "邮件存储需要分片持久化");
-        self.commit_state(uid, write, staged.player)?;
+        self.request(uid, now, operation)
+            .with_rows(rows, "邮件存储需要分片持久化")
+            .commit_state(staged.player)?;
         self.invalidate_mail_meta(uid);
         tracing::info!(
             uid,

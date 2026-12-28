@@ -5,8 +5,8 @@ use serde_json::to_vec;
 
 player_operation! { |worker, uid, now|
     GetInfo {} [Skip] => {
-        let tables = worker.crisis_tables();
-        worker.commit_user_request_checked(uid, now, OP_CRISIS_GET_INFO, |player, package| {
+        let tables = worker.resources.crisis_tables();
+        worker.request(uid, now, OP_CRISIS_GET_INFO).commit_action(|player, package| {
             let out = dtnext_rules::crisis::v1_get_info(&mut player.player, package, &tables, now)?;
             let data = to_vec(&out.data)?;
             Ok(player.delta_reply(|delta| response::crisis_get_info_body(out.ts, &data, delta)))
@@ -19,9 +19,9 @@ player_operation! { |worker, uid, now|
         stage_type: StageKind,
         start_ts: Option<i64>,
     } [Ordinary] => {
-        let tables = worker.crisis_tables();
+        let tables = worker.resources.crisis_tables();
         let battle_id = random_battle_id();
-        worker.commit_user_request_checked(uid, now, OP_CRISIS_BATTLE_START, |player, _| {
+        worker.request(uid, now, OP_CRISIS_BATTLE_START).commit_action(|player, _| {
             let request = V1BattleRequest {
                 stage_id: &stage_id, runes: &rune, used_assist, battle_id: &battle_id,
                 stage_type, start_ts,
@@ -34,8 +34,8 @@ player_operation! { |worker, uid, now|
         })
     }
     BattleFinish { data: String } [Skip] => {
-        let tables = worker.crisis_tables();
-        worker.commit_user_request_checked(uid, now, OP_CRISIS_BATTLE_FINISH, |player, package| {
+        let tables = worker.resources.crisis_tables();
+        worker.request(uid, now, OP_CRISIS_BATTLE_FINISH).commit_action(|player, package| {
             let out = dtnext_rules::crisis::v1_battle_finish_live(
                 &mut player.player, package, &tables, now, &data,
             )?;
@@ -50,13 +50,13 @@ player_operation! { |worker, uid, now|
         })
     }
     ChallengeReward { season_id: String, stage_type: StageKind, claim: V1Claim } [Ordinary] => {
-        let tables = worker.crisis_tables();
+        let tables = worker.resources.crisis_tables();
         let op = match claim {
             V1Claim::All => OP_CRISIS_CHALLENGE_REWARD_ALL,
             V1Claim::Point(_) => OP_CRISIS_CHALLENGE_REWARD_POINT,
             V1Claim::Task(_) => OP_CRISIS_CHALLENGE_REWARD_TASK,
         };
-        worker.commit_event_request(uid, now, op, |player, package| {
+        worker.request(uid, now, op).commit_events(|player, package| {
             let rewards = dtnext_rules::crisis::v1_claim_live(
                 &mut player.player, package, &tables, now, &season_id, stage_type, &claim,
             )?;
@@ -71,8 +71,8 @@ player_operation! { |worker, uid, now|
         })
     }
     GetAllItems {} [Skip] => {
-        let tables = worker.crisis_tables();
-        worker.commit_event_request(uid, now, OP_CRISIS_GET_ALL_ITEMS, |player, package| {
+        let tables = worker.resources.crisis_tables();
+        worker.request(uid, now, OP_CRISIS_GET_ALL_ITEMS).commit_events(|player, package| {
             let out = dtnext_rules::crisis::v1_get_all_items_live(
                 &mut player.player, package, &tables, now,
             )?;
@@ -85,8 +85,8 @@ player_operation! { |worker, uid, now|
         })
     }
     UnlockMapRank { map_id: String, level: Option<i64> } [Ordinary] => {
-        let tables = worker.crisis_tables();
-        worker.commit_event_request(uid, now, OP_CRISIS_UNLOCK_MAP_RANK, |player, package| {
+        let tables = worker.resources.crisis_tables();
+        worker.request(uid, now, OP_CRISIS_UNLOCK_MAP_RANK).commit_events(|player, package| {
             let items = dtnext_rules::crisis::v1_unlock_map_rank_live(
                 &mut player.player, package, &tables, now, &map_id, level,
             )?;
@@ -94,8 +94,8 @@ player_operation! { |worker, uid, now|
         })
     }
     UnlockRune { season_id: String, stage_id: Option<String>, rune_ids: Vec<String> } [Ordinary] => {
-        let tables = worker.crisis_tables();
-        worker.commit_user_request_checked(uid, now, OP_CRISIS_UNLOCK_RUNE, |player, package| {
+        let tables = worker.resources.crisis_tables();
+        worker.request(uid, now, OP_CRISIS_UNLOCK_RUNE).commit_action(|player, package| {
             dtnext_rules::crisis::v1_unlock_rune_live(
                 &mut player.player, package, &tables, now, &season_id, stage_id.as_deref(), &rune_ids,
             )?;
@@ -106,7 +106,7 @@ player_operation! { |worker, uid, now|
 
 player_operation! { |worker, uid, now|
     V2GetInfo {} [Skip] => {
-        worker.crisis_v2_rune_request(uid, now, OP_CRISIS_V2_GET_INFO, |player, _, tables| {
+        worker.request(uid, now, OP_CRISIS_V2_GET_INFO).commit_crisis_v2(|player, _, tables| {
             let info = dtnext_rules::crisis::v2_get_info(&mut player.player, tables, now)?;
             let info = to_vec(&info)?;
             Ok(player.delta_reply(|delta| response::crisis_v2_get_info_body(now, &info, delta)))
@@ -119,7 +119,7 @@ player_operation! { |worker, uid, now|
         assist: serde_json::Value,
     } [Ordinary] => {
         let battle_id = random_battle_id();
-        worker.crisis_v2_rune_request(uid, now, OP_CRISIS_V2_BATTLE_START, |player, _, tables| {
+        worker.request(uid, now, OP_CRISIS_V2_BATTLE_START).commit_crisis_v2(|player, _, tables| {
             let request = V2BattleRequest {
                 map_id: &map_id, rune_slots: &rune_slots, squad: &squad,
                 assist: &assist, battle_id: &battle_id,
@@ -130,7 +130,7 @@ player_operation! { |worker, uid, now|
         })
     }
     V2BattleFinish { encrypted: String, battle_data: serde_json::Value } [Ordinary] => {
-        worker.crisis_v2_rune_request(uid, now, OP_CRISIS_V2_BATTLE_FINISH, |player, package, tables| {
+        worker.request(uid, now, OP_CRISIS_V2_BATTLE_FINISH).commit_crisis_v2(|player, package, tables| {
             let out = dtnext_rules::crisis::v2_battle_finish(
                 &mut player.player, package, tables, now, &encrypted, Some(&battle_data),
             )?;
@@ -150,8 +150,8 @@ player_operation! { |worker, uid, now|
         })
     }
     V2ConfirmMissions { map_id: Option<String>, missions: serde_json::Value } [Ordinary] => {
-        let tables = worker.crisis_tables();
-        worker.commit_event_request(uid, now, OP_CRISIS_V2_CONFIRM_MISSIONS, |player, package| {
+        let tables = worker.resources.crisis_tables();
+        worker.request(uid, now, OP_CRISIS_V2_CONFIRM_MISSIONS).commit_events(|player, package| {
             let out = dtnext_rules::crisis::v2_confirm_missions(
                 &mut player.player, package, &tables, now, map_id.as_deref(), &missions,
             )?;
@@ -182,12 +182,14 @@ player_operation! { |uid, now|
         crisis_buy(ShopVersion::V2, Purchase { good_id, count, perm });
 }
 
-impl ShardWorker {
+impl crate::resources::ShardResources {
     // 未导入配置时，规则层仍可返回空赛季或已保存的结算回执。
     fn crisis_tables(&self) -> Arc<dtnext_rules::CrisisTables> {
-        self.resources.crisis.clone().unwrap_or_default()
+        self.crisis.clone().unwrap_or_default()
     }
+}
 
+impl ShardWorker {
     fn crisis_good_list(&mut self, uid: &str, now: i64, version: ShopVersion) -> ShardResult {
         let (operation, encode) = match version {
             ShopVersion::V1 => (
@@ -199,8 +201,8 @@ impl ShardWorker {
                 response::crisis_v2_get_good_list_body,
             ),
         };
-        let tables = self.crisis_tables();
-        self.commit_user_request_checked(uid, now, operation, |player, package| {
+        let tables = self.resources.crisis_tables();
+        self.request(uid, now, operation).commit_action(|player, package| {
             let list = dtnext_rules::crisis::shop::list(
                 &mut player.player,
                 package,
@@ -226,8 +228,8 @@ impl ShardWorker {
             ShopVersion::V1 => (OP_CRISIS_BUY_GOODS, response::crisis_buy_goods_body),
             ShopVersion::V2 => (OP_CRISIS_V2_BUY_GOOD, response::crisis_v2_buy_good_body),
         };
-        let tables = self.crisis_tables();
-        self.commit_event_request(uid, now, operation, |player, package| {
+        let tables = self.resources.crisis_tables();
+        self.request(uid, now, operation).commit_events(|player, package| {
             let items = dtnext_rules::crisis::shop::buy(
                 &mut player.player,
                 package,
@@ -240,47 +242,25 @@ impl ShardWorker {
         })
     }
 
-    pub(crate) fn refresh_crisis_v2(&mut self, uid: &str, now: i64) -> ShardResult<()> {
-        let Some(tables) = self.resources.crisis.clone() else {
-            return Ok(());
-        };
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        if !dtnext_rules::crisis::v2_needs_refresh(&mut player.player, &tables, now) {
-            return Ok(());
-        }
-        self.commit_user_request_checked(uid, now, OP_CRISIS_V2_GET_INFO, |player, _| {
-            dtnext_rules::crisis::v2_refresh(&mut player.player, &tables, now)?;
-            Ok(())
-        })
-    }
+}
 
-    fn crisis_v2_rune_request(
-        &mut self,
-        uid: &str,
-        now: i64,
-        op: u16,
+impl crate::commit::PlayerRequest<'_> {
+    fn commit_crisis_v2(
+        self,
         action: impl FnOnce(
             &mut PlayerWorker,
             Option<&Package>,
             &dtnext_rules::CrisisTables,
         ) -> ShardResult,
     ) -> ShardResult {
-        let tables = self.crisis_tables();
-        self.commit_with_receipt(
-            uid,
-            crate::commit::PlayerWrite::ordinary(now, op),
-            |player, package| action(player, package, &tables),
-            |worker, staged, mut reply| {
-                let previous = &worker
-                    .players
-                    .get(uid)
-                    .expect("crisis player prepared")
-                    .player;
-                let messages =
-                    dtnext_rules::push_refresh::crisis_notices(previous, staged, &tables)?;
-                reply.attach_pushes(messages, true)?;
-                Ok(reply)
-            },
-        )
+        self.commit_with(|receipt, player, package| {
+            let tables = receipt.resources().crisis_tables();
+            let mut reply = action(player, package, &tables)?;
+            let messages = dtnext_rules::push_refresh::crisis_notices(
+                receipt.previous(), &mut player.player, &tables,
+            )?;
+            reply.attach_pushes(messages, true)?;
+            Ok(reply)
+        })
     }
 }

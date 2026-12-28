@@ -6,62 +6,38 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use serde_json::{json, Value};
 
 use dtnext_contract::request;
-use dtnext_shard::player_ops::side_story::{
-    Act20SideCommand, Act20SideExhibitionProfile,
-};
+use dtnext_shard::player_ops::side_story::{Act20SideCommand, Act20SideExhibitionProfile};
 
 use crate::state::{AuthMode, ServerState};
 
 const REAL_CONTESTANTS: usize = 4;
 const CANDIDATE_PROBES: usize = 12;
 
-pub(crate) async fn judge(
-    ctx: PostContext<'_>,
-    req: request::CarExhibitionJudgeRequest,
-) -> PlayerResponse {
+pub(crate) async fn judge(ctx: PostContext<'_>, req: request::CarExhibitionJudgeRequest) -> PlayerResponse {
     let player = ctx.player();
     let activity_id = req.activity_id;
-    let candidates =
-        exhibition_candidates(ctx.state, &ctx.uid, &activity_id, player.now).await;
-    player
-        .execute(Act20SideCommand::Judge {
-            activity_id,
-            candidates,
-        })
-        .await
+    let candidates = exhibition_candidates(ctx.state, &ctx.uid, &activity_id, player.now).await;
+    player.execute(Act20SideCommand::Judge { activity_id, candidates }).await
 }
 
-pub(crate) async fn pick(
-    ctx: PostContext<'_>,
-    req: request::CarExhibitionPickRequest,
-) -> PlayerResponse {
+pub(crate) async fn pick(ctx: PostContext<'_>, req: request::CarExhibitionPickRequest) -> PlayerResponse {
     let now = ctx.now;
     let out = send_to_shard(
         ctx.state,
         &ctx.uid,
         now,
-        Act20SideCommand::Pick {
-            activity_id: req.activity_id,
-            picked: req.picked,
-        },
+        Act20SideCommand::Pick { activity_id: req.activity_id, picked: req.picked },
     )
     .await;
     if out.as_ref().is_some_and(Result::is_ok)
-        && social::social_drain(ctx.state, &ctx.uid, now)
-            .await
-            .is_err()
+        && social::social_drain(ctx.state, &ctx.uid, now).await.is_err()
     {
         tracing::warn!(uid = %ctx.uid, "exhibition vote delivery deferred");
     }
     shard_reply(out, ctx.endpoint.status)
 }
 
-async fn exhibition_candidates(
-    state: &ServerState,
-    uid: &str,
-    id: &str,
-    now: i64,
-) -> Vec<Value> {
+async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i64) -> Vec<Value> {
     if state.auth_mode == AuthMode::Single || !matches!(id, "act20side" | "act20sre") {
         return Vec::new();
     }
@@ -94,19 +70,14 @@ async fn exhibition_candidates(
     let Some(registered) = state.router.registered_social_ids() else {
         return candidates;
     };
-    let excluded = friends
-        .iter()
-        .map(String::as_str)
-        .chain(std::iter::once(uid));
+    let excluded = friends.iter().map(String::as_str).chain(std::iter::once(uid));
     for other in select_strangers(&registered, excluded, first, CANDIDATE_PROBES) {
         if let Some(mut candidate) = exhibition_profile(state, other, id, now).await {
             let social_store = &state.social;
             let (is_friend, can_request) = social_store.read(|social| {
                 (
                     social.has_friend(uid, other),
-                    social
-                        .check_send_request(uid, other, now, social_store.friend_rules())
-                        .is_ok(),
+                    social.check_send_request(uid, other, now, social_store.friend_rules()).is_ok(),
                 )
             });
             candidate["businessCard"]["aliasName"] = json!("");
@@ -121,22 +92,10 @@ async fn exhibition_candidates(
     candidates
 }
 
-async fn exhibition_profile(
-    state: &ServerState,
-    uid: &str,
-    id: &str,
-    now: i64,
-) -> Option<Value> {
-    let result = send_to_shard(
-        state,
-        uid,
-        now,
-        Act20SideExhibitionProfile {
-            activity_id: id.to_owned(),
-        },
-    )
-    .await?
-    .ok()?;
+async fn exhibition_profile(state: &ServerState, uid: &str, id: &str, now: i64) -> Option<Value> {
+    let result = send_to_shard(state, uid, now, Act20SideExhibitionProfile { activity_id: id.to_owned() })
+        .await?
+        .ok()?;
     let profile = dtnext_json::from_slice::<Value>(&result.bytes).ok()?;
     profile.is_object().then_some(profile)
 }

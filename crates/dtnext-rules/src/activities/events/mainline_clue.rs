@@ -1,6 +1,7 @@
 // 达标线索先标为 LOCK，玩家在终端解锁后才计入奖励进度。
 
 use std::collections::BTreeSet;
+use crate::reward_claim::{mark, Selection};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state as stage_rank;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
@@ -263,30 +264,19 @@ pub fn claim_mainline_clue_rewards(
     let mut prepared = state.fork();
     let mut items = Vec::new();
     let mut changed = false;
-    let mut seen = BTreeSet::new();
-    for record_id in record_ids {
-        if record_id.is_empty() || !seen.insert(record_id.as_str()) {
-            continue;
-        }
-        let mut found = None;
-        for config in configs.records() {
-            if config.str("ClueRecordId") == Some(record_id.as_str()) {
-                found = Some(config);
-                break;
-            }
-        }
-        let config = some_or!(found, continue);
+    let rows = configs.records().filter_map(|row| Some((row.nonempty_str("ClueRecordId")?, row)));
+    for (record_id, config) in Selection::List(record_ids).in_request_order(rows) {
         if !config
             .i64("ClueRecord")
             .is_some_and(|required| unlocked >= required)
         {
             continue;
         }
-        let reward_path = ["mainline", "clue", "reward", record_id.as_str()];
-        if prepared.get_i64(&reward_path).unwrap_or(0) != 0 {
+        let reward_path = ["mainline", "clue", "reward", record_id];
+        if prepared.get_i64_or_zero(&reward_path) != 0 {
             continue;
         }
-        prepared.set_i64(&reward_path, 1)?;
+        mark(&mut prepared, &reward_path, 1, "解锁线索数量达到领奖档位")?;
         changed = true;
         if let Some(rewards) = config.list("Rewards") {
             let bundles = RewardBundle::from_list(package, rewards)?;

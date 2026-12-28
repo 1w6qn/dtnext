@@ -9,8 +9,9 @@ player_operation! {
             let player = worker.player_mut(uid).map_err(anyhow_to_shard)?;
             Ok(dtnext_rules::web_portal::bulletin_seen(&mut player.player, read)?)
         } else {
-            worker.commit_required_request(uid, now, persist::OP_LOCAL_BULLETIN, dtnext_store::wal::AppendDurability::Flush,
-                "本地公告已读", |staged, _| Ok(dtnext_rules::web_portal::bulletin_seen(&mut staged.player, read)?))
+            worker.request(uid, now, persist::OP_LOCAL_BULLETIN)
+                .require_store("本地公告已读")
+                .commit_action(|staged, _| Ok(dtnext_rules::web_portal::bulletin_seen(&mut staged.player, read)?))
         }
     }
 }

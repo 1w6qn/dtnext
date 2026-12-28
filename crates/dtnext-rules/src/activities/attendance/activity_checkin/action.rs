@@ -1,5 +1,17 @@
 use super::*;
+use super::login_variants::{login_claim, Login};
 use crate::open_server::v3;
+
+pub struct CheckinOutcome<'a> {
+    pub fields: Value,
+    pub vote: Option<(&'a str, &'static str)>,
+}
+
+impl From<Map<String, Value>> for CheckinOutcome<'_> {
+    fn from(fields: Map<String, Value>) -> Self {
+        Self { fields: Value::Object(fields), vote: None }
+    }
+}
 
 macro_rules! checkin_actions {
     (
@@ -22,17 +34,17 @@ macro_rules! checkin_actions {
             $releases: Option<&BTreeMap<String, i64>>,
             $totals: Option<&BTreeMap<String, i64>>,
             $seed: u64,
-        ) -> RuleResult<Value> {
+        ) -> RuleResult<CheckinOutcome<'a>> {
             $state.try_update(|$state| {
-                let fields = match action {
+                let outcome = match action {
                     $(CheckinAction::$name { activity_id, $($key),* } => {
                         let id = require_string(activity_id.as_deref(), "activityId")?;
                         let $event = Event { package: $package, now: $now, id };
-                        $handler?
+                        $handler?.into()
                     },)*
-                    $(CheckinAction::$other { $($field),* } => $custom,)*
+                    $(CheckinAction::$other { $($field),* } => ($custom).into(),)*
                 };
-                Ok(Value::Object(fields))
+                Ok(outcome)
             })
         }
     };
@@ -43,12 +55,12 @@ checkin_actions! {
     by_activity {
         CheckIn { index: Option<i64>, dyn_opt: Option<String> } =>
             checkin_claim(state, event, "CHECKIN_ONLY", checkin_index(*index)?, dyn_opt.as_deref()),
-        LoginReward {} => login_claim(state, event),
+        LoginReward {} => login_claim(state, event, Login::Standard),
         PrayReward { pray_array: Option<Vec<Option<i64>>> } =>
             login_variants::pray_claim(state, event, pray_array.as_deref(), seed),
         GridGacha {} => grid_gacha::claim(state, event, grid_gacha::Version::Original, seed),
         GridGachaV2 {} => grid_gacha::claim(state, event, grid_gacha::Version::V2, seed),
-        UniqueLoginReward {} => login_variants::unique_claim(state, event),
+        UniqueLoginReward {} => login_claim(state, event, Login::Unique),
         FlipRaffle { position: Option<i64> } => flip_only::raffle(state, event, *position, seed),
         FlipGrandReward {} => flip_only::grand(state, event),
         SwitchReward { reward: Option<String> } =>

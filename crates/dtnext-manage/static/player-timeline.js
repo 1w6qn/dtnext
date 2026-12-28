@@ -3,20 +3,10 @@ import { playerPath } from "./player-panel.js";
 import { $, cell, numberFormat, onSubmit, setText, tableRow, toast } from "./ui.js";
 
 const dateTime = new Intl.DateTimeFormat("zh-CN", {dateStyle: "short", timeStyle: "medium"});
-const currencies = new Set([
-  "gold", "androidDiamond", "iosDiamond", "diamondShard", "hggShard", "lggShard", "classicShard",
-  "socialPoint", "practiceTicket", "recruitLicense", "instantFinishTicket", "gachaTicket",
-  "tenGachaTicket", "classicGachaTicket", "classicTenGachaTicket", "ap",
-]);
+let currencies = new Set();
 
 function itemKey([partition, key]) {
   if (partition === "inventory" || partition === "consumable" || (partition === "status" && currencies.has(key))) return key;
-}
-
-function itemId(key) {
-  if (key === "gold") return "4001";
-  if (key === "diamondShard") return "4003";
-  return key;
 }
 
 function node(tag, text = "", className = "") {
@@ -172,7 +162,8 @@ function showChanges(result, changes, omitted, filter) {
     return;
   }
   const matches = ({path}) => {
-    if (filter.itemId && itemId(itemKey(path)) === itemId(filter.itemId)) return true;
+    const key = itemKey(path);
+    if (filter.itemId && (key === filter.itemId || key === filter.itemField)) return true;
     if (filter.path) {
       const name = pointer(path);
       return name === filter.path || name.startsWith(filter.path + "/") || filter.path.startsWith(name + "/");
@@ -188,10 +179,7 @@ function showChanges(result, changes, omitted, filter) {
   appendPages(table.createTBody(), changes, change => changeRow(change, matches(change)), result);
 }
 
-function showEvidence(result, data, item) {
-  const {event, battle} = data;
-  const rules = data.rules ?? battle?.rules ?? [];
-  const rewards = data.rewards ?? battle?.rewards ?? [];
+function showEvidence(result, {event, battle, rules, rewards}, filter) {
   const fields = node("dl", "", "timeline-facts");
   for (const [key, value] of Object.entries(battle?.facts ?? {})) {
     const text = typeof value === "boolean" ? (value ? "是" : "否") : value;
@@ -207,7 +195,7 @@ function showEvidence(result, data, item) {
   } else if (!event.snapshot) {
     result.append(node("p", "本次操作未记录规则明细。", "muted"));
   }
-  if (event.rewardsTruncated || battle?.truncated) {
+  if (event.rewardsTruncated) {
     result.append(node("p", "奖励明细已截断，以下内容可能不完整。", "feedback amber"));
   }
   if (!rewards.length) {
@@ -224,7 +212,7 @@ function showEvidence(result, data, item) {
       groups.set(source, group);
     }
     const button = traceLink("itemId", id, id + " × " + numberFormat.format(count) + " · " + type, "mono");
-    button.classList.toggle("active", itemId(id) === itemId(item));
+    button.classList.toggle("active", id === filter.itemId || type === filter.itemType);
     groups.get(source).append(button);
   }
 }
@@ -247,7 +235,7 @@ export function createTimelinePanel(player) {
   const from = $("timelineFrom");
   const scope = $("timelinePath");
   const source = $("timelineSource");
-  const sources = new Map(Array.from(source.options).slice(1).map(option => [option.value, option.text]));
+  const sources = new Map();
   const filters = $("timelineFilter");
   let filter = {};
   let items = [];
@@ -281,11 +269,11 @@ export function createTimelinePanel(player) {
     if (event.partitions.length) {
       const parts = node("details", "", "timeline-parts");
       const title = event.snapshot ? "快照分区" : "涉及分区";
-      const writers = event.partitions.some(key => typeof data.writers?.[key] === "string");
+      const writers = event.partitions.some(key => typeof data.writers[key] === "string");
       parts.append(node("summary", title + " · " + event.partitions.length + (writers ? " · 最后写入位置" : "")));
       for (const key of event.partitions) {
         const link = traceLink("path", pointer([key]), key);
-        const writer = data.writers?.[key];
+        const writer = data.writers[key];
         if (typeof writer === "string") {
           const line = node("div", "", "timeline-writer");
           line.append(link, node("code", writer, "muted"));
@@ -294,7 +282,7 @@ export function createTimelinePanel(player) {
       }
       result.append(parts);
     }
-    showEvidence(result, data, filter.itemId);
+    showEvidence(result, data, filter);
     if (event.snapshot && !changes.length) return;
     result.append(node("h3", "状态变化 · " + changes.length + " 处"));
     showChanges(result, changes, event.omitted, filter);
@@ -306,7 +294,7 @@ export function createTimelinePanel(player) {
   }
 
   function renderSnapshot(data) {
-    const path = data.path ?? [data.partition];
+    const {path} = data;
     message("#" + data.at + " · " + pointer(path) + (data.exists ? "" : " 当时不存在"));
     result.append(traceLink("path", pointer(path), "追溯此路径"));
     if (!data.exists) {
@@ -348,9 +336,7 @@ export function createTimelinePanel(player) {
         scope.value = key ? pointer([key]) : $("timelinePaths").options[0]?.value || "";
       }
       if (!scope.value) return message("请选择分区或输入字段路径。");
-      params = /^\/[^/~]+$/.test(scope.value)
-        ? {at: seq, partition: scope.value.slice(1)}
-        : {at: seq, path: scope.value};
+      params = {at: seq, path: scope.value};
       render = renderSnapshot;
     }
     message("正在读取…");
@@ -419,6 +405,15 @@ export function createTimelinePanel(player) {
   }
 
   function renderList(data, preferred) {
+    if (!sources.size) {
+      currencies = new Set(data.walletFields);
+      for (const [value, label] of data.sources) {
+        sources.set(value, label);
+        source.add(new Option(label, value));
+      }
+    }
+    filter.itemField = data.itemField;
+    filter.itemType = data.itemType;
     oldest = data.oldest;
     items = data.items.reverse();
     const bounds = oldest ? " · 保留范围 #" + oldest + " 至 #" + data.latest : "";

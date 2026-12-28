@@ -41,6 +41,7 @@ pub fn v2_confirm_missions(
         return Ok(CrisisEmptyOutcome::default());
     };
     let items = settlement::grant(&mut draft, package, now, rewards)?;
+    draft.record_rule("领取危机合约作战节点奖励并排除已过期的物品");
     *state = draft;
     Ok(CrisisEmptyOutcome {
         items,

@@ -17,7 +17,7 @@ pub use super::mission_progress::{
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 use dtnext_rules_core::mission::{
-    ACTIVITY_MISSION_TYPE, ACTIVITY_TABLE, SPECIAL_OPERATOR_MISSION_TYPE,
+    ACTIVITY_MISSION_TYPE, ACTIVITY_TABLE, SPECIAL_OPERATOR_MISSION_TYPE, MissionProgress,
     activity_group, activity_mission, activity_missions, advance_collection_branch,
     battle_stat_count, binary_progress, claimable_progress, complete_rewardless_activity_group,
     conditions_met, group_unlocked, int_or, mission_node, param_at, saved_value, state_of,
@@ -63,7 +63,6 @@ mod claims;
 
 pub use activity_claims::confirm_activity_missions;
 use activity_claims::{confirm_data_only_mission, requested_missions};
-use crate::reward_claim::DuplicateIds;
 pub(crate) use battle::{
     CollectionBattle, on_act3d0_battle, on_act3d0_enemy_kills, on_collection_battle,
 };
@@ -139,11 +138,12 @@ fn append_granted(out: &mut MissionOutcome, items: Vec<GrantedItem>, details: Ve
 }
 
 fn mark_claimed(state: &mut PlayerState, bucket: &str, id: &str) -> RuleResult {
-    state.set_i64(
+    crate::reward_claim::mark(
+        state,
         &["mission", "missions", bucket, id, "state"],
         MISSION_STATE_CLAIMED,
-    )?;
-    Ok(())
+        common::MISSION_CLAIM_RULE,
+    )
 }
 
 /// Cross-application share missions retain their own original schedule and reward source.
@@ -205,7 +205,7 @@ pub mod cross_app_share {
         let rewards = reward_bundles(package, row)?;
         state.try_update(|next| {
             let items = grant_rewards_with_chars(next, package, now, &rewards)?.reward_items;
-            next.set_i64(&count_path, count + 1)?;
+            crate::reward_claim::mark(next, &count_path, count + 1, "按分享次数上限领取分享任务奖励")?;
             Ok(ShareRewards { items })
         })
     }

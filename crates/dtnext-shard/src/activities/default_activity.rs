@@ -1,22 +1,8 @@
-use dtnext_rules::{default_activity, mission};
+use dtnext_rules::default_activity;
 
-use crate::{ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard, persist, response};
+use crate::{ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard, response};
 
 impl ShardWorker {
-    pub(crate) fn refresh_default_activity(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_activity_if_needed(
-            uid, now, persist::OP_DEFAULT_ACTIVITY,
-            |state, package, now| {
-                default_activity::needs_refresh(state, package, now)
-                    || (default_activity::rewarding(package, now) && default_activity::entered(state))
-            },
-            |state, package, now| {
-                default_activity::refresh(state, package, now)?;
-                mission::refresh_default_activity_missions(state, package, now)
-            },
-        )
-    }
-
     pub(crate) fn default_activity_shop_info(
         &mut self,
         uid: &str,

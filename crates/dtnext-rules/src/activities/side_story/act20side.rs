@@ -556,7 +556,7 @@ pub fn claim_packs(
             .map(|(item,n)| RewardBundle::new(item,n,PART)).or_internal("自走车补充包没有有效奖励")
     }).collect::<RuleResult<Vec<_>>>()?;
     let items = crate::grant_rewards(state, Some(package), now, &rewards)?;
-    state.set_i64(&claimed_path, claimed + count)?;
+    crate::reward_claim::mark(state, &claimed_path, claimed + count, "按累计积分领取自走车补充包")?;
     record_act20side(
         state,
         package,

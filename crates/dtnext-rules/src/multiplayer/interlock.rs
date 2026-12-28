@@ -10,7 +10,7 @@ use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
 use self::content::{available_stage, unlocked, Activity, Kind};
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::reward_claim::{Batch, DuplicateIds, Selection};
+use crate::reward_claim::{append_claimed, claimed_values, Batch, Selection};
 use dtnext_rules_core::squad;
 
 pub const ID: &str = "act1lock";
@@ -188,17 +188,14 @@ pub fn claim(
 ) -> RuleResult<GrantOutcome> {
     let activity = activity_for_player(state, package, activity_id, now, true)?;
     let balance = state.get_i64_or_zero(POINTS);
-    let mut claimed: Vec<Value> = state
-        .get(CLAIMED)
-        .and_then(|value| value.as_array().cloned())
-        .unwrap_or_default();
+    let claimed = claimed_values(state, CLAIMED);
     let selection = Selection::one_or_all(milestone_id);
     let mut milestones = activity.milestones()
         .map(|row| Ok((row.require_i64("OrderId")?, row)))
         .collect::<RuleResult<Vec<_>>>()?;
     milestones.sort_by_key(|(order, _)| *order);
     let rows = milestones.into_iter().map(|(_, row)| Ok((row.require_str("MileStoneId")?, row)));
-    let batch = Batch::collect(rows, &claimed, DuplicateIds::Skip, |id, row| {
+    let batch = Batch::collect(rows, &claimed, |id, row| {
         if !selection.includes(id) || balance < row.require_i64("TokenNum")? {
             return Ok(None);
         }
@@ -213,8 +210,7 @@ pub fn claim(
     }
     let granted = batch.issue(state, package, now)?;
     RuleError::reject_if(granted.reward_items.len() != batch.rewards.len(), "联锁竞赛里程碑奖励不可用")?;
-    claimed.extend(batch.ids.into_iter().map(Value::String));
-    state.set_value(CLAIMED, Value::Array(claimed))?;
+    append_claimed(state, CLAIMED, claimed, batch.ids)?;
     Ok(granted)
 }
 

@@ -8,7 +8,7 @@ use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::ShopCoin;
-use crate::reward_claim::{self, DuplicateIds, Medals, Request};
+use crate::reward_claim::{self, Medals, Request};
 use crate::activities::shared::sidestory::ActivityEntry;
 use crate::activities::shared::window::ActivityPeriod;
 use crate::ext::{ext_get, ext_set};
@@ -376,7 +376,7 @@ pub fn claim(
         .milestones(activity.milestones, "奖励档位不存在或宝物袋不足")?;
     let got_path = ["activity", TYPE, activity_id, "milestone", "got"];
     let got = reward_claim::claimed(state, &got_path).map_err(invalid_game)?;
-    reached.prepare(&got, DuplicateIds::Keep, |_, reward| {
+    reached.prepare(&got, |_, reward| {
         replicate_reward(state, package, activity_id, &reward)
     })?.grant_recorded(state, package, now, &got_path, got, Medals::None)
 }

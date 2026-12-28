@@ -10,7 +10,7 @@ mod versus;
 mod video_bless;
 pub(crate) mod year5;
 
-pub use action::{claim, CheckinAction};
+pub use action::{claim, CheckinAction, CheckinOutcome};
 
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
@@ -161,7 +161,9 @@ impl Event<'_> {
     }
 
     fn grant_orundum(self, state: &mut PlayerState, count: i64) -> RuleResult<Vec<GrantedItem>> {
-        self.grant(state, &[RewardBundle::new("4003", count, "DIAMOND_SHD")], None)
+        let items = self.grant(state, &[RewardBundle::new("4003", count, "DIAMOND_SHD")], None)?;
+        state.record_rule("领取当日活动合成玉奖励");
+        Ok(items)
     }
 
     // 登录和签到按配置顺序逐项回执，只有唯一登录的收藏品走图鉴发放。
@@ -400,24 +402,6 @@ fn checkin_claim(
     ]))
 }
 
-fn login_claim(
-    state: &mut PlayerState,
-    event: Event<'_>,
-) -> RuleResult<Map<String, Value>> {
-    let Event { package, now, id } = event;
-    require_type(package, id, "LOGIN_ONLY")?;
-    activity_window(package, id, now)?;
-    if state.get_i64(&["activity", "LOGIN_ONLY", id, "reward"]) == Some(0) {
-        return Ok(response_field("reward", &[]));
-    }
-    let config = detail(package, "DefaultLoginData", id)
-        .ok_or_else(|| RuleError::bad_request(format!("活动 {id} 没有登录奖励配置")))?;
-    let rewards = rewards_from_record(package, config, "ItemList")?;
-    let items = event.grant(state, &rewards, Some(&flat_expiries(config)))?;
-    state.set_i64(&["activity", "LOGIN_ONLY", id, "reward"], 0)?;
-    Ok(response_field("reward", &items))
-}
-
 fn switch_released(releases: Option<&BTreeMap<String, i64>>, reward_id: &str, now: i64) -> bool {
     releases
         .and_then(|rows| rows.get(reward_id))
@@ -475,8 +459,7 @@ fn switch_claim(
     }
     let rewards = reward_list(package, list)?;
     let items = event.grant(state, &rewards, Some(&flat_expiries(config)))?;
-    state.set_i64(&path, SWITCH.claimed)?;
-    state.record_rule("领取已解锁的开关签到奖励");
+    crate::reward_claim::mark(state, &path, SWITCH.claimed, "领取已解锁的开关签到奖励")?;
     Ok(response_field("items", &items))
 }
 
@@ -522,6 +505,7 @@ fn checkin_access_claim(
         Value::from(latest_game_day_start(now)),
     );
     write_activity(state, "CHECKIN_ACCESS", id, activity)?;
+    state.record_rule("领取当日解锁签到奖励");
     Ok(response_field("items", &items))
 }
 

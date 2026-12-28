@@ -30,12 +30,13 @@ impl ShardWorker {
                     ShardReply::json_with_delta(&response, &mut player.player, &[], "无效的促融共竞响应")
                 }
             };
+        let request = self.request(uid, now, persist::OP_MULTIPLAY_VERIFY2);
         match action {
-            Action::ClaimMilestone => self.commit_event_request(uid, now, persist::OP_MULTIPLAY_VERIFY2, apply),
-            Action::BattleFinish | Action::RecordOutcome => self.commit_user_partitions(
-                uid, now, persist::OP_MULTIPLAY_VERIFY2, MULTIPLAYER_RECEIPT, apply,
-            ),
-            _ => self.commit_user_request_checked(uid, now, persist::OP_MULTIPLAY_VERIFY2, apply),
+            Action::ClaimMilestone => request.commit_events(apply),
+            Action::BattleFinish | Action::RecordOutcome => {
+                request.durability(MULTIPLAYER_RECEIPT).commit_action(apply)
+            }
+            _ => request.commit_action(apply),
         }
     }
 }

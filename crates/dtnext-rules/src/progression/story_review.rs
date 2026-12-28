@@ -5,7 +5,8 @@ use dtnext_rules_core::activity::{april_fool, stage_state, window::ActivityPerio
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_ENUM, ACTIVITY_TABLE, HANDBOOK_TABLE};
 use dtnext_rules_core::reward::merge_items;
 use crate::grant::grant_rewards;
-use crate::retro::{RestoreRewardOutcome, grant_restore_reward, restore_already_owned};
+use crate::retro::{RestoreRewardOutcome, grant_restore_reward};
+use crate::reward_claim::Selection;
 
 pub const REVIEWS_CONTAINER: &str = "StoryReviews";
 pub const STORIES_CONTAINER: &str = "Stories";
@@ -641,6 +642,7 @@ pub fn reward_group(
     }
     let items = grant_rewards(state, Some(package), now, &rewards)?;
     state.set_value_with_delta_root(&[REVIEW], &["groups", group_id, "rts"], json!(now))?;
+    state.record_rule("解锁全部剧情后领取剧情组奖励");
     Ok(items)
 }
 
@@ -684,13 +686,10 @@ pub fn trail_reward(
             .filter_map(|story| story.field_str("id"))
             .filter(|id| configured.contains(id))
             .collect();
-        let mut requested = BTreeSet::new();
+        let mut selected = Selection::List(reward_ids).select_once();
         for reward in reward_defs.records() {
             let trial_id = reward.require_str("TrialRewardId")?;
-            if !reward_ids.iter().any(|id| id == trial_id)
-                || claimed.contains(trial_id)
-                || !requested.insert(trial_id)
-            {
+            if claimed.contains(trial_id) || !selected(trial_id) {
                 continue;
             }
             let target = reward.i64("TargetStoryCount").filter(|count| *count >= 0)
@@ -714,8 +713,7 @@ pub fn trail_reward(
     let mut outcome = RestoreRewardOutcome::default();
     let mut settled = false;
     for (id, reward) in pending {
-        let applied = grant_restore_reward(&mut prepared, package, now, reward.clone())?;
-        if !applied.items.is_empty() || restore_already_owned(&mut prepared, package, &reward) {
+        if let Some(applied) = grant_restore_reward(&mut prepared, package, now, &reward)? {
             settled = true;
             claimed.push(json!(id));
             merge_items(&mut outcome.items, applied.items);
@@ -726,6 +724,7 @@ pub fn trail_reward(
         prepared.set_value_with_delta_root(
             &[REVIEW], &["groups", group_id, "trailRewards"], Value::Array(std::mem::take(claimed)),
         )?;
+        prepared.record_rule("按已解锁剧情数量领取记录修复奖励");
         *state = prepared;
     }
     Ok(outcome)

@@ -85,7 +85,7 @@ impl ShardWorker {
             Draw::Single(_) => OP_GACHA_ADVANCED,
             Draw::Ten(_) => OP_GACHA_TEN_ADVANCED,
         };
-        self.commit_event_request(uid, now, operation, |staged, package| {
+        self.request(uid, now, operation).commit_events(|staged, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
             let before = staged.player.fork();
             let chars = gacha::draw(

@@ -5,7 +5,7 @@ impl ShardWorker {
     pub(super) fn unlock_stage_fog(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
         let side = content::is_fog_stage(stage_id);
         let operation = if side { persist::OP_ACT25SIDE } else { persist::OP_UNLOCK_STAGE_FOG };
-        self.commit_user_request_checked(uid, now, operation, |player, package| {
+        self.request(uid, now, operation).commit_action(|player, package| {
             let package = package.ok_or_else(|| ShardError::unavailable("关卡内容包不可用"))?;
             if side {
                 content::unlock_fog(&mut player.player, package, stage_id, now)?;

@@ -71,51 +71,8 @@ pub(crate) async fn act25side_battle_start(
     quest_battle_start(ctx, req).await
 }
 
-pub(crate) async fn quest_battle_finish(
-    ctx: PostContext<'_>,
-    req: request::DefaultFinishBattleRequest,
-) -> PlayerResponse {
-    finish_quest(ctx, req, false).await
-}
-
-pub(crate) async fn act25side_battle_finish(
-    ctx: PostContext<'_>,
-    req: request::DefaultFinishBattleRequest,
-) -> PlayerResponse {
-    finish_quest(ctx, req, true).await
-}
-
-async fn finish_quest(
-    ctx: PostContext<'_>,
-    req: request::DefaultFinishBattleRequest,
-    lone_trail_entry: bool,
-) -> PlayerResponse {
-    ctx.finish_battle(
-        "quest",
-        player_ops::battle::QuestBattleFinish {
-            data: req.data,
-            battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
-            lone_trail_entry,
-        },
-    )
-    .await
-}
-
 crate::bindings::forward_commands! {
     combat => [player_ops::battle] {
-        campaign_v2_battle_start(req, start_battle_with_assist(assist)) =>
-            player_ops::campaign::CampaignV2BattleStart {
-                start_ts: req.start_ts,
-                stage_id: req.stage_id,
-                use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
-                squad: req.squad,
-                assist_friend: assist.assist_friend,
-                provider_uid: assist.provider_uid,
-                provider_is_friend: assist.provider_is_friend,
-                is_replay: req.is_replay.unwrap_or(false),
-            };
-        campaign_v2_battle_finish(req, finish_battle("campaign")) =>
-            player_ops::campaign::CampaignV2BattleFinish { data: req.data };
         training_ground_battle_finish(req) prepare {
             // 新版结算在 battleData 中提供 isCheat。
             let is_cheat = req.is_cheat.or_else(|| {
@@ -123,6 +80,14 @@ crate::bindings::forward_commands! {
             });
         } => player_ops::battle::TrainingGroundBattleFinish { data: req.data, is_cheat };
     };
-    manual { quest_battle_start, quest_battle_finish, act25side_battle_start, act25side_battle_finish, }
-    [player_ops::campaign] { battle_sweep as CampaignBattleSweep, }
+    manual { quest_battle_start, act25side_battle_start, }
+    [player_ops::battle, lone_trail_entry = false] { quest_battle_finish via finish_battle("quest"), }
+    [player_ops::battle, lone_trail_entry = true] {
+        act25side_battle_finish as QuestBattleFinish via finish_battle("quest"),
+    }
+    [player_ops::campaign] {
+        campaign_v2_battle_start via start_battle_with_assist(),
+        campaign_v2_battle_finish via finish_battle("campaign"),
+        battle_sweep as CampaignBattleSweep,
+    }
 }

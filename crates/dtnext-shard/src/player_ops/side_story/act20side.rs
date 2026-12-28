@@ -44,7 +44,7 @@ player_operation! {
                 candidates.clear();
             }
         }
-        worker.commit_package_request(uid, now, persist::OP_ACT20SIDE, "理想城内容包不可用", |player, package| {
+        worker.request(uid, now, persist::OP_ACT20SIDE).commit_package("理想城内容包不可用", |player, package| {
             let (field, encode): (_, fn(&[u8], &[u8]) -> Vec<u8>) = match &command {
                 Act20SideCommand::Judge { .. } => ("versus", response::act20side_judge_body),
                 Act20SideCommand::Pick { .. } => ("items", response::act20side_pick_body),

@@ -1,4 +1,4 @@
-use crate::reward_claim::{Claim, DuplicateIds, Medals, Request, Requirement};
+use crate::reward_claim::{Claim, Medals, Request, Requirement};
 use dtnext_rules_core::prelude::*;
 use super::super::multiplay_battle::claimed_milestones;
 use crate::ext;
@@ -136,7 +136,7 @@ pub(super) fn claim(
     });
     let batch = Request::one_or_all(id, point, now)
         .available(rows)
-        .prepare(&got, DuplicateIds::Keep, |_, item| Ok([item.clone()]))?;
+        .prepare(&got, |_, item| Ok([item.clone()]))?;
     let mut items = Vec::new();
     for reward in &batch.rewards {
         if reward.item_type == "NAME_CARD_SKIN" {

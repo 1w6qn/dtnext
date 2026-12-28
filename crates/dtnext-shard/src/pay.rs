@@ -1,7 +1,6 @@
 mod external;
 
 use super::*;
-use crate::commit::PlayerWrite;
 
 const PAY_STORAGE: &str = "支付订单存储需要分片持久化";
 
@@ -51,12 +50,9 @@ impl ShardWorker {
     }
 
     fn pay_orders_save(&mut self, uid: &str, orders: &[dtnext_rules::PayOrder]) -> ShardResult<()> {
-        self.store
-            .as_mut()
-            .ok_or_else(|| ShardError::unavailable(PAY_STORAGE))?
-            .commit_aux_only(uid, PlayerWrite::joint(0, persist::OP_PAY_ORDER)
-                .with_rows([orders_row(orders)?], PAY_STORAGE))
-            .map_err(anyhow_to_shard)
+        self.request(uid, 0, persist::OP_PAY_ORDER)
+            .with_rows([orders_row(orders)?], PAY_STORAGE)
+            .commit_aux()
     }
 
     fn unconfirmed_ids(&self, uid: &str, now: i64) -> Result<Vec<String>, ShardError> {
@@ -163,12 +159,9 @@ impl ShardWorker {
         let uid_num = canonical_pay_uid(uid)
             .ok_or_else(|| RuleError::bad_request("支付仅支持规范数字 UID"))?;
         let Some(index) = orders.iter().position(|order| order.uid == uid_num && order.order_id == order_id) else {
-            return self.commit_user_request_checked(
-                uid, now, persist::OP_PAY_RECEIPT,
-                |staged, _| Self::pay_confirm_response(
-                    dtnext_rules::PayConfirmOutcome::reject(""), &staged.take_delta_part(),
-                ),
-            );
+            return self.request(uid, now, persist::OP_PAY_RECEIPT).commit_action(|staged, _| {
+                Self::pay_confirm_response(dtnext_rules::PayConfirmOutcome::reject(""), &staged.take_delta_part())
+            });
         };
         self.present_payment(uid, now, &mut orders, index, &Self::pay_confirm_response)
     }
@@ -201,18 +194,14 @@ impl ShardWorker {
             outcome.check_in_items.clone_from(&receipt.check_in_items);
         }
         let presenting = !receipt.presented;
-        let mut write = PlayerWrite::joint(now, persist::OP_PAY_RECEIPT);
-        self.commit_staged_request(
-            uid,
-            |staged, _| render(outcome, &staged.take_delta_part()),
-            |_, _, reply| {
-                if presenting {
-                    orders[index].receipt.as_mut().expect("delivered order receipt").presented = true;
-                    write = write.with_rows([orders_row(orders)?], PAY_STORAGE);
-                }
-                Ok((reply, write))
-            },
-        )
+        self.request(uid, now, persist::OP_PAY_RECEIPT).commit_with(|receipt, staged, _| {
+            let reply = render(outcome, &staged.take_delta_part())?;
+            if presenting {
+                orders[index].receipt.as_mut().expect("delivered order receipt").presented = true;
+                receipt.add_rows([orders_row(orders)?], PAY_STORAGE);
+            }
+            Ok(reply)
+        })
     }
 
     fn deliver_payment(
@@ -237,10 +226,9 @@ impl ShardWorker {
         )?;
         if outcome.result != 0 {
             let Some(render) = render else { return Ok(None) };
-            return self.commit_user_request_checked(
-                uid, now, persist::OP_PAY_RECEIPT,
-                |staged, _| render(outcome, &staged.take_delta_part()),
-            ).map(Some);
+            return self.request(uid, now, persist::OP_PAY_RECEIPT)
+                .commit_action(|staged, _| render(outcome, &staged.take_delta_part()))
+                .map(Some);
         }
         let mut staged = PlayerWorker::new(prepared, package);
         let reply = if let Some(render) = render {
@@ -254,9 +242,9 @@ impl ShardWorker {
             outcome.defer_subscription_notice(&mut staged.player)?;
             None
         };
-        let write = PlayerWrite::joint(now, persist::OP_PAY_DELIVERY)
-            .with_rows([orders_row(orders)?], PAY_STORAGE);
-        self.commit_state(uid, write, staged.player)?;
+        self.request(uid, now, persist::OP_PAY_DELIVERY)
+            .with_rows([orders_row(orders)?], PAY_STORAGE)
+            .commit_state(staged.player)?;
         Ok(reply)
     }
 
@@ -294,22 +282,13 @@ impl ShardWorker {
                 }
             }
         }
-        let has_receipts = !goods.is_empty();
-        self.commit_staged_request(
-            uid,
-            |candidate, _| {
-                let mut body = serde_json::json!({});
-                body["receiveCashGoodResult"] = serde_json::Value::Array(goods);
-                ShardReply::json_with_delta(&body, &mut candidate.player, &[], "depot 响应体不是对象")
-            },
-            |_, _, reply| {
-                let mut write = PlayerWrite::joint(0, persist::OP_PAY_RECEIPT);
-                if has_receipts {
-                    write = write.with_rows([orders_row(&orders)?], PAY_STORAGE);
-                }
-                Ok((reply, write))
-            },
-        )
+        self.request(uid, 0, persist::OP_PAY_RECEIPT).commit_with(|receipt, player, _| {
+            if !goods.is_empty() {
+                receipt.add_rows([orders_row(&orders)?], PAY_STORAGE);
+            }
+            let body = serde_json::json!({ "receiveCashGoodResult": goods });
+            ShardReply::json_with_delta(&body, &mut player.player, &[], "直购回执响应体不是对象")
+        })
     }
 
     /// 直购请求没有订单号，只能领取当前账号同 SKU 尚未展示的已付款收据。

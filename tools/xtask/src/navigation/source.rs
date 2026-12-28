@@ -17,13 +17,6 @@ pub(crate) struct Operation {
     pub number: u16,
     pub line: usize,
     pub domain: Option<String>,
-    pub except: Vec<String>,
-}
-
-impl Operation {
-    pub(crate) fn covers(&self, domain: &str, action: &str) -> bool {
-        self.domain.as_deref() == Some(domain) && !self.except.iter().any(|name| name == action)
-    }
 }
 
 pub(crate) fn operations() -> Result<Vec<Operation>> {
@@ -50,22 +43,11 @@ pub(crate) fn operations() -> Result<Vec<Operation>> {
             .or_else(|| numbers.get(raw).copied())
         {
             numbers.insert(op.word.as_str(), number);
-            let except = if domain.is_some() && word(ts, i + 5) == "except" {
-                ts[i + 6]
-                    .inner
-                    .iter()
-                    .filter(|t| t.word != ",")
-                    .map(|t| t.word.clone())
-                    .collect()
-            } else {
-                Vec::new()
-            };
             operations.push(Operation {
                 name: op.word.clone(),
                 number,
                 line: op.line,
                 domain,
-                except,
             });
         }
     });

@@ -1,6 +1,6 @@
 use super::{BattleActivity as Activity, Schedule};
 use crate::PlayerEdit;
-use crate::reward_claim::{DuplicateIds, Medals, Selection};
+use crate::reward_claim::{claimed_values, Medals, Selection};
 use crate::activities::shared::medals::Act42D0Battle;
 use dtnext_data::record::rows;
 use dtnext_rules_core::prelude::*;
@@ -292,7 +292,7 @@ pub fn recv_milestone(
         .filter(|_| unlocked(state)).or_bad_request("思维下潜未开放")?;
     let points = state.get_i64_or_zero(&["activity", TYPE, activity.id, "milestone"]);
     let got_path = ["activity", TYPE, activity.id, "milestoneRecv"];
-    let got = state.get(&got_path).and_then(|value| value.as_array().cloned()).unwrap_or_default();
+    let got = claimed_values(state, &got_path);
     let requested = Selection::List(&command.milestones);
     let mut selected = Vec::new();
     for row in activity.milestones() {
@@ -302,7 +302,7 @@ pub fn recv_milestone(
         }
     }
     let claim = requested.ordered(selected, "思维下潜奖励不存在")?
-        .prepare(&got, DuplicateIds::Skip, |_, row| {
+        .prepare(&got, |_, row| {
             RuleError::reject_if(!(1..=points).contains(&row.require_i64("TokenNum")?), "思维下潜奖励尚未达成")?;
             let bundle = row.table("Item")
                 .map(|item| RewardBundle::from_record(package, item)).transpose()?

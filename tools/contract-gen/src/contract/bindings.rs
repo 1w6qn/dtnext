@@ -106,9 +106,7 @@ mod render {
         for &index in &contracts.declarations.request_rows {
             let row = &contracts.rows[index];
             let body = row.body.as_ref().expect("validated request body");
-            let inputs: Vec<_> = body.fields.iter()
-                .filter_map(|f| f.command.argument(&f.name))
-                .collect();
+            let inputs: Vec<_> = body.fields.iter().map(|f| f.name.as_str()).collect();
             fields.insert(
                 row.request.as_deref().expect("validated request type"),
                 inputs.join(", "),
@@ -138,7 +136,10 @@ mod render {
             .unwrap();
             for &(handler, input) in group {
                 let parser = match input {
-                    PostInput::Request(name) => format!("{name} {{{}}}", fields[name.as_str()]),
+                    PostInput::Request(name) => {
+                        let args = handler.arguments.as_ref().unwrap_or(&fields[name.as_str()]);
+                        format!("{name} {{{args}}}")
+                    }
                     PostInput::Fallible(name) => format!("fallible {name}"),
                     PostInput::Raw => "raw".to_owned(),
                     PostInput::Ignored => "ignored".to_owned(),
@@ -220,10 +221,9 @@ mod render {
                     .map(|(name, kind, _)| format!("{name}: {kind:?}"))
                     .collect();
                 let update = &handler.update;
-                let constructor = update.context.constructor();
-                let command = if update.adapter { "adapter" } else { "mapped" };
+                let argument = update.context.argument();
                 let receipt = if update.receipt { "?" } else { "" };
-                let mut policy = format!("{constructor} {command} ({receipt})");
+                let mut policy = format!("({argument}) ({receipt})");
                 if let Some(force) = &update.force_activity {
                     write!(policy, " force {:?} {}", force.kind, force.unchanged_only).unwrap();
                     if let Some(field) = &force.field {
@@ -235,7 +235,7 @@ mod render {
                     "            $emit!({}, {}, {request}, {{{}}}, {function}, {{{}}}, [{policy}]);",
                     handler.action,
                     handler.variant,
-                    fields[request.as_str()],
+                    handler.arguments.as_ref().unwrap_or(&fields[request.as_str()]),
                     args.join(", ")
                 )
                 .unwrap();
@@ -415,6 +415,13 @@ mod render {
                     check.non_empty.unwrap_or(false),
                     check.len_max
                 ),
+                FieldTy::Json => {
+                    let predicate = match check.shape.expect("validated JSON shape") {
+                        JsonShape::Object => "is_object",
+                        JsonShape::Array => "is_array",
+                    };
+                    write!(result, " => require_json_shape(serde_json::Value::{predicate})")
+                }
                 _ => unreachable!("validated field check"),
             }
             .unwrap();

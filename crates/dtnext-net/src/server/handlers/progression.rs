@@ -1,22 +1,15 @@
 use crate::bindings::PlayerResponse;
-use crate::server::{bad_request, PostContext};
+use crate::server::PostContext;
 use dtnext_contract::request;
 use dtnext_shard::player_ops;
 use dtnext_shard::player_ops::side_story::Act12SideCommand;
 
 crate::bindings::forward_commands! {
-    progression => request {
-        quest_squad_formation(req) prepare {
-            let Some(squad_id) = squad_id(req.squad_id.as_deref()) else {
-                return bad_request();
-            };
-        } => player_ops::operators::SquadFormation { squad_id, slots: req.slots };
-        quest_change_squad_name(req) prepare {
-            let Some(squad_id) = squad_id(req.squad_id.as_deref()) else {
-                return bad_request();
-            };
-        } => player_ops::operators::ChangeSquadName { squad_id, name: req.name };
-    };
+    progression => request;
+    [player_ops::operators] {
+        quest_squad_formation as SquadFormation,
+        quest_change_squad_name as ChangeSquadName,
+    }
     manual { quest_unlock_stage_fog, }
     [player_ops::mainline] {
         quest_finish_story_stage as FinishStoryStage,
@@ -37,10 +30,6 @@ crate::bindings::forward_commands! {
         confirm_mission, auto_confirm_missions, confirm_mission_group,
         confirm_mission_list, confirm_multi_group_mission_list, exchange_mission_rewards,
     }
-}
-
-fn squad_id(raw: Option<&str>) -> Option<i64> {
-    raw?.trim().parse().ok()
 }
 
 pub(crate) async fn quest_unlock_stage_fog(

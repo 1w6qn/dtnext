@@ -1,7 +1,7 @@
 use super::*;
 use crate::activities::push;
-use crate::commit::ReplyNotices;
-use crate::timeline::Battle as BattleTrace;
+use crate::commit::{PlayerRequest, ReplyNotices};
+use crate::timeline::Trace;
 
 mod reply;
 pub(super) use reply::FinishFields;
@@ -18,20 +18,17 @@ fn save_campaign_receipt(
     Ok(())
 }
 
-impl ShardWorker {
+impl PlayerRequest<'_> {
     /// 拒绝开战或重复结算时丢弃规则改动，仍交付并消费此前待发的 delta。
     fn commit_battle_attempt<T>(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
-        attempt: impl FnOnce(&mut PlayerState, Option<&Package>) -> ShardResult<(bool, T)>,
-        trace: impl FnOnce(&T) -> Box<BattleTrace>,
+        self,
+        attempt: impl FnOnce(&mut PlayerState) -> ShardResult<(bool, T)>,
+        trace: impl FnOnce(&T) -> Box<Trace>,
         encode: impl FnOnce(T, &[u8]) -> ShardResult<Vec<u8>>,
     ) -> ShardResult {
-        self.commit_reply(uid, now, operation, ReplyNotices::None, |player, package| {
+        self.commit_reply(ReplyNotices::None, |_, player, _| {
             let mut prepared = player.player.fork();
-            let (applied, outcome) = attempt(&mut prepared, package)?;
+            let (applied, outcome) = attempt(&mut prepared)?;
             if applied {
                 player.player = prepared;
             }
@@ -41,6 +38,9 @@ impl ShardWorker {
         })
     }
 
+}
+
+impl ShardWorker {
     pub(super) fn campaign_v2_battle_start(
         &mut self,
         uid: &str,
@@ -76,7 +76,7 @@ impl ShardWorker {
             }
         }
         let battle_id = training_battle_id(now, uid);
-        self.commit_reply(uid, now, OP_CAMPAIGN_V2_BATTLE_START, ReplyNotices::None, |player, package| {
+        self.request(uid, now, OP_CAMPAIGN_V2_BATTLE_START).commit_reply(ReplyNotices::None, |_, player, package| {
             let prepared = &mut player.player;
             let outcome = dtnext_rules::battle::campaign_battle_start(
                 prepared,
@@ -117,7 +117,7 @@ impl ShardWorker {
             if outcome.result == 0 {
                 save_campaign_receipt(&mut player.player, "campaignStart", key, &body)?;
             }
-            let trace = (outcome.result == 0).then(|| BattleTrace::start(&outcome, None));
+            let trace = (outcome.result == 0).then(|| Trace::start(&outcome, None));
             Ok((ShardReply::plain(body), trace))
         })
     }
@@ -143,7 +143,7 @@ impl ShardWorker {
             return quest_battle::battle_receipt(player, receipt);
         }
         let store_available = self.store.is_some();
-        self.commit_reply(uid, now, OP_CAMPAIGN_V2_BATTLE_FINISH, ReplyNotices::EventsAndRewards, |player, package| {
+        self.request(uid, now, OP_CAMPAIGN_V2_BATTLE_FINISH).commit_reply(ReplyNotices::EventsAndRewards, |_, player, package| {
             let state = &mut player.player;
             let pending = dtnext_rules::ext::ext_get(state, &["battle", "pendingBattle"]);
             let outcome = dtnext_rules::battle::campaign_battle_finish(state, package, now, data)?;
@@ -177,7 +177,7 @@ impl ShardWorker {
             if outcome.applied {
                 save_campaign_receipt(&mut player.player, "campaignFinish", key.into(), &body)?;
             }
-            let trace = outcome.applied.then(|| BattleTrace::finish(&outcome));
+            let trace = outcome.applied.then(|| Trace::finish(&outcome));
             Ok((ShardReply::plain(body), trace))
         })
     }
@@ -191,7 +191,7 @@ impl ShardWorker {
         squad: &serde_json::Value,
     ) -> ShardResult {
         let battle_id = training_battle_id(now, uid);
-        self.commit_reply(uid, now, OP_CHAR_BUILD_ADDON_START, ReplyNotices::None, |player, package| {
+        self.request(uid, now, OP_CHAR_BUILD_ADDON_START).commit_reply(ReplyNotices::None, |_, player, package| {
             let outcome = dtnext_rules::battle::paradox_battle_start(
                 &mut player.player, package, now, char_id, stage_id, squad, &battle_id,
             )?;
@@ -211,7 +211,7 @@ impl ShardWorker {
                 outcome.notify_power_score_not_enough_if_failed,
                 part.as_bytes(),
             );
-            let trace = (outcome.result == 0).then(|| BattleTrace::start(&outcome, None));
+            let trace = (outcome.result == 0).then(|| Trace::start(&outcome, None));
             Ok((ShardReply::plain(body), trace))
         })
     }
@@ -228,7 +228,7 @@ impl ShardWorker {
                 None, delta.as_bytes(),
             )));
         };
-        self.commit_reply(uid, now, OP_CHAR_BUILD_ADDON_FINISH, ReplyNotices::EventsAndRewards, |player, package| {
+        self.request(uid, now, OP_CHAR_BUILD_ADDON_FINISH).commit_reply(ReplyNotices::EventsAndRewards, |_, player, package| {
             let outcome = dtnext_rules::battle::paradox_battle_finish(
                 &mut player.player, package, now, data,
             )?;
@@ -243,7 +243,7 @@ impl ShardWorker {
             );
             let push_message = push::encode(push::equipment_mission(&outcome.equip_missions))?;
             let body = fields.paradox_body(push_message.as_deref(), part.as_bytes());
-            let trace = outcome.applied.then(|| BattleTrace::finish(&outcome));
+            let trace = outcome.applied.then(|| Trace::finish(&outcome));
             Ok((ShardReply::plain(body), trace))
         })
     }
@@ -261,7 +261,7 @@ impl ShardWorker {
         battle_id: &str,
         battle_replay: &str,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_QUEST_SAVE_REPLAY, |player, _| {
+        self.request(uid, now, OP_QUEST_SAVE_REPLAY).commit_action(|player, _| {
             dtnext_rules::quest_save_battle_replay(&mut player.player, battle_id, battle_replay)?
                 .ok_or_else(|| RuleError::bad_request("无法保存回放：未找到战斗的关卡记录"))?;
             Ok(player.delta_reply(response::quest_save_battle_replay_body))
@@ -276,7 +276,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let tables = self.resources.training_ground.clone();
         let battle_id = training_battle_id(now, uid);
-        self.commit_battle_attempt(uid, now, OP_TRAINING_GROUND_BATTLE_START, |prepared, _| {
+        self.request(uid, now, OP_TRAINING_GROUND_BATTLE_START).commit_battle_attempt(|prepared| {
             let started = dtnext_rules::training_ground_battle_start(
                 prepared,
                 &tables,
@@ -285,7 +285,7 @@ impl ShardWorker {
                 &battle_id,
             )?;
             Ok((started.result == 0, started))
-        }, |_| BattleTrace::training_start(stage_id), |started, delta| {
+        }, |_| Trace::training_start(stage_id), |started, delta| {
             let battle_id = serde_json::to_vec(&started.battle_id)?;
             Ok(response::training_ground_battle_start_body(
                 started.result, &battle_id, 0, 0, false, false, delta,
@@ -301,7 +301,7 @@ impl ShardWorker {
         is_cheat: Option<&str>,
     ) -> ShardResult {
         let tables = self.resources.training_ground.clone();
-        self.commit_battle_attempt(uid, now, OP_TRAINING_GROUND_BATTLE_FINISH, |prepared, _| {
+        self.request(uid, now, OP_TRAINING_GROUND_BATTLE_FINISH).commit_battle_attempt(|prepared| {
             let outcome = dtnext_rules::training_ground_battle_finish(
                 prepared,
                 &tables,
@@ -310,7 +310,7 @@ impl ShardWorker {
                 now,
             )?;
             Ok((outcome.applied, outcome))
-        }, BattleTrace::training_finish, |outcome, delta| {
+        }, Trace::training_finish, |outcome, delta| {
             let items = serde_json::to_vec(&outcome.items)?;
             Ok(response::training_ground_battle_finish_body(outcome.result, &items, delta))
         })

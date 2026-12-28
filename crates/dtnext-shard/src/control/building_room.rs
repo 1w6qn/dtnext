@@ -69,7 +69,7 @@ impl ShardWorker {
         let resources = self.resources.clone();
         // 管理回执只返回房间状态，待发增量由角色自己的游戏请求消费。
         let updated = self
-            .commit_user_request_checked(uid, now, op, |staged, package| {
+            .request(uid, now, op).commit_action(|staged, package| {
                 let applied = match &edit.action {
                     RoomAction::Clean => {
                         construction::clean_room_slot(&mut staged.player, package, now, id)?

@@ -39,7 +39,7 @@ impl ShardWorker {
                 activity_id,
                 stage_id,
                 rune_id,
-            } => self.commit_rune_archive(uid, now, |staged, _| {
+            } => self.request(uid, now, persist::OP_RUNE_ARCHIVE_COMMIT).commit_rune_archive(|staged, _| {
                 rune::buy_rune(
                     &mut staged.player,
                     &tables,
@@ -53,7 +53,7 @@ impl ShardWorker {
                 activity_id,
                 good_id,
                 count,
-            } => self.commit_rune_archive(uid, now, |staged, package| {
+            } => self.request(uid, now, persist::OP_RUNE_ARCHIVE_COMMIT).commit_rune_archive(|staged, package| {
                 let item = rune::buy_goods(
                     &mut staged.player,
                     &tables,
@@ -73,16 +73,6 @@ impl ShardWorker {
         }
     }
 
-    pub(super) fn refresh_act5d1(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if let Some(tables) = self.resources.rune_archive.clone().filter(|t| t.day().is_some()) {
-            self.commit_user_request_checked(uid, now, persist::OP_RUNE_ARCHIVE_COMMIT, |staged, _| {
-                rune::refresh(&mut staged.player, &tables)?;
-                Ok(())
-            })?;
-        }
-        Ok(())
-    }
-
     pub(super) fn claim_act5d1(
         &mut self,
         uid: &str,
@@ -91,7 +81,7 @@ impl ShardWorker {
         response: fn(&[u8], &[u8]) -> Vec<u8>,
     ) -> ShardResult {
         let tables = self.rune_archive_tables()?;
-        self.commit_rune_archive(uid, now, |staged, _| {
+        self.request(uid, now, persist::OP_RUNE_ARCHIVE_COMMIT).commit_rune_archive(|staged, _| {
             let items = rune::claim(&mut staged.player, &tables, claim)?;
             let delta = staged.take_delta_part();
             Ok(ShardReply::plain(response(&encode(&items)?, delta.as_bytes())))
@@ -106,7 +96,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let tables = self.rune_archive_tables()?;
         let battle_id = training_battle_id(now, uid);
-        self.commit_rune_archive(uid, now, |staged, _| {
+        self.request(uid, now, persist::OP_RUNE_ARCHIVE_COMMIT).commit_rune_archive(|staged, _| {
             rune::battle_start(
                 &mut staged.player,
                 &tables,
@@ -145,7 +135,7 @@ impl ShardWorker {
         data: Option<&str>,
     ) -> ShardResult {
         let tables = self.rune_archive_tables()?;
-        self.commit_rune_archive(uid, now, |staged, _| {
+        self.request(uid, now, persist::OP_RUNE_ARCHIVE_COMMIT).commit_rune_archive(|staged, _| {
             let out = rune::battle_finish(&mut staged.player, &tables, now, data)
                 .map_err(ShardError::from)?;
             let delta = staged.take_delta_part();
@@ -172,15 +162,14 @@ impl ShardWorker {
         })
     }
 
+}
+
+impl crate::commit::PlayerRequest<'_> {
     fn commit_rune_archive(
-        &mut self,
-        uid: &str,
-        now: i64,
+        self,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.commit_required_request(
-            uid, now, persist::OP_RUNE_ARCHIVE_COMMIT, dtnext_store::wal::AppendDurability::Flush,
-            "初代危机合约需要可用的持久化日志", action,
-        )
+        self.require_store("初代危机合约需要可用的持久化日志")
+            .commit_action(action)
     }
 }

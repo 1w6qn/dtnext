@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 pub(crate) use dtnext_data::record::{rows, key_values as entries, strings};
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use crate::reward_claim::{Batch, DuplicateIds, Selection};
+use crate::reward_claim::{Batch, Selection};
 use roster::{Recruit, Troop};
 
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -479,7 +479,7 @@ pub fn claim(
     let selection = Selection::one_or_all(milestone);
     let entries = rows(content.detail.list("MilestoneList"))
         .map(|row| Ok((row.require_str("MilestoneId")?, row)));
-    let batch = Batch::collect(entries, &progress.milestone.got, DuplicateIds::Skip, |id, row| {
+    let batch = Batch::collect(entries, &progress.milestone.got, |id, row| {
         if !selection.includes(id) || row.require_i64("AvailTime")? > now
             || row.require_i64("TokenNum")? > progress.milestone.point
         {

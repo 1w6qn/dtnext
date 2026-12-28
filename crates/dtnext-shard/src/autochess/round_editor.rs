@@ -48,9 +48,9 @@ impl ShardWorker {
                     revision, &edit.field, edit.expected, edit.value, now,
                 ).map_err(translate)?;
             }
-            self.commit_user_partitions(
-                uid, now, persist::OP_OPERATOR_STRONGHOLD_SAVE, AppendDurability::Sync,
-                |staged, _| {
+            self.request(uid, now, persist::OP_OPERATOR_STRONGHOLD_SAVE)
+                .durability(AppendDurability::Sync)
+                .commit_action(|staged, _| {
                     staged.player = candidate;
                     Ok(())
                 },

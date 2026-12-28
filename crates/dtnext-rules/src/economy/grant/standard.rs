@@ -1,27 +1,25 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::ITEM_TABLE;
 
-/// 收藏包份数已乘包数。缺少配置返回 `None`，由发奖入口决定是否拒绝整包。
+/// 同时返回配置行数，整包确认时不能漏掉解码失败的奖励。
 pub(super) fn uni_collection_contents(
     package: &Package,
-    item_id: &str,
-    pack_count: i64,
-) -> Option<Vec<RewardBundle>> {
+    pack: &RewardBundle,
+) -> Option<(Vec<RewardBundle>, usize)> {
     let content = package
-        .record(ITEM_TABLE, "UniCollectionInfo", item_id)?
+        .record(ITEM_TABLE, "UniCollectionInfo", &pack.id)?
         .list("UniqueItem")?;
-    let mut out: Vec<RewardBundle> = Vec::with_capacity(content.len());
+    let expected = content.len();
+    let mut out = Vec::with_capacity(expected);
     for bundle in content.records() {
         let Ok(mut reward) = RewardBundle::try_from_record(package, bundle, |id| !id.is_empty()) else {
-            tracing::warn!(item = item_id, "reward granting: invalid UNI_COLLECTION entry skipped");
+            tracing::warn!(item = pack.id.as_str(), "reward granting: invalid UNI_COLLECTION entry skipped");
             continue;
         };
-        reward.count = reward.count.saturating_mul(pack_count).min(9999);
-        if reward.count > 0 {
-            out.push(reward);
-        }
+        reward.count = reward.count.saturating_mul(pack.count).min(9999);
+        out.push(reward);
     }
-    Some(out)
+    Some((out, expected))
 }
 
 #[track_caller]

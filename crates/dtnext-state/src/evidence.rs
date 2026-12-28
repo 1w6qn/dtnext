@@ -13,6 +13,10 @@ pub struct ExecutionEvidence {
 
 impl ExecutionEvidence {
     pub const MAX_GRANTS: usize = 256;
+
+    pub fn can_append(len: usize, id: &str, kind: &str) -> bool {
+        len < Self::MAX_GRANTS && id.len() + kind.len() <= 256
+    }
 }
 
 #[derive(Clone)]
@@ -49,7 +53,7 @@ impl PlayerState {
                 return;
             }
         }
-        if evidence.grants.len() >= ExecutionEvidence::MAX_GRANTS || id.len() + kind.len() > 256 {
+        if !ExecutionEvidence::can_append(evidence.grants.len(), id, kind) {
             evidence.truncated = true;
             return;
         }

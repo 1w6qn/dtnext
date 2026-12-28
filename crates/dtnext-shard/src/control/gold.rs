@@ -44,9 +44,9 @@ impl ShardWorker {
                 &json!({"uid":uid,"before":before,"after":edit.gold,"requestId":request_id}),
             )
             .map_err(|_| GoldError::Storage)?;
-            let write = crate::commit::PlayerWrite::joint(0, crate::persist::OP_OPERATOR_GOLD)
-                .with_rows([(format!("ops-gold:{request_id}"), audit)], "运营操作需要持久化");
-            self.commit_state(uid, write, candidate).map_err(|err| {
+            self.request(uid, 0, crate::persist::OP_OPERATOR_GOLD)
+                .with_rows([(format!("ops-gold:{request_id}"), audit)], "运营操作需要持久化")
+                .commit_state(candidate).map_err(|err| {
                 tracing::warn!(?err,"commit operator gold");
                 GoldError::Storage
             })?;

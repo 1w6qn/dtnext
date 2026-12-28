@@ -29,7 +29,7 @@ player_operation! {
         profiles: Vec<serde_json::Value>, local: Vec<serde_json::Value>,
     }
     [Skip -> Option<crate::ShardReply>] |worker, uid, now| {
-        worker.commit_user_request_checked(uid, now, crate::persist::OP_SOCIAL_COMMIT, |player, pkg| {
+        worker.request(uid, now, crate::persist::OP_SOCIAL_COMMIT).commit_action(|player, pkg| {
             let Some((allow, normal, stars)) = expected.finish(&mut player.player, pkg, now, &profession, profiles, local)?
                 else { return Ok(None) };
             Ok(Some(crate::ShardReply::plain(dtnext_contract::response::quest_get_assist_list_body(

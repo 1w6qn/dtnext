@@ -196,7 +196,7 @@ fn trail_reward_bundles(
 
 /// A no-op grant is only settled if the entire authoritative reward is
 /// already owned. Missing or malformed contents are not a receipt.
-pub(crate) fn restore_already_owned(state: &mut PlayerState, package: &Package, reward: &RewardBundle) -> bool {
+fn restore_already_owned(state: &mut PlayerState, package: &Package, reward: &RewardBundle) -> bool {
     match reward.item_type.as_str() {
         "CHAR" => owns_char(state, &reward.id),
         "CHAR_SKIN" => flag(state, &["skin", "characterSkins", &reward.id]),
@@ -253,8 +253,8 @@ pub(crate) fn grant_restore_reward(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    reward: RewardBundle,
-) -> RuleResult<RestoreRewardOutcome> {
+    reward: &RewardBundle,
+) -> RuleResult<Option<RestoreRewardOutcome>> {
     let ranks = (reward.item_type == FULL_POTENTIAL_TYPE && reward.count > 0)
         .then(|| full_potential_target(state, Some(package), &reward.id, None))
         .flatten()
@@ -266,24 +266,23 @@ pub(crate) fn grant_restore_reward(
             "payload": {"itemId": reward.id, "count": reward.count, "reason": "FULL_POTENTIAL"},
         });
         RestoreRewardOutcome {
-            items: vec![GrantedItem {
-                id: reward.id,
-                count: reward.count,
-                ty: reward.item_type,
-            }],
+            items: vec![crate::grant::granted_item(reward)],
             push_messages: vec![message],
         }
     } else {
-        let bundles = trail_reward_bundles(state, package, reward)?;
+        let bundles = trail_reward_bundles(state, package, reward.clone())?;
         RestoreRewardOutcome {
             items: crate::grant::grant_rewards(state, Some(package), now, &bundles)?,
             push_messages: Vec::new(),
         }
     };
-    if !outcome.items.is_empty() && ranks.is_some_and(|(current, _)| current > 0) {
+    if outcome.items.is_empty() {
+        return Ok(restore_already_owned(state, package, reward).then_some(outcome));
+    }
+    if ranks.is_some_and(|(current, _)| current > 0) {
         crate::medal_progress::record_full_potential_overflow(state, package, now)?;
     }
-    Ok(outcome)
+    Ok(Some(outcome))
 }
 
 #[derive(Default)]
@@ -349,16 +348,16 @@ pub fn retro_trail_reward(
             push_messages: Vec::new(),
         }
     } else {
-        let restored = grant_restore_reward(&mut draft, package, now, reward.clone())?;
+        let Some(restored) = grant_restore_reward(&mut draft, package, now, &reward)? else {
+            return Ok(RetroTrailRewardOutcome::default());
+        };
         RetroTrailRewardOutcome {
             items: restored.items.into_iter().map(|item| item.to_json()).collect(),
             push_messages: restored.push_messages,
         }
     };
-    if !outcome.items.is_empty() || restore_already_owned(state, package, &reward) {
-        draft.set_i64(&path, 1)?;
-        *state = draft;
-    }
+    crate::reward_claim::mark(&mut draft, &path, 1, "按关卡星数领取记录修复奖励")?;
+    *state = draft;
     Ok(outcome)
 }
 

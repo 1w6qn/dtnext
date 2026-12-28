@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use self::content::{find_season, seasons, Season, StageKind};
 use crate::activities::shared::stages::unlocked_stage;
 use crate::ext::{ext_get, ext_read, ext_remove, ext_set};
-use crate::reward_claim::{DuplicateIds, Request, Requirement};
+use crate::reward_claim::{Request, Requirement};
 use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
     decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
@@ -778,7 +778,7 @@ pub fn claim(
     });
     let mut claim = Request::one_or_all(milestone_id, points, now)
         .select(rows, "突破里程碑尚未达成或奖励未开放")?
-        .direct(&got, DuplicateIds::Skip)?
+        .direct(&got)?
         .grant(state, package, now)?;
     if !claim.milestones.is_empty() {
         got.extend(claim.milestones.iter().cloned().map(Value::String));

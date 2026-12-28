@@ -1,5 +1,5 @@
 use dtnext_rules::{RuleError, enemy_duel};
-use super::commit::MULTIPLAYER_RECEIPT;
+use super::commit::{MULTIPLAYER_RECEIPT, ReplyNotices};
 use serde_json::{Value, json};
 
 use super::{PlayerWorker, ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard, persist};
@@ -7,16 +7,6 @@ use super::{PlayerWorker, ShardError, ShardReply, ShardResult, ShardWorker, anyh
 const SEQUENCE: &[&str] = &["dnExt", "enemyDuel", "sequence"];
 
 impl ShardWorker {
-    pub(super) fn refresh_enemy_duel(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if self.resources.package.is_none() {
-            return Ok(());
-        }
-        self.commit_user_request_checked(uid, now, persist::OP_ENEMY_DUEL, |player, package| {
-            enemy_duel::refresh(&mut player.player, package, now)?;
-            Ok(())
-        })
-    }
-
     pub(super) fn enemy_duel_command(
         &mut self,
         uid: &str,
@@ -63,12 +53,14 @@ impl ShardWorker {
             crate::activities::push::merge(&mut result, push)?;
             ShardReply::json_with_delta(&result, &mut player.player, &[], "无效的争锋频道响应")
         };
+        let request = self.request(uid, now, persist::OP_ENEMY_DUEL);
         match action {
-            "claimMilestone" | "claimAllMilestones" => self.commit_reward_request(uid, now, persist::OP_ENEMY_DUEL, apply),
-            "recordMulti" | "multiBattleFinish" => self.commit_user_partitions(
-                uid, now, persist::OP_ENEMY_DUEL, MULTIPLAYER_RECEIPT, apply,
+            "claimMilestone" | "claimAllMilestones" => request.commit_reply(
+                ReplyNotices::Rewards,
+                |_, player, package| Ok((apply(player, package)?, None)),
             ),
-            _ => self.commit_user_request_checked(uid, now, persist::OP_ENEMY_DUEL, apply),
+            "recordMulti" | "multiBattleFinish" => request.durability(MULTIPLAYER_RECEIPT).commit_action(apply),
+            _ => request.commit_action(apply),
         }
     }
 }

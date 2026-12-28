@@ -119,7 +119,9 @@ fn content(package: &Package, topic: &str) -> RuleResult<Content> {
 pub struct ArkOdcSavePosition {
     pub group_id: String,
     pub topic_id: String,
-    pub position: [f64; 3],
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
 }
 
 pub fn ark_odc_save_position(
@@ -130,7 +132,7 @@ pub fn ark_odc_save_position(
 ) -> RuleResult {
     let state = player.state;
     let topic_id = command.topic_id.as_str();
-    let position = command.position;
+    let position = [command.x, command.y, command.z];
     open(state, package, now, &command.group_id, topic_id)?;
     RuleError::reject_if(position.iter().any(|value| !(*value as f32).is_finite()), "旅行小记坐标无效")?;
     let [x, y, z] = position;

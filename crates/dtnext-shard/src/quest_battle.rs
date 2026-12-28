@@ -1,7 +1,7 @@
 use super::*;
 use crate::activities::push;
 use crate::commit::PlayerWrite;
-use crate::timeline::Battle as BattleTrace;
+use crate::timeline::Trace;
 use dtnext_rules::battle::continuous;
 use dtnext_rules::StandardBattleFinishOutcome;
 use serde_json::Value;
@@ -49,7 +49,7 @@ struct Ready(PlayerWrite);
 
 impl QuestBattle<'_, Ready> {
     fn commit(self, worker: &mut ShardWorker) -> ShardResult<()> {
-        worker.commit_state(self.uid, self.phase.0, self.candidate)
+        self.phase.0.bind(worker, self.uid).commit_state(self.candidate)
     }
 }
 
@@ -217,7 +217,7 @@ impl QuestBattle<'_, Finished<'_>> {
         } = submission;
         let was_continuous = round.is_some();
         let package = worker.resources.package.as_deref();
-        let trace = BattleTrace::finish(&outcome);
+        let trace = Trace::finish(&outcome);
         let continued = match (round, package) {
             (Some(round), Some(package)) if outcome.applied => {
                 let receipt = continuous::advance(
@@ -240,17 +240,16 @@ impl QuestBattle<'_, Finished<'_>> {
             entry.remember_receipt(&mut prepared, &reply, &key)?;
         }
         if activities.checkin_counter.is_some() || outcome.applied {
-            let op = activities.operation(
+            let op = activity::operation(
+                activity::Phase::Finish { activities: &activities, outcome: &outcome, has_store: worker.store.is_some() },
                 package,
                 now,
-                &outcome,
                 was_continuous || multiple,
                 entry.act24_id.is_some(),
-                worker.store.is_some(),
             );
-            let mut write = PlayerWrite::ordinary(now, op).with_battle(trace);
+            let mut write = PlayerWrite::ordinary(now, op).with_trace(trace);
             if let Some(counter) = activities.checkin_counter {
-                write = write.with_counter(
+                write.add_counter(
                     worker, dtnext_rules::activity_checkin::all_player::ACTIVITY_ID, counter, 1,
                 )?;
             }

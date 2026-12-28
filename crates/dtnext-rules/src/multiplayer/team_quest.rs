@@ -8,7 +8,7 @@ use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use serde::Deserialize;
 use crate::ext::{ext_get, ext_set};
-use crate::reward_claim::{DuplicateIds, Request, Requirement};
+use crate::reward_claim::{Request, Requirement};
 
 const FAMILY: &str = "TEAM_QUEST";
 pub const MAIN_ENTRY: &str = "main_03-08";
@@ -353,7 +353,7 @@ pub fn claim(
         .select(rows, "共竞目标里程碑不存在或积分不足")?;
     let got = milestone.entry("got").or_insert(json!([]));
     let got = got.as_array_mut().or_internal("共竞目标里程碑领取记录无效")?;
-    let claim = reached.prepare(got, DuplicateIds::Skip, |_, item| Ok([item.clone()]))?
+    let claim = reached.prepare(got, |_, item| Ok([item.clone()]))?
         .grant(state, package, now)?;
     if !claim.milestones.is_empty() {
         got.extend(claim.milestones.iter().cloned().map(Value::String));

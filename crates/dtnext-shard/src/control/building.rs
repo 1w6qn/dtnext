@@ -56,11 +56,8 @@ impl ShardWorker {
         }
         let serial = serial.checked_add(1).ok_or(Error::Conflict)?;
         let resources = self.resources.clone();
-        self.commit_user_request_checked(
-            uid,
-            now,
-            persist::OP_BUILDING_FAST_FORWARD,
-            |staged, _| {
+        self.request(uid, now, persist::OP_BUILDING_FAST_FORWARD)
+            .commit_action(|staged, _| {
                 ext_set_i64(&mut staged.player, SERIAL, serial)?;
                 dtnext_rules::building_timeline::fast_forward(
                     &mut staged.player,
@@ -73,8 +70,7 @@ impl ShardWorker {
                     ShardError::internal("基建快进未提交")
                 })?;
                 Ok(())
-            },
-        )
+            })
         .map_err(|_| Error::Unavailable)?;
         Ok(response(serial, true))
     }

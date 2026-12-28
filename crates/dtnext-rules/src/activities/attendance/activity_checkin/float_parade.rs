@@ -197,6 +197,6 @@ pub(super) fn raffle(
         json!({"strategy": strategy, "eventId": event_id}),
     );
     write_activity(state, KIND, id, activity)?;
-    state.set_value(&receipt_path, Value::Object(receipt.clone()))?;
+    crate::reward_claim::mark(state, &receipt_path, Value::Object(receipt.clone()), "完成当日洽谈并领取奖励")?;
     Ok(receipt)
 }

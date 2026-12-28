@@ -27,24 +27,26 @@ impl ShardWorker {
         } else {
             AppendDurability::Flush
         };
-        self.commit_user_partitions(uid, now, persist::OP_MULTIPLAY, durability, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("缺少多维合作内容包"))?;
-            let response =
-                multiplay::execute(&mut player.player, package, uid, now, action, args)?;
-            if matches!(
-                action,
-                Action::CopySquad
-                    | Action::CreateTeam
-                    | Action::JoinTeam
-                    | Action::SquadFormation
-                    | Action::SetSquadName
-                    | Action::BattleFinish
-                    | Action::StartMatch
-            ) {
-                ShardReply::json_with_delta(&response, &mut player.player, &[], "无效的促融共竞响应")
-            } else {
-                ShardReply::json(&response)
-            }
-        })
+        self.request(uid, now, persist::OP_MULTIPLAY)
+            .durability(durability)
+            .commit_action(|player, package| {
+                let package = package.ok_or_else(|| ShardError::unavailable("缺少多维合作内容包"))?;
+                let response =
+                    multiplay::execute(&mut player.player, package, uid, now, action, args)?;
+                if matches!(
+                    action,
+                    Action::CopySquad
+                        | Action::CreateTeam
+                        | Action::JoinTeam
+                        | Action::SquadFormation
+                        | Action::SetSquadName
+                        | Action::BattleFinish
+                        | Action::StartMatch
+                ) {
+                    ShardReply::json_with_delta(&response, &mut player.player, &[], "无效的促融共竞响应")
+                } else {
+                    ShardReply::json(&response)
+                }
+            })
     }
 }

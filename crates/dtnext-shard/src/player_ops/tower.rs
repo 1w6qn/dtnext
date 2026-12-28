@@ -10,7 +10,8 @@ macro_rules! tower_rules {
         player_operation! { |$worker, $uid, $now|
             $($name $fields [Ordinary] => {
                 $(let $value = $expr;)?
-                $worker.commit_tower_request($uid, $now, |$player, package| {
+                $worker.request($uid, $now, OP_TOWER).commit_tower(|$player, package| {
+                    $player.player.record_rule(stringify!(dtnext_rules::$rule));
                     let $result = dtnext_rules::$rule(&mut $player.player, package $(, $arg)*)?;
                     operation_info!("tower", $($fields_log)+);
                     $reply
@@ -60,7 +61,7 @@ player_operation! { |worker, uid, now|
     BattleStart { stage_id: String } [Ordinary] => {
         let seed = worker.tower_seed_for(uid, now, "battleStart");
         let battle_id = training_battle_id(now, &format!("{uid}:tower:{seed}"));
-        worker.commit_tower_request(uid, now, |player, package| {
+        worker.request(uid, now, OP_TOWER).commit_tower(|player, package| {
             dtnext_rules::battle_start(&mut player.player, package, &stage_id, &battle_id, now)?;
             operation_info!("tower", stage_id, "towerBattleStart");
             Ok(ShardReply::plain(response::tower_battle_start_body(
@@ -70,7 +71,7 @@ player_operation! { |worker, uid, now|
     }
     BattleFinish { data: String } [Ordinary] => {
         let seed = worker.tower_seed_for(uid, now, "battleFinish");
-        worker.commit_tower_request(uid, now, |player, package| {
+        worker.request(uid, now, OP_TOWER).commit_tower(|player, package| {
             let login_time = dtnext_rules::login_time_of(&mut player.player);
             let outcome = dtnext_rules::battle_finish(
                 &mut player.player, package, login_time, &data, seed, now,
@@ -96,7 +97,7 @@ player_operation! { |worker, uid, now|
         item_id: Option<String>,
         inst_ids: Vec<i64>,
     } [Ordinary] => {
-        worker.commit_tower_request(uid, now, |player, package| {
+        worker.request(uid, now, OP_TOWER).commit_tower(|player, package| {
             let Some(outcome) = dtnext_rules::sweep_game(
                 &mut player.player,
                 package,
@@ -137,14 +138,12 @@ impl PlayerWorker {
     }
 }
 
-impl ShardWorker {
-    fn commit_tower_request(
-        &mut self,
-        uid: &str,
-        now: i64,
+impl crate::commit::PlayerRequest<'_> {
+    fn commit_tower(
+        self,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+        self.commit_action(|player, package| {
             let before = dtnext_rules::tower::UnlockSnapshot::capture(&mut player.player);
             let mut reply = action(player, package)?;
             let messages = before.after(&mut player.player);
@@ -152,16 +151,11 @@ impl ShardWorker {
             Ok(reply)
         })
     }
+}
 
-    fn tower_seed_for(&mut self, uid: &str, now: i64, tag: &str) -> u64 {
-        let seq = match self.store.as_ref() {
-            Some(store) => store.next_seq(),
-            None => {
-                self.synthesis_seq = self.synthesis_seq.wrapping_add(1);
-                self.synthesis_seq
-            }
-        };
-        dtnext_rules::tower_seed(uid, seq, now, tag)
+impl ShardWorker {
+    fn tower_seed_for(&self, uid: &str, now: i64, tag: &str) -> u64 {
+        dtnext_rules::tower_seed(uid, self.next_write_seq(), now, tag)
     }
 }
 

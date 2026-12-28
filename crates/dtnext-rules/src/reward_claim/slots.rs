@@ -2,6 +2,18 @@ use dtnext_data::List;
 use dtnext_rules_core::backflow::open_server::lookup;
 use dtnext_rules_core::prelude::*;
 
+pub(crate) fn cycle<T>(rows: &[T], start: i64, count: i64) -> (i64, impl Iterator<Item = (&T, i64)>) {
+    let len = rows.len() as i64;
+    let full = count / len;
+    let tail = count % len;
+    let next = (start + tail) % len;
+    let quantities = (0..count.min(len)).map(move |offset| {
+        let index = ((start + offset) % len) as usize;
+        (&rows[index], full + i64::from(offset < tail))
+    });
+    (next, quantities)
+}
+
 pub(crate) fn collect_levels<T, I: IntoIterator<Item = T>, K: PartialEq<i64> + From<i64>>(
     levels: impl IntoIterator<Item = i64>,
     claimed: &mut Vec<K>,

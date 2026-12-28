@@ -12,22 +12,22 @@ pub(super) fn changed_partitions(
         .map_err(crate::anyhow_to_shard)
 }
 
-// 同域普通写入共用提交策略，except 保留需要专用分片流程的动作。
+// 同一契约域的普通写入共用操作号、提交策略和内容包依赖。
 #[macro_export]
 macro_rules! ordinary_update_domains {
     ($emit:ident) => {
         $emit! {
-            act3d0: OP_ACT3D0 = 320, "火蓝之心内容包不可用" except [get_gacha_info];
+            act3d0: OP_ACT3D0 = 320, "火蓝之心内容包不可用";
             act5d0: OP_ACT5D0 = 344, "活动内容包不可用";
             act9d0: OP_ACT9D0 = 351, "活动内容包不可用";
             act12d6: OP_ACT12D6 = 376, "灰蕈迷境内容包不可用";
-            act42d0: OP_ACT42D0 = 348, "纷争演绎内容包不可用" except [battle_start, battle_finish, challenge_start, challenge_finish];
+            act42d0: OP_ACT42D0 = 348, "纷争演绎内容包不可用";
             act12side: OP_ACT12SIDE = 321, "多索雷斯假日内容包不可用";
             act13side: OP_ACT13SIDE = 324, "长夜临光内容包不可用";
             act17side: OP_ACT17SIDE = 325, "愚人号内容包不可用";
-            act20side: OP_ACT20SIDE = 326, "理想城内容包不可用" except [judge, pick];
+            act20side: OP_ACT20SIDE = 326, "理想城内容包不可用";
             act21side: OP_ACT21SIDE = 327, "叙拉古人内容包不可用";
-            act24side: OP_ACT24SIDE = 323, "狩猎活动内容包不可用" except [battle_start, battle_finish];
+            act24side: OP_ACT24SIDE = 323, "狩猎活动内容包不可用";
             act25side: OP_ACT25SIDE = 328, "孤星内容包不可用";
             act27side: OP_ACT27SIDE = 329, "火山旅梦内容包不可用";
             act29side: OP_ACT29SIDE = 316, "循心觅迹内容包不可用";
@@ -53,7 +53,7 @@ macro_rules! ordinary_update_domains {
 }
 
 macro_rules! define_updates {
-    ($($domain:ident: $op:ident = $number:tt, $missing:literal $(except [$($skip:ident),*])?;)+) => {
+    ($($domain:ident: $op:ident = $number:tt, $missing:literal;)+) => {
         $(pub const $op: u16 = $number;)+
 
         const ORDINARY_NAMES: &[(u16, &str)] = &[$(($op, stringify!($op))),+];

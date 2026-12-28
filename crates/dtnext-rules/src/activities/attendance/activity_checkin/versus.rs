@@ -67,12 +67,12 @@ pub(super) fn prepare<'a>(
     Ok(PreparedCheckin { id, family: FAMILY, config, activity })
 }
 
-pub(super) fn sign(
+pub(super) fn sign<'a>(
     state: &mut PlayerState,
-    event: Event<'_>,
+    event: Event<'a>,
     taste_choice: Option<i64>,
     totals: Option<&BTreeMap<String, i64>>,
-) -> RuleResult<Map<String, Value>> {
+) -> RuleResult<CheckinOutcome<'a>> {
     let Event { package, now, id } = event;
     require_type(package, id, FAMILY)?;
     let choice = taste_choice
@@ -82,7 +82,7 @@ pub(super) fn sign(
     let activity = &mut checkin.activity;
     if counter(activity, "availSignCnt") == 0 {
         checkin.save(state)?;
-        return Ok(response_field("items", &[]));
+        return Ok(response_field("items", &[]).into());
     }
     let can_vote = activity["canVote"].as_bool() == Some(true);
     RuleError::reject_if(can_vote != (choice != 0), "当前签到阶段不接受该助威选项")?;
@@ -90,12 +90,12 @@ pub(super) fn sign(
     let row = dict_int_entry(config, "CheckInDict", next)
         .and_then(|row| row.table("Value")).or_internal("签到对决档位无效")?;
     let mut rewards = rewards_from_record(package, row, "RewardList")?;
-    if choice != 0 {
-        let key = if choice == 1 {
-            "sweetVote"
-        } else {
-            "saltyVote"
-        };
+    let vote = match choice {
+        1 => Some(("sweetVote", "sweet")),
+        2 => Some(("saltyVote", "salty")),
+        _ => None,
+    };
+    if let Some((key, _)) = vote {
         activity.insert(key.into(), Value::from(counter(activity, key) + 1));
         activity.insert("todayVoteState".into(), Value::from(choice));
         if let Some(totals) = totals {
@@ -139,5 +139,9 @@ pub(super) fn sign(
         Value::from(game_day_key(now)),
     )?;
     checkin.save(state)?;
-    Ok(response_field("items", &items))
+    state.record_rule("领取当日签到对决奖励");
+    Ok(CheckinOutcome {
+        fields: Value::Object(response_field("items", &items)),
+        vote: vote.map(|(_, counter)| (id, counter)),
+    })
 }

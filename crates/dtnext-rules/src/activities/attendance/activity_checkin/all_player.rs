@@ -3,13 +3,13 @@ use dtnext_rules_core::prelude::*;
 use super::{
     TABLE, activity_state, activity_window, detail, flat_expiries,
     require_type, response_checkin, rewards_from_record, state_object,
-    write_activity, require_string, Event,
+    write_activity, require_string, Event, HISTORY,
 };
 
 pub const ACTIVITY_ID: &str = "act1checkin";
 const BUCKET: &str = "CHECKIN_ALL_PLAYER";
-const RECEIVED: i64 = 0;
-const AVAILABLE: i64 = 1;
+const RECEIVED: i64 = HISTORY.claimed;
+const AVAILABLE: i64 = HISTORY.ready;
 const DISABLED: i64 = 2;
 const NONE: i64 = -1;
 
@@ -90,7 +90,6 @@ pub(super) fn sync(
         statuses.insert(id.to_string(), Value::from(next));
     }
     activity.insert("allRecord".into(), Value::Object(records));
-    activity.insert("allRewardStatus".into(), Value::Object(statuses));
     activity.entry("personalRecord").or_insert_with(|| json!({}));
     activity.entry("history").or_insert_with(|| json!([]));
     let response = match action {
@@ -98,20 +97,17 @@ pub(super) fn sync(
         Claim(requested) => {
             let id = require_string(requested, "allBehaviorId")?;
             let row = behaviors.get(id).copied().or_bad_request("未知全服签到行为")?;
-            match activity["allRewardStatus"][id].as_i64() {
-                Some(RECEIVED) => response_checkin(&[]),
-                Some(AVAILABLE) => {
-                    let rewards = rewards_from_record(package, row, "Rewards")?;
-                    let items = event.grant(state, &rewards, Some(&flat_expiries(config)))?;
-                    let mut flags = activity.remove("allRewardStatus").expect("全服行为状态已刷新");
-                    flags[id] = Value::from(RECEIVED);
-                    activity.insert("allRewardStatus".into(), flags);
-                    response_checkin(&items)
-                }
-                _ => return Err(RuleError::bad_request("全服签到行为奖励尚未开放")),
+            if HISTORY.take(statuses.get_mut(id), "全服签到行为奖励尚未开放")? {
+                let rewards = rewards_from_record(package, row, "Rewards")?;
+                let items = event.grant(state, &rewards, Some(&flat_expiries(config)))?;
+                state.record_rule("领取已达标的全服签到行为奖励");
+                response_checkin(&items)
+            } else {
+                response_checkin(&[])
             }
         }
     };
+    activity.insert("allRewardStatus".into(), Value::Object(statuses));
     write_activity(state, BUCKET, activity_id, activity)?;
     Ok(response)
 }

@@ -6,9 +6,22 @@ use std::collections::{BTreeSet, HashMap};
 
 pub(crate) mod slots;
 
-pub(crate) enum DuplicateIds {
-    Keep,
-    Skip,
+pub(crate) fn unique<T: Copy + Ord>(ids: impl IntoIterator<Item = T>) -> impl Iterator<Item = T> {
+    let mut seen = BTreeSet::new();
+    ids.into_iter().filter(move |id| seen.insert(*id))
+}
+
+#[track_caller]
+pub(crate) fn mark(
+    state: &mut PlayerState,
+    path: &[&str],
+    value: impl Into<Value>,
+    rule: &'static str,
+) -> RuleResult {
+    if state.set_value(path, value.into())? {
+        state.record_rule(rule);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -40,31 +53,33 @@ impl<'a> Selection<'a> {
         }
     }
 
-    pub fn in_request_order<T>(
+    pub fn select_once(self) -> impl FnMut(&'a str) -> bool + 'a {
+        let mut seen = BTreeSet::new();
+        move |id| self.includes(id) && seen.insert(id)
+    }
+
+    pub fn in_request_order<T: 'a>(
         self,
-        rows: &'a [T],
-        key: impl Fn(&'a T) -> &'a str,
-        duplicates: DuplicateIds,
-    ) -> impl Iterator<Item = &'a T> {
+        mut rows: impl Iterator<Item = (&'a str, T)> + 'a,
+    ) -> impl Iterator<Item = (&'a str, T)> + 'a {
+        let mut all = None;
         let mut by_id = HashMap::new();
-        let (all, single, ids): (&[T], _, &[String]) = match self {
-            Self::All => (rows, None, &[]),
-            Self::One(id) => (&[], rows.iter().find(|&row| key(row) == id), &[]),
-            Self::List(ids) => {
-                if !ids.is_empty() {
-                    for row in rows {
-                        by_id.entry(key(row)).or_insert(row);
-                    }
+        let mut single = None;
+        let mut requested: &[String] = &[];
+        match self {
+            Self::All => all = Some(rows),
+            Self::One(id) => single = rows.find(|(key, _)| *key == id),
+            Self::List(ids) if !ids.is_empty() => {
+                requested = ids;
+                for (key, row) in rows {
+                    by_id.entry(key).or_insert(row);
                 }
-                (&[], None, ids)
             }
-        };
-        all.iter()
+            Self::List(_) => {}
+        }
+        all.into_iter().flatten()
             .chain(single)
-            .chain(ids.iter().filter_map(move |id| match duplicates {
-                DuplicateIds::Keep => by_id.get(id.as_str()).copied(),
-                DuplicateIds::Skip => by_id.remove(id.as_str()),
-            }))
+            .chain(requested.iter().filter_map(move |id| by_id.remove_entry(id.as_str())))
     }
 
     pub fn require(self, matches: impl Fn(&str) -> bool, missing: &str) -> RuleResult {
@@ -157,8 +172,7 @@ impl Selection<'_> {
         missing: &str,
     ) -> RuleResult<Reached<&'a str, R>> {
         if let Self::List(ids) = self {
-            let requested: BTreeSet<_> = ids.iter().collect();
-            RuleError::reject_if(rows.len() != requested.len(), missing)?;
+            RuleError::reject_if(rows.len() != unique(ids).count(), missing)?;
         }
         rows.sort_by_key(|(order, id, _)| (*order, *id));
         self.reached(
@@ -191,22 +205,17 @@ impl<K: Into<String> + AsRef<str>, R> Reached<K, R> {
     pub fn prepare<I: IntoIterator<Item = RewardBundle>, T: PartialEq<str>>(
         self,
         got: &[T],
-        duplicates: DuplicateIds,
         mut resolve: impl FnMut(&str, R) -> RuleResult<I>,
     ) -> RuleResult<Batch> {
-        Batch::collect(self.0.into_iter().map(Ok), got, duplicates, |key, row| {
+        Batch::collect(self.0.into_iter().map(Ok), got, |key, row| {
             resolve(key, row).map(Some)
         })
     }
 }
 
 impl<K: Into<String> + AsRef<str>> Reached<K, RewardBundle> {
-    pub fn direct(
-        self,
-        got: &[impl PartialEq<str>],
-        duplicates: DuplicateIds,
-    ) -> RuleResult<Batch> {
-        self.prepare(got, duplicates, |_, reward| Ok([reward]))
+    pub fn direct(self, got: &[impl PartialEq<str>]) -> RuleResult<Batch> {
+        self.prepare(got, |_, reward| Ok([reward]))
     }
 }
 
@@ -232,11 +241,29 @@ pub(crate) fn claimed(state: &mut PlayerState, path: &[&str]) -> serde_json::Res
         .map(Option::unwrap_or_default)
 }
 
+pub(crate) fn claimed_values(state: &mut PlayerState, path: &[&str]) -> Vec<Value> {
+    match state.get(path) {
+        Some(Value::Array(got)) => got,
+        _ => Vec::new(),
+    }
+}
+
+#[track_caller]
+pub(crate) fn append_claimed<T: From<String> + serde::Serialize>(
+    state: &mut PlayerState,
+    path: &[&str],
+    mut got: Vec<T>,
+    ids: impl IntoIterator<Item = String>,
+) -> RuleResult {
+    got.extend(ids.into_iter().map(T::from));
+    state.set_value(path, json!(got))?;
+    Ok(())
+}
+
 impl Batch {
     pub fn collect<K: Into<String> + AsRef<str>, R, I: IntoIterator<Item = RewardBundle>>(
         rows: impl IntoIterator<Item = RuleResult<(K, R)>>,
         got: &[impl PartialEq<str>],
-        duplicates: DuplicateIds,
         mut resolve: impl FnMut(&str, R) -> RuleResult<Option<I>>,
     ) -> RuleResult<Self> {
         let mut ids = Vec::new();
@@ -251,9 +278,7 @@ impl Batch {
             let Some(bundle) = resolve(key, row)? else {
                 continue;
             };
-            if matches!(duplicates, DuplicateIds::Skip) {
-                seen.insert(key.to_owned());
-            }
+            seen.insert(key.to_owned());
             rewards.extend(bundle);
             ids.push(id.into());
         }
@@ -306,14 +331,13 @@ impl Claim {
         package: &Package,
         now: i64,
         path: &[&str],
-        mut got: Vec<T>,
+        got: Vec<T>,
         medals: Medals<'_>,
     ) -> RuleResult<Self> {
         if self.milestones.is_empty() {
             return Ok(self);
         }
-        got.extend(self.milestones.iter().cloned().map(T::from));
-        state.set_value(path, json!(got))?;
+        append_claimed(state, path, got, self.milestones.iter().cloned())?;
         match medals {
             Medals::None => {}
             Medals::Push(id) => {

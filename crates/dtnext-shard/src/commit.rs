@@ -1,7 +1,8 @@
-//! 规则只在候选态执行一次。回包和日志均准备成功后，分片才发布玩家状态及关联缓存。
+//! 规则在候选态执行。回包和日志均准备成功后，分片才发布玩家状态及关联缓存。
 use super::*;
 use crate::activities::checkin::PreparedCounter;
-use crate::partition_wal::{AuxRows, PendingState};
+use crate::partition_wal::{AuxRows, EncodedSnapshot, PendingState};
+use dtnext_rules::system_push::RequestNotices;
 use dtnext_store::wal::AppendDurability;
 use std::panic::Location;
 
@@ -12,21 +13,6 @@ pub(super) struct Committed<T>(T);
 impl<T> Committed<T> {
     pub(super) fn into_inner(self) -> T {
         self.0
-    }
-}
-
-impl Committed<PlayerState> {
-    pub(super) fn replace(
-        store: &mut ShardStore,
-        uid: &str,
-        write: PlayerWrite,
-        mut candidate: PlayerState,
-        resident: bool,
-    ) -> anyhow::Result<Self> {
-        let snapshot = crate::partition_wal::EncodedSnapshot::from_player(&candidate)?;
-        store.install_snapshot(uid, write, snapshot, resident)?;
-        candidate.clear_evidence();
-        Ok(Self(candidate))
     }
 }
 
@@ -56,12 +42,17 @@ pub(super) enum ReplyNotices {
     EventsAndRewards,
 }
 
+pub(super) enum Snapshot {
+    Template(EncodedSnapshot),
+    Replace(PlayerState),
+}
+
 #[must_use]
 pub(super) struct PlayerWrite {
     pub(super) now: i64,
     pub(super) operation: u16,
     pub(super) durability: AppendDurability,
-    pub(super) battle: Option<Box<crate::timeline::Battle>>,
+    pub(super) trace: Option<Box<crate::timeline::Trace>>,
     pub(super) origin: &'static Location<'static>,
     required: Option<&'static str>,
     pub(super) rows: AuxRows,
@@ -71,21 +62,11 @@ pub(super) struct PlayerWrite {
 impl PlayerWrite {
     #[track_caller]
     pub(super) fn ordinary(now: i64, operation: u16) -> Self {
-        Self::new(now, operation, AppendDurability::Flush)
-    }
-
-    #[track_caller]
-    pub(super) fn joint(now: i64, operation: u16) -> Self {
-        Self::new(now, operation, AppendDurability::Sync)
-    }
-
-    #[track_caller]
-    pub(super) fn new(now: i64, operation: u16, durability: AppendDurability) -> Self {
         Self {
             now,
             operation,
-            durability,
-            battle: None,
+            durability: AppendDurability::Flush,
+            trace: None,
             origin: Location::caller(),
             required: None,
             rows: AuxRows::new(),
@@ -93,45 +74,31 @@ impl PlayerWrite {
         }
     }
 
-    fn require_store(mut self, message: &'static str) -> Self {
-        self.required = Some(message);
+    pub(super) fn with_trace(mut self, trace: Box<crate::timeline::Trace>) -> Self {
+        self.trace = Some(trace);
         self
     }
 
-    pub(super) fn with_battle(mut self, battle: Box<crate::timeline::Battle>) -> Self {
-        self.battle = Some(battle);
-        self
+    pub(super) fn bind<'a>(self, worker: &'a mut ShardWorker, uid: &'a str) -> PlayerRequest<'a> {
+        PlayerRequest { worker, uid, write: self }
     }
 
-    pub(super) fn with_rows(
-        mut self,
-        rows: impl IntoIterator<Item = (String, Vec<u8>)>,
-        required: &'static str,
-    ) -> Self {
+    fn add_rows(&mut self, rows: impl IntoIterator<Item = (String, Vec<u8>)>, required: &'static str) {
         self.durability = AppendDurability::Sync;
-        self.rows
-            .extend(rows.into_iter().map(|(key, value)| (key, Some(value))));
-        self.require_store(required)
+        self.required = Some(required);
+        self.rows.extend(rows.into_iter().map(|(key, value)| (key, Some(value))));
     }
 
-    pub(super) fn without_row(mut self, key: String) -> Self {
-        self.durability = AppendDurability::Sync;
-        self.rows.insert(key, None);
-        self
-    }
-
-    pub(super) fn with_counter(
-        mut self,
+    pub(super) fn add_counter(
+        &mut self,
         worker: &ShardWorker,
         activity: &str,
         counter: &str,
         increment: i64,
-    ) -> ShardResult<Self> {
+    ) -> ShardResult<()> {
         self.durability = AppendDurability::Sync;
-        self.counter = Some(PreparedCounter::prepare(
-            worker, activity, counter, increment,
-        )?);
-        Ok(self)
+        self.counter = Some(PreparedCounter::prepare(worker, activity, counter, increment)?);
+        Ok(())
     }
 
     fn commit<T: Candidate>(
@@ -148,13 +115,9 @@ impl PlayerWrite {
                 let (key, value) = counter.row()?;
                 self.rows.insert(key, Some(value));
             }
-            store
-                .submit(uid, self, PendingState::Partitions { partitions })
-                .map_err(anyhow_to_shard)?;
+            store.submit(uid, self, PendingState::Partitions { partitions }).map_err(anyhow_to_shard)?;
         } else if !self.rows.is_empty() {
-            return Err(ShardError::unavailable(
-                self.required.unwrap_or("联合写入需要分片持久化"),
-            ));
+            return Err(ShardError::unavailable(self.required.unwrap_or("联合写入需要分片持久化")));
         } else if let Some(reason) = self.required {
             // 要求落盘的操作在只消费待发增量时仍可完成。
             let current = &mut worker.players.get_mut(uid).expect("prepared player").player;
@@ -163,127 +126,73 @@ impl PlayerWrite {
             }
         } else if !worker.memory_only {
             return Err(ShardError::unavailable("玩家持久化不可用"));
+        } else if worker.players[uid].player.version() != candidate.state().version() || counter.is_some() {
+            worker.memory_write_seq = worker.memory_write_seq.wrapping_add(1);
         }
         if let Some(counter) = counter {
             counter.publish(worker);
         }
-        candidate.state().clear_evidence();
+        let current = &mut worker.players.get_mut(uid).expect("prepared player").player;
+        let next = candidate.state();
+        if !current.shares_partition(next, "status") {
+            let name = dtnext_rules::social_profile::nickname(next);
+            if name != dtnext_rules::social_profile::nickname(current) {
+                worker.social_directory.observe_name(worker.shard_id, uid, name);
+            }
+        }
+        next.clear_evidence();
         Ok(Committed(candidate))
     }
 }
 
+#[must_use]
+pub(super) struct PlayerRequest<'a> {
+    worker: &'a mut ShardWorker,
+    uid: &'a str,
+    write: PlayerWrite,
+}
+
+// 回执只能读取已发布状态，并将额外变更加入当前写入。
+pub(super) struct Receipt<'a> {
+    worker: &'a ShardWorker,
+    uid: &'a str,
+    write: &'a mut PlayerWrite,
+}
+
+impl Receipt<'_> {
+    pub(super) fn resources(&self) -> &crate::resources::ShardResources {
+        &self.worker.resources
+    }
+
+    pub(super) fn previous(&self) -> &PlayerState {
+        &self.worker.players.get(self.uid).expect("prepared player").player
+    }
+
+    pub(super) fn rewards(&self, staged: &mut PlayerState) -> ShardResult<Vec<serde_json::Value>> {
+        self.worker.reward_notices(self.uid, staged, self.write.now)
+    }
+
+    pub(super) fn add_counter(&mut self, activity: &str, counter: &str, increment: i64) -> ShardResult<()> {
+        self.write.add_counter(self.worker, activity, counter, increment)
+    }
+
+    pub(super) fn add_rows(
+        &mut self,
+        rows: impl IntoIterator<Item = (String, Vec<u8>)>,
+        required: &'static str,
+    ) {
+        self.write.add_rows(rows, required);
+    }
+}
+
 impl ShardWorker {
-    pub(super) fn commit_state(
-        &mut self,
-        uid: &str,
-        write: PlayerWrite,
-        candidate: PlayerState,
-    ) -> ShardResult<()> {
-        let committed = write.commit(self, uid, candidate)?;
-        self.players
-            .get_mut(uid)
-            .expect("prepared player")
-            .publish_state(committed);
-        Ok(())
-    }
-
-    pub(super) fn commit_staged_request<T, R>(
-        &mut self,
-        uid: &str,
-        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
-        prepare: impl FnOnce(&Self, &mut PlayerState, T) -> ShardResult<(R, PlayerWrite)>,
-    ) -> ShardResult<R> {
-        let mut staged = self
-            .player_mut(uid)
-            .map_err(anyhow_to_shard)?
-            .fork_request();
-        let result = action(&mut staged, self.resources.package.as_deref())?;
-        let (reply, write) = prepare(self, &mut staged.player, result)?;
-        let mut committed = write.commit(self, uid, staged)?;
-        let player = self.players.get_mut(uid).expect("player was prepared");
-        if !player
-            .player
-            .shares_partition(&committed.0.player, "status")
-        {
-            let name = dtnext_rules::social_profile::nickname(&mut committed.0.player);
-            if name != dtnext_rules::social_profile::nickname(&mut player.player) {
-                self.social_directory.observe_name(self.shard_id, uid, name);
-            }
-        }
-        player.publish_request(committed);
-        Ok(reply)
-    }
-
-    pub(super) fn commit_with_receipt<T, R>(
-        &mut self,
-        uid: &str,
-        write: PlayerWrite,
-        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
-        receipt: impl FnOnce(&Self, &mut PlayerState, T) -> ShardResult<R>,
-    ) -> ShardResult<R> {
-        self.commit_staged_request(uid, action, |worker, staged, result| {
-            Ok((receipt(worker, staged, result)?, write))
-        })
+    pub(super) fn next_write_seq(&self) -> u64 {
+        self.store.as_ref().map_or_else(|| self.memory_write_seq.wrapping_add(1), ShardStore::next_seq)
     }
 
     #[track_caller]
-    pub(super) fn commit_required_request<T>(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
-        durability: AppendDurability,
-        missing_store: &'static str,
-        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
-    ) -> ShardResult<T> {
-        let write = PlayerWrite::new(now, operation, durability).require_store(missing_store);
-        self.commit_with_receipt(uid, write, action, |_, _, result| Ok(result))
-    }
-
-    /// 此类写入即使在内存模式也要求非空变更先落日志。无变更时仍发布 delta 的消费。
-    #[track_caller]
-    pub(super) fn commit_logged_object(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
-        missing_store: &'static str,
-        invalid_body: &'static str,
-        forced: &[&[&str]],
-        apply: impl FnOnce(&mut PlayerState, Option<&Package>) -> ShardResult<serde_json::Value>,
-    ) -> ShardResult {
-        let write = PlayerWrite::ordinary(now, operation).require_store(missing_store);
-        self.commit_with_receipt(
-            uid,
-            write,
-            |player, package| {
-                let notices =
-                    dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
-                let body = apply(&mut player.player, package)?;
-                Ok((body, notices.take(&mut player.player)?))
-            },
-            |worker, staged, (mut body, mut messages)| {
-                messages.extend(worker.reward_notices(uid, staged, now)?);
-                crate::activities::push::merge(&mut body, messages)?;
-                ShardReply::json_with_delta(&body, staged, forced, invalid_body)
-            },
-        )
-    }
-
-    // 前台活动命令只追加事件，由提交层统一取回；后台刷新留给账号同步。
-    #[track_caller]
-    pub(super) fn commit_package_request(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
-        missing_package: &'static str,
-        action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult<Vec<u8>>,
-    ) -> ShardResult {
-        self.commit_event_request(uid, now, operation, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable(missing_package))?;
-            action(player, package).map(ShardReply::plain)
-        })
+    pub(super) fn request<'a>(&'a mut self, uid: &'a str, now: i64, operation: u16) -> PlayerRequest<'a> {
+        PlayerWrite::ordinary(now, operation).bind(self, uid)
     }
 
     pub(super) fn reward_notices(
@@ -291,7 +200,7 @@ impl ShardWorker {
         uid: &str,
         staged: &mut PlayerState,
         now: i64,
-    ) -> Result<Vec<serde_json::Value>, ShardError> {
+    ) -> ShardResult<Vec<serde_json::Value>> {
         let previous = &self.players.get(uid).expect("prepared player").player;
         Ok(dtnext_rules::push_refresh::reward_notices(
             previous,
@@ -301,118 +210,195 @@ impl ShardWorker {
             now,
         )?)
     }
+}
 
-    pub(super) fn attach_reward_notices(
-        &self,
-        uid: &str,
-        staged: &mut PlayerState,
-        now: i64,
-        reply: &mut ShardReply,
-    ) -> Result<(), ShardError> {
-        reply.attach_pushes(self.reward_notices(uid, staged, now)?, true)
+impl PlayerRequest<'_> {
+    pub(super) fn now(&self) -> i64 {
+        self.write.now
     }
 
-    #[track_caller]
-    pub(super) fn commit_reward_request(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
-        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
-    ) -> ShardResult {
-        self.commit_reply(
-            uid,
-            now,
-            operation,
-            ReplyNotices::Rewards,
-            |player, package| Ok((action(player, package)?, None)),
-        )
+    pub(super) fn resources(&self) -> &crate::resources::ShardResources {
+        &self.worker.resources
     }
 
-    #[track_caller]
-    pub(super) fn commit_user_request_checked<T>(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
+    pub(super) fn durability(mut self, durability: AppendDurability) -> Self {
+        self.write.durability = durability;
+        self
+    }
+
+    /// 仅消费待发 delta 时无需日志。
+    pub(super) fn require_store(mut self, message: &'static str) -> Self {
+        self.write.required = Some(message);
+        self
+    }
+
+    pub(super) fn with_rows(
+        mut self,
+        rows: impl IntoIterator<Item = (String, Vec<u8>)>,
+        required: &'static str,
+    ) -> Self {
+        self.write.add_rows(rows, required);
+        self
+    }
+
+    pub(super) fn without_row(mut self, key: String) -> Self {
+        self.write.rows.insert(key, None);
+        self
+    }
+
+    pub(super) fn commit_aux(self) -> ShardResult<()> {
+        let store = self.worker.store.as_mut().ok_or_else(|| {
+            ShardError::unavailable(self.write.required.unwrap_or("联合写入需要分片持久化"))
+        })?;
+        store.submit(self.uid, self.write, PendingState::Auxiliary).map(drop).map_err(anyhow_to_shard)
+    }
+
+    pub(super) fn commit_state(self, candidate: PlayerState) -> ShardResult<()> {
+        let Self { worker, uid, write } = self;
+        let committed = write.commit(worker, uid, candidate)?;
+        worker.players.get_mut(uid).expect("prepared player").publish_state(committed);
+        Ok(())
+    }
+
+    pub(super) fn commit_snapshot(self, snapshot: Snapshot) -> anyhow::Result<()> {
+        let Self { worker, uid, mut write } = self;
+        let (mut candidate, encoded, initialize) = match snapshot {
+            Snapshot::Template(encoded) => {
+                let state = encoded.player()?;
+                worker.reserve_player_room()?;
+                (state, encoded, true)
+            }
+            Snapshot::Replace(mut state) => {
+                if let Some(current) = worker.players.get(uid) {
+                    state.prepare_replacement_delta(&current.player)?;
+                }
+                let encoded = EncodedSnapshot::from_player(&state)?;
+                (state, encoded, false)
+            }
+        };
+        let store = worker.store.as_mut().ok_or_else(|| anyhow::anyhow!("存档快照需要分片持久化"))?;
+        write.durability = AppendDurability::Sync;
+        store.install_snapshot(uid, write, encoded, initialize || worker.players.contains_key(uid))?;
+        if initialize {
+            worker.insert_resident(uid, candidate);
+        } else {
+            let name = dtnext_rules::social_profile::nickname(&mut candidate);
+            worker.social_directory.observe_name(worker.shard_id, uid, name);
+            if let Some(player) = worker.players.get_mut(uid) {
+                candidate.clear_evidence();
+                player.publish_state(Committed(candidate));
+                player.clear_derived_caches();
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn commit_with<T>(
+        self,
+        action: impl FnOnce(&mut Receipt<'_>, &mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
+    ) -> ShardResult<T> {
+        let Self { worker, uid, mut write } = self;
+        let mut staged = worker.player_mut(uid).map_err(anyhow_to_shard)?.fork_request();
+        let result = action(
+            &mut Receipt { worker, uid, write: &mut write },
+            &mut staged,
+            worker.resources.package.as_deref(),
+        )?;
+        let committed = write.commit(worker, uid, staged)?;
+        worker.players.get_mut(uid).expect("prepared player").publish_request(committed);
+        Ok(result)
+    }
+
+    pub(super) fn commit_action<T>(
+        self,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
     ) -> ShardResult<T> {
-        self.commit_user_partitions(uid, now, operation, AppendDurability::Flush, action)
-    }
-    #[track_caller]
-    pub(super) fn commit_user_partitions<T>(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
-        durability: AppendDurability,
-        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
-    ) -> ShardResult<T> {
-        let write = PlayerWrite::new(now, operation, durability);
-        self.commit_with_receipt(uid, write, action, |_, _, result| Ok(result))
+        self.commit_with(|_, player, package| action(player, package))
     }
 
-    /// 规则只追加消息，当前响应取走新增部分，后台积压仍由账号同步投递。
-    #[track_caller]
-    pub(super) fn commit_event_request(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
+    pub(super) fn commit_refresh<T>(
+        self,
+        rule: &'static str,
+        source: Option<T>,
+        apply: impl FnOnce(&mut PlayerWorker, T) -> ShardResult<()>,
+    ) -> ShardResult<()> {
+        let Some(source) = source else { return Ok(()) };
+        self.commit_action(|player, _| {
+            player.player.record_rule(rule);
+            apply(player, source)
+        })
+    }
+
+    pub(super) fn commit_object(
+        self,
+        invalid_body: &'static str,
+        forced: &[&[&str]],
+        apply: impl FnOnce(&mut PlayerState, Option<&Package>) -> ShardResult<serde_json::Value>,
+    ) -> ShardResult {
+        self.commit_with(|receipt, player, package| {
+            let state = &mut player.player;
+            let version = state.version();
+            let notices = RequestNotices::capture(state);
+            let mut body = apply(state, package)?;
+            if state.version() != version {
+                let mut messages = notices.take(state)?;
+                messages.extend(receipt.rewards(state)?);
+                crate::activities::push::merge(&mut body, messages)?;
+            }
+            ShardReply::json_with_delta(&body, state, forced, invalid_body)
+        })
+    }
+
+    pub(super) fn commit_package<R: Into<ShardReply>>(
+        self,
+        missing_package: &'static str,
+        action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult<R>,
+    ) -> ShardResult {
+        self.commit_events(|player, package| {
+            let package = package.ok_or_else(|| ShardError::unavailable(missing_package))?;
+            action(player, package).map(Into::into)
+        })
+    }
+
+    pub(super) fn commit_events(
+        self,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.commit_reply(
-            uid,
-            now,
-            operation,
-            ReplyNotices::EventsAndRewards,
-            |player, package| Ok((action(player, package)?, None)),
-        )
+        self.commit_events_with(|_, player, package| action(player, package))
     }
 
-    #[track_caller]
+    pub(super) fn commit_events_with(
+        self,
+        action: impl FnOnce(&mut Receipt<'_>, &mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
+        self.commit_reply(ReplyNotices::EventsAndRewards, |receipt, player, package| {
+            Ok((action(receipt, player, package)?, None))
+        })
+    }
+
+    /// 当前响应只取本次新增的通知，后台积压仍由账号同步投递。
     pub(super) fn commit_reply(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
+        self,
         notices: ReplyNotices,
         action: impl FnOnce(
+            &mut Receipt<'_>,
             &mut PlayerWorker,
             Option<&Package>,
-        ) -> ShardResult<(ShardReply, Option<Box<crate::timeline::Battle>>)>,
+        ) -> ShardResult<(ShardReply, Option<Box<crate::timeline::Trace>>)>,
     ) -> ShardResult {
-        let mut write = PlayerWrite::ordinary(now, operation);
-        self.commit_staged_request(
-            uid,
-            |player, package| match notices {
-                ReplyNotices::EventsAndRewards => {
-                    Self::with_request_notices(action)(player, package)
-                }
-                _ => Ok((action(player, package)?, Vec::new())),
-            },
-            |worker, staged, ((mut reply, battle), events)| {
-                if !matches!(notices, ReplyNotices::None) {
-                    reply.attach_push_batches(
-                        events,
-                        worker.reward_notices(uid, staged, now)?,
-                        true,
-                    )?;
-                }
-                write.battle = battle;
-                Ok((reply, write))
-            },
-        )
-    }
-
-    pub(super) fn with_request_notices<T>(
-        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
-    ) -> impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<(T, Vec<serde_json::Value>)>
-    {
-        move |player, package| {
-            let notices = dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
-            let reply = action(player, package)?;
-            Ok((reply, notices.take(&mut player.player)?))
-        }
+        self.commit_with(|receipt, player, package| {
+            let pending = matches!(notices, ReplyNotices::EventsAndRewards)
+                .then(|| RequestNotices::capture(&mut player.player));
+            let (mut reply, trace) = action(receipt, player, package)?;
+            if !matches!(notices, ReplyNotices::None) {
+                let events = match pending {
+                    Some(pending) => pending.take(&mut player.player)?,
+                    None => Vec::new(),
+                };
+                reply.attach_push_batches(events, receipt.rewards(&mut player.player)?, true)?;
+            }
+            receipt.write.trace = trace;
+            Ok(reply)
+        })
     }
 }

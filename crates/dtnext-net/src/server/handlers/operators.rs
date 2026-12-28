@@ -4,11 +4,6 @@ use dtnext_shard::player_ops;
 
 crate::bindings::forward_commands! {
     operators => request {
-        change_mark_star(req) prepare {
-            let serde_json::Value::Object(marks) = req.set else {
-                return bad_request();
-            };
-        } => player_ops::operators::ChangeMarkStar { marks };
         upgrade_char(req) prepare {
             let exp_mats = match aggregate_exp_materials(&req.exp_mats) {
                 Some(mats) => mats,
@@ -18,14 +13,12 @@ crate::bindings::forward_commands! {
             char_inst_id: req.char_inst_id,
             exp_mats,
         };
-        char_build_complete_upgrade_specialization(_) =>
-            player_ops::building::CompleteUpgradeSpecialization {
-                char_inst_id: None,
-                target_skill: None,
-            };
     };
+    [player_ops::building, char_inst_id = None, target_skill = None] {
+        char_build_complete_upgrade_specialization as CompleteUpgradeSpecialization,
+    }
     [player_ops::operators] {
-        change_char_template, evolve_char, evolve_char_use_item, upgrade_char_level_max_use_item,
+        change_mark_star, change_char_template, evolve_char, evolve_char_use_item, upgrade_char_level_max_use_item,
         upgrade_specialized_skill_use_item, lock_char, sell_char,
     }
     [player_ops::collection] { char_build_addon_story_unlock as AddonStoryUnlock, }

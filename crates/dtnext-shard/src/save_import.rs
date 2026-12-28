@@ -2,6 +2,7 @@ use anyhow::ensure;
 use dtnext_ops::control::{SaveImport, SaveImportMode};
 use serde_json::Value;
 
+use crate::commit::Snapshot;
 use crate::partition_wal::{player_from_partitions, EncodedSnapshot};
 use crate::{PlayerState, ShardWorker};
 
@@ -53,13 +54,8 @@ impl ShardWorker {
             dtnext_rules::save_template_with_shop_tables(template, package, shop, event_shop, now)?;
         let repaired = dtnext_rules::save_repair::initial_snapshot(&mut state, package, uid)?;
         let snapshot = EncodedSnapshot::new(repaired.snapshot)?;
-        let candidate = snapshot.player()?;
-        self.reserve_player_room()?;
-        self.store
-            .as_mut()
-            .expect("persistent store")
-            .install_snapshot(uid, crate::commit::PlayerWrite::joint(now, crate::persist::OP_SAVE_IMPORT), snapshot, true)?;
-        self.insert_resident(uid, candidate);
+        self.request(uid, now, crate::persist::OP_SAVE_IMPORT)
+            .commit_snapshot(Snapshot::Template(snapshot))?;
         Ok(true)
     }
 
@@ -73,13 +69,10 @@ impl ShardWorker {
             uid == "1" && self.store.is_some() && self.known_player(uid)?,
             "Record Restoration catch-up requires an existing persistent local player"
         );
-        self.commit_required_request(
-            uid,
-            now,
-            crate::persist::OP_RETRO_TRAIL_REWARD,
-            dtnext_store::wal::AppendDurability::Sync,
-            "Record Restoration catch-up requires persistent storage",
-            |staged, package| {
+        self.request(uid, now, crate::persist::OP_RETRO_TRAIL_REWARD)
+            .durability(dtnext_store::wal::AppendDurability::Sync)
+            .require_store("Record Restoration catch-up requires persistent storage")
+            .commit_action(|staged, package| {
                 let package = package
                     .ok_or_else(|| crate::ShardError::unavailable("Content package unavailable"))?;
                 Ok(dtnext_rules::claim_earned_retro_trails(
@@ -143,7 +136,8 @@ impl ShardWorker {
             return preview(&mut state, result, previous);
         }
 
-        let _replacement = self.resources.begin_save_replace(uid).map_err(Conflict)?;
+        let resources = self.resources.clone();
+        let _replacement = resources.begin_save_replace(uid).map_err(Conflict)?;
         if let Some(player) = self.players.get_mut(uid) {
             // 同一分片轮次内核对内容并替换，逐出重载后版本号可能重复。
             if matches!(mode, SaveImportMode::ReplaceGuarded(_)) || result.origin.is_some() {
@@ -159,21 +153,8 @@ impl ShardWorker {
                         .map_err(|_| Invalid("本地邮件夹记录无法安全合并"))?;
                 }
             }
-            state.prepare_replacement_delta(&player.player)?;
         }
-        let name = dtnext_rules::social_profile::nickname(&mut state);
-        let state = crate::commit::Committed::replace(
-            self.store.as_mut().expect("persistent store"),
-            uid,
-            crate::commit::PlayerWrite::joint(0, crate::persist::OP_SAVE_IMPORT),
-            state,
-            existed,
-        )?;
-        self.social_directory.observe_name(self.shard_id, uid, name);
-        if let Some(player) = self.players.get_mut(uid) {
-            player.publish_state(state);
-            player.clear_derived_caches();
-        }
+        self.request(uid, 0, crate::persist::OP_SAVE_IMPORT).commit_snapshot(Snapshot::Replace(state))?;
         tracing::info!(uid, replaced = existed, "imported player save");
         Ok(result)
     }

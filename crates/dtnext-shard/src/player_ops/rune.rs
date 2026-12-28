@@ -13,7 +13,7 @@ player_operation! { |uid, now|
 player_operation! { |worker, uid, now|
     RecalRuneBattleStart { season_id: String, stage_id: String, runes: Vec<String> } [Ordinary] => {
         let tables = worker.resources.recal_rune.clone();
-        worker.commit_user_request_checked(uid, now, OP_RECAL_RUNE_BATTLE_START, |player, _| {
+        worker.request(uid, now, OP_RECAL_RUNE_BATTLE_START).commit_action(|player, _| {
             dtnext_rules::recal_rune_battle_start(
                 &mut player.player, &tables, &season_id, &stage_id, &runes, now,
             )?;
@@ -25,7 +25,7 @@ player_operation! { |worker, uid, now|
     }
     RecalRuneBattleFinish { data: Option<String> } [Ordinary] => {
         let tables = worker.resources.recal_rune.clone();
-        worker.commit_user_request_checked(uid, now, OP_RECAL_RUNE_BATTLE_FINISH, |player, package| {
+        worker.request(uid, now, OP_RECAL_RUNE_BATTLE_FINISH).commit_action(|player, package| {
             let login_time = dtnext_rules::login_time_of(&mut player.player);
             let outcome = dtnext_rules::recal_rune_battle_finish(
                 &mut player.player, &tables, package, login_time, data.as_deref(), now,
@@ -56,7 +56,7 @@ player_operation! { |worker, uid, now|
     }
     RecalRuneSeasonReward { season_id: String, reward_type: i64 } [Ordinary] => {
         let tables = worker.resources.recal_rune.clone();
-        worker.commit_event_request(uid, now, OP_RECAL_RUNE_SEASON_REWARD, |player, package| {
+        worker.request(uid, now, OP_RECAL_RUNE_SEASON_REWARD).commit_events(|player, package| {
             let outcome = dtnext_rules::recal_rune_gain_season_reward(
                 &mut player.player, &tables, package, now, &season_id, reward_type,
             )?;

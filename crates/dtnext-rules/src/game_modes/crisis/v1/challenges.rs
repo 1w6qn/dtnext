@@ -38,11 +38,15 @@ pub fn v1_claim_live(
     let mut root = season.refresh(state, false);
     let challenge = &mut root["season"][season.id][record]["challenge"];
     let entries = claim.collect(group, challenge, now)?;
+    let claimed = !entries.is_empty();
     let items = Rewards::new(state, package, &mut root, &season).challenges(entries)?;
     if kind == StageKind::Temporary {
         record_rotation(state, season.id, group, &root["season"][season.id][record])?;
     }
     progress::store(state, &root)?;
+    if claimed {
+        state.record_rule("领取危机合约已达成的积分档位或挑战奖励");
+    }
     if !items.is_empty() {
         settle_medals(state, package, now, season.id)?;
     }

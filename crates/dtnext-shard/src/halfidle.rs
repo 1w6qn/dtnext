@@ -12,7 +12,7 @@ impl ShardWorker {
         activity_id: &str,
         action: Action,
     ) -> ShardResult {
-        self.commit_package_request(uid, now, persist::OP_HALFIDLE, "次生预案内容包不可用", |player, package| {
+        self.request(uid, now, persist::OP_HALFIDLE).commit_package("次生预案内容包不可用", |player, package| {
             let battle_id = if matches!(action, Action::Start { .. }) {
                 random_battle_id()
             } else {
@@ -110,7 +110,7 @@ impl ShardWorker {
         now: i64,
         milestone: Option<&str>,
     ) -> ShardResult {
-        self.commit_package_request(uid, now, persist::OP_HALFIDLE, "次生预案内容包不可用", |player, package| {
+        self.request(uid, now, persist::OP_HALFIDLE).commit_package("次生预案内容包不可用", |player, package| {
             let claimed = halfidle::claim(&mut player.player, package, now, milestone)?;
             player.milestone_body(milestone.is_none(), &claimed.milestones, &claimed.items, &[])
         })

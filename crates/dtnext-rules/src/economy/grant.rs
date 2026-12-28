@@ -148,6 +148,19 @@ pub(crate) fn grant_activity_potential(
     }))
 }
 
+enum Receipt<'a> {
+    Single,
+    Batch(&'a mut Vec<GrantedItem>),
+}
+
+impl Receipt<'_> {
+    fn add(&mut self, reward: &RewardBundle) {
+        if let Self::Batch(items) = self {
+            merge_item(items, granted_item(reward));
+        }
+    }
+}
+
 #[track_caller]
 pub fn grant_reward(
     state: &mut PlayerState,
@@ -155,32 +168,76 @@ pub fn grant_reward(
     now: i64,
     reward: &RewardBundle,
 ) -> RuleResult<bool> {
-    if let Some(granted) = activity::try_grant_points(state, package, now, reward, activity::Receipt::Single)? {
-        return Ok(!granted.is_empty());
-    }
-    grant_item_or_bundle(state, package, now, reward)
+    grant_into(state, package, now, reward, Receipt::Single)
 }
 
 #[track_caller]
-fn grant_item_or_bundle(
+pub fn grant_rewards(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    rewards: &[RewardBundle],
+) -> RuleResult<Vec<GrantedItem>> {
+    let mut items = Vec::new();
+    for reward in rewards {
+        grant_into(state, package, now, reward, Receipt::Batch(&mut items))?;
+    }
+    Ok(items)
+}
+
+#[track_caller]
+fn grant_into(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     reward: &RewardBundle,
+    mut receipt: Receipt<'_>,
 ) -> RuleResult<bool> {
-    if reward.id.is_empty() || reward.count <= 0 {
+    let id = reward.id.as_str();
+    if id.is_empty() || reward.count <= 0 {
         return Ok(false);
     }
-    let version = state.version();
-    if let Some(granted) = activity::try_grant(state, package, now, reward)? {
-        if granted && state.version() != version {
-            state.record_rule("活动专属奖励入账");
-            state.record_grant(&reward.id, &reward.item_type, reward.count);
+    if let Some(points) = activity::try_grant_points(state, package, now, reward, &receipt)? {
+        let granted = !points.is_empty();
+        if let Receipt::Batch(items) = receipt {
+            merge_items(items, points);
         }
         return Ok(granted);
     }
-    let id = reward.id.as_str();
-    if reward.item_type == "CHAR" {
+    if reward.item_type == "UNI_COLLECTION" {
+        let Some(package) = package else {
+            tracing::warn!(
+                item = id,
+                "reward granting: UNI_COLLECTION needs the content package; reward skipped"
+            );
+            return Ok(false);
+        };
+        let Some((contents, _)) = uni_collection_contents(package, reward) else {
+            tracing::warn!(
+                item = id,
+                "reward granting: UNI_COLLECTION has no UniCollectionInfo.UniqueItem config; reward skipped"
+            );
+            return Ok(false);
+        };
+        // 普通收藏包按单条发放，回执只展开第一层，保留子项原有的数量和类型。
+        let mut granted = false;
+        for nested in &contents {
+            if grant_reward(state, Some(package), now, nested)? {
+                receipt.add(nested);
+                granted = true;
+            }
+        }
+        return Ok(granted);
+    }
+
+    let version = state.version();
+    let granted = if let Some(granted) = activity::try_grant(state, package, now, reward)? {
+        if granted && state.version() != version {
+            state.record_rule("活动专属奖励入账");
+            state.record_grant(id, &reward.item_type, reward.count);
+        }
+        granted
+    } else if reward.item_type == "CHAR" {
         let Some(package) = package else {
             tracing::warn!(
                 item = id,
@@ -197,65 +254,14 @@ fn grant_item_or_bundle(
                 "reward granting: char"
             );
         }
-        return Ok(true);
-    }
-    if reward.item_type != "UNI_COLLECTION" {
-        return standard::grant_item(state, package, now, reward);
-    }
-
-    let Some(package) = package else {
-        tracing::warn!(
-            item = id,
-            "reward granting: UNI_COLLECTION needs the content package; reward skipped"
-        );
-        return Ok(false);
+        true
+    } else {
+        standard::grant_item(state, package, now, reward)?
     };
-    let Some(contents) = uni_collection_contents(package, id, reward.count) else {
-        tracing::warn!(
-            item = id,
-            "reward granting: UNI_COLLECTION has no UniCollectionInfo.UniqueItem config; reward skipped"
-        );
-        return Ok(false);
-    };
-    let mut granted = false;
-    for nested in &contents {
-        if grant_reward(state, Some(package), now, nested)? {
-            granted = true;
-        }
+    if granted {
+        receipt.add(reward);
     }
     Ok(granted)
-}
-
-#[track_caller]
-pub fn grant_rewards(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    rewards: &[RewardBundle],
-) -> RuleResult<Vec<GrantedItem>> {
-    let mut out: Vec<GrantedItem> = Vec::new();
-    for reward in rewards {
-        if let Some(granted) = activity::try_grant_points(state, package, now, reward, activity::Receipt::Batch)? {
-            merge_items(&mut out, granted);
-            continue;
-        }
-        if reward.item_type == "UNI_COLLECTION" {
-            let contents = package
-                .and_then(|package| uni_collection_contents(package, &reward.id, reward.count));
-            let Some(contents) = contents else {
-                grant_reward(state, package, now, reward)?;
-                continue;
-            };
-            for nested in &contents {
-                if grant_reward(state, package, now, nested)? {
-                    merge_item(&mut out, granted_item(nested));
-                }
-            }
-        } else if grant_item_or_bundle(state, package, now, reward)? {
-            merge_item(&mut out, granted_item(reward));
-        }
-    }
-    Ok(out)
 }
 
 #[track_caller]
@@ -271,16 +277,13 @@ pub(crate) fn grant_confirmed_bundle(
     let expanded;
     let rewards: &[RewardBundle] = if reward.item_type == "UNI_COLLECTION" {
         let Some(package) = package else { return Ok(None) };
-        let expected = package
-            .record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
-            .and_then(|row| row.list("UniqueItem"))
-            .map(|rows| rows.len());
-        let Some(contents) = uni_collection_contents(package, &reward.id, reward.count)
-            .filter(|rows| !rows.is_empty() && Some(rows.len()) == expected)
-        else {
+        let Some((contents, expected)) = uni_collection_contents(package, reward) else {
             return Ok(None);
         };
-        if contents.iter().any(|entry| matches!(entry.item_type.as_str(), "NONE" | "UNI_COLLECTION")) {
+        if contents.is_empty()
+            || contents.len() != expected
+            || contents.iter().any(|entry| entry.item_type == "UNI_COLLECTION")
+        {
             return Ok(None);
         }
         expanded = contents;
@@ -291,11 +294,9 @@ pub(crate) fn grant_confirmed_bundle(
     let mut draft = state.fork();
     let mut items = Vec::new();
     for reward in rewards {
-        let granted = grant_rewards(&mut draft, package, now, std::slice::from_ref(reward))?;
-        if granted.is_empty() {
+        if !grant_into(&mut draft, package, now, reward, Receipt::Batch(&mut items))? {
             return Ok(None);
         }
-        merge_items(&mut items, granted);
     }
     draft.record_rule("整包奖励全部发放成功");
     *state = draft;
@@ -314,14 +315,12 @@ pub(crate) fn grant_activity_rewards(
     let mut items = Vec::new();
     for reward in rewards {
         if !dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
-            let granted = grant_rewards(state, Some(package), now, std::slice::from_ref(reward))?;
-            if granted.is_empty() {
+            if !grant_into(state, Some(package), now, reward, Receipt::Batch(&mut items))? {
                 return Err(RuleError::internal(format!(
                     "活动 {activity_id} 奖励未发放：{}",
                     reward.id
                 )));
             }
-            merge_items(&mut items, granted);
             continue;
         }
 

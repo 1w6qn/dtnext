@@ -111,7 +111,7 @@ impl ShardWorker {
             return Err(SaveError::Invalid);
         }
         if co_op || save_inspection::has_solo_run(&root, &runs) { return Err(SaveError::Busy); }
-        let applied = self.commit_user_request_checked(uid, now, persist::OP_OPERATOR_STRONGHOLD_SAVE, |staged, _| {
+        let applied = self.request(uid, now, persist::OP_OPERATOR_STRONGHOLD_SAVE).commit_action(|staged, _| {
             Ok(save_inspection::set_value(&mut staged.player, &data, now,
                 &edit.activity, &edit.version, &edit.field, edit.expected, edit.value)?)
         }).map_err(|_| SaveError::Unavailable)?;
@@ -210,7 +210,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let data = self.resources.autochess_season.clone()
             .ok_or_else(|| ShardError::unavailable("历史卫戍协议内容目录不可用"))?;
-        self.commit_package_request(uid, now, persist::OP_AUTOCHESS, "卫戍协议内容包不可用", |player, package| {
+        self.request(uid, now, persist::OP_AUTOCHESS).commit_package("卫戍协议内容包不可用", |player, package| {
             let claim = autochess::claim_milestones(
                 &mut player.player, package, &data, activity, now, milestone,
             )?;
@@ -237,9 +237,9 @@ impl ShardWorker {
             self.finish_autochess_commit(uid, rooms)?;
         }
         let catalogues = [self.resources.autochess.clone(), self.resources.autochess_season.clone()];
-        for data in catalogues.into_iter().flatten() {
-            let version = if data.is_legacy() { data.reward_version(now) } else { data.active_version(now) };
-            self.commit_user_request_checked(uid, now, persist::OP_AUTOCHESS, |player, _| {
+        for catalogue in catalogues {
+            self.request(uid, now, persist::OP_AUTOCHESS).commit_refresh("refresh_autochess", catalogue, |player, data| {
+                let version = if data.is_legacy() { data.reward_version(now) } else { data.active_version(now) };
                 if let Some(seasons) = data.seasons.as_object() {
                     for activity in seasons.keys() {
                         if player.player.get(&["invite", "ACTIVITY", activity]).is_some() {

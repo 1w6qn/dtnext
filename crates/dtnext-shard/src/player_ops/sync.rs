@@ -1,81 +1,3 @@
-mod worker {
-    use crate::*;
-
-    impl ShardWorker {
-        pub(crate) fn refresh_retro(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-            let Some(package) = self.resources.package.clone() else {
-                return Ok(());
-            };
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let Some(prepared) = dtnext_rules::retro_refresh::prepare_refresh(
-                &mut player.player,
-                &package,
-                now,
-                &mut player.checked_retro,
-            )?
-            else {
-                return Ok(());
-            };
-            self.commit_state(uid, crate::commit::PlayerWrite::ordinary(now, persist::OP_RETRO_REFRESH), prepared)
-        }
-
-        pub(crate) fn refresh_backflow(
-            &mut self,
-            uid: &str,
-            now: i64,
-            login: bool,
-        ) -> Result<(), ShardError> {
-            if self.resources.package.is_none() {
-                return Ok(());
-            }
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            if !login && !dtnext_rules::backflow::needs_status_refresh(&mut player.player, now) {
-                return Ok(());
-            }
-            self.commit_user_request_checked(uid, now, persist::OP_BACKFLOW, |worker, package| {
-                let Some(package) = package else {
-                    return Ok(());
-                };
-                let before = worker.player.version();
-                dtnext_rules::backflow::refresh_online(&mut worker.player, package, now, login)?;
-                if before != worker.player.version()
-                    && dtnext_rules::backflow::projects_campaign(&mut worker.player)
-                {
-                    dtnext_rules::campaign::refresh(&mut worker.player, package, now)?;
-                }
-                Ok(())
-            })
-        }
-
-        pub(crate) fn refresh_campaign_return_training(
-            &mut self,
-            uid: &str,
-            now: i64,
-        ) -> Result<(), ShardError> {
-            let Some(package) = self.resources.package.clone() else {
-                return Ok(());
-            };
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            if dtnext_rules::campaign::needs_return_training_refresh(
-                &mut player.player,
-                &package,
-                now,
-            ) {
-                self.commit_user_request_checked(
-                    uid,
-                    now,
-                    persist::OP_CAMPAIGN_RETURN_TRAINING,
-                    |player, _| {
-                        dtnext_rules::campaign::refresh(&mut player.player, &package, now)?;
-                        Ok(())
-                    },
-                )?;
-            }
-            Ok(())
-        }
-    }
-}
-
 use crate::execution::{Operation, Periods};
 use crate::{ShardReply, ShardResult, ShardWorker};
 use tokio::sync::oneshot;
@@ -92,14 +14,7 @@ impl Operation for AccountSync {
     const PERIODS: Periods = Periods::Ordinary;
 
     fn run(self, worker: &mut ShardWorker, uid: &str, now: i64) -> ShardResult {
-        match self {
-            Self::Data {
-                accept_gzip,
-                phase_now,
-            } => worker.sync_data(uid, now, accept_gzip, phase_now),
-            Self::Status => worker.sync_status(uid, now),
-            Self::Push => worker.sync_push_message(uid, now),
-        }
+        worker.account_sync(uid, now, self)
     }
 
     fn deliver(

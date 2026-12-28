@@ -1,4 +1,5 @@
 use dtnext_rules_core::prelude::*;
+use crate::reward_claim::{mark, Selection};
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::tables::{first_detail, verified_basic};
 use dtnext_rules_core::activity::window::validated_times;
@@ -189,16 +190,16 @@ pub(super) fn claim(
     let rows = config.detail.list("Milestone").filter(|list| !list.is_empty())
         .or_internal("灰蕈迷境缺少里程碑配置")?;
     let token = state.get_i64_or_zero(MILESTONE_TOKEN);
-    let mut matched = false;
+    let selected = Selection::one_or_all(mid);
+    let rows = (0..rows.len()).map(|index| {
+        let row = rows.table(index).or_internal("灰蕈迷境里程碑配置无效")?;
+        let id = row.nonempty_str("MileStoneId").or_internal("灰蕈迷境里程碑缺少 ID")?;
+        Ok((id, row))
+    }).collect::<RuleResult<Vec<_>>>()?;
+    selected.require(|id| rows.iter().any(|(key, _)| *key == id), "灰蕈迷境奖励档位不存在")?;
     let mut items = Vec::new();
     let mut draft = state.fork();
-    for i in 0..rows.len() {
-        let row = rows.table(i).or_internal("灰蕈迷境里程碑配置无效")?;
-        let id = row.nonempty_str("MileStoneId").or_internal("灰蕈迷境里程碑缺少 ID")?;
-        if mid.is_some_and(|mid| mid != id) {
-            continue;
-        }
-        matched = true;
+    for (id, row) in selected.in_request_order(rows.into_iter()) {
         let required = row.i64("TokenNum").filter(|v| *v > 0).or_internal("灰蕈迷境里程碑缺少门槛")?;
         if token < required {
             RuleError::reject_if(mid.is_some(), "灰蕈迷境蜜饼不足")?;
@@ -217,9 +218,8 @@ pub(super) fn claim(
             now,
             std::slice::from_ref(&item),
         )?);
-        draft.set_i64(&received, now)?;
+        mark(&mut draft, &received, now, "灰蕈迷境蜜饼达到领奖档位")?;
     }
-    RuleError::reject_if(mid.is_some() && !matched, "灰蕈迷境奖励档位不存在")?;
     *state = draft;
     Ok(Items::new(items))
 }

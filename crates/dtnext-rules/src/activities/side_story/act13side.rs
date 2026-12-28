@@ -177,11 +177,17 @@ fn update_desk<T>(
     Ok(result)
 }
 
+#[derive(Default, serde::Deserialize)]
+pub struct SearchReward {
+    id: Option<String>,
+    #[serde(rename = "type")]
+    item_type: Option<String>,
+}
+
 pub struct DailyMissionRandom {
     pub activity_id: String,
     pub org_id: Option<String>,
-    pub reward_id: Option<String>,
-    pub reward_type: Option<String>,
+    pub reward: SearchReward,
 }
 
 pub fn daily_mission_random(
@@ -193,7 +199,7 @@ pub fn daily_mission_random(
     update_desk(player, package, now, &command.activity_id, true, |state, activity| {
         daily::search(
             state, package, activity, now,
-            command.org_id, command.reward_id, command.reward_type,
+            command.org_id, command.reward.id, command.reward.item_type,
         )
     })
 }

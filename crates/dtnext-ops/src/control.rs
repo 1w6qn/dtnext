@@ -1,5 +1,8 @@
 use crate::read_timing::PartitionTiming;
 
+pub mod timeline;
+pub use timeline::{TimelineQuery, TimelineResult, TimelineSource};
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShardStat {
@@ -28,27 +31,6 @@ pub struct PlayerMeta {
     pub version: u64,
     pub partitions: Vec<String>,
 }
-
-pub enum TimelineQuery {
-    List {
-        item_id: Option<String>,
-        operation: Option<String>,
-        path: Option<Vec<String>>,
-        source: Option<String>,
-    },
-    Event(u64),
-    Diff {
-        from: u64,
-        to: u64,
-        path: Option<Vec<String>>,
-    },
-    At {
-        seq: u64,
-        path: Vec<String>,
-    },
-}
-
-pub type TimelineResult = Result<Option<serde_json::Value>, String>;
 
 pub struct PartitionRead {
     pub bytes: Option<Vec<u8>>,

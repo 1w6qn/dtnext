@@ -74,7 +74,7 @@ impl ShardWorker {
             id
         };
         let token = random_key(&mut rng);
-        self.commit_user_request_checked(uid, now, persist::OP_ARKHUB, |player, _| {
+        self.request(uid, now, persist::OP_ARKHUB).commit_action(|player, _| {
             let value = json!({"id": id, "token": token, "md5": md5.to_ascii_lowercase(), "expires": now.saturating_add(300)});
             player.player.set_value(UPLOAD, &value).map_err(anyhow_to_shard)?;
             ShardReply::json(&value)
@@ -209,9 +209,9 @@ impl ShardWorker {
         state: PlayerState,
         row: &Value,
     ) -> Result<(), ShardError> {
-        let write = crate::commit::PlayerWrite::joint(0, crate::persist::OP_ARKHUB)
-            .with_rows([(format!("{PIXELS}{id}"), encode(row)?)], "画像存储需要分片持久化");
-        self.commit_state(uid, write, state)
+        self.request(uid, 0, crate::persist::OP_ARKHUB)
+            .with_rows([(format!("{PIXELS}{id}"), encode(row)?)], "画像存储需要分片持久化")
+            .commit_state(state)
     }
 }
 

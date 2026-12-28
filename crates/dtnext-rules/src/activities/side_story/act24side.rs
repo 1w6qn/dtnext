@@ -372,7 +372,7 @@ pub fn get_hunt_collect_rewards(
         return Err(RuleError::bad_request("狩猎图鉴尚未收集完成"));
     }
     let rewards = grant_rewards_with_chars(state, package, now, &[reward])?.reward_items;
-    state.set_i64(&claimed, 1)?;
+    crate::reward_claim::mark(state, &claimed, 1, "集齐狩猎图鉴后领取奖励")?;
     Ok(HuntRewards { rewards })
 }
 

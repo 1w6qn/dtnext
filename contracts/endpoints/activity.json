@@ -65,6 +65,7 @@
         },
         {
           "name": "battle_data",
+          "check": { "shape": "object" },
           "wire": [
             "battleData"
           ],
@@ -73,6 +74,7 @@
         },
         {
           "name": "starting_squad",
+          "command": { "via": "skip" },
           "wire": [
             "startingSquad"
           ],
@@ -81,6 +83,7 @@
         },
         {
           "name": "one_click_activation",
+          "check": { "shape": "object" },
           "wire": [
             "oneClickActivation"
           ],
@@ -89,6 +92,7 @@
         },
         {
           "name": "trap_status",
+          "check": { "shape": "array" },
           "wire": [
             "trapStatus"
           ],
@@ -97,9 +101,10 @@
         }
       ]
     },
-    "handler": "act_dp::battle_finish",
+    "handler": "activity_battle::act_dp_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "act_dp_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -232,6 +237,7 @@
         },
         {
           "name": "assist_friend",
+          "command": { "via": "skip" },
           "wire": [
             "assistFriend"
           ],
@@ -240,9 +246,10 @@
         }
       ]
     },
-    "handler": "act_dp::battle_start",
+    "handler": "activity_battle::act_dp_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "act_dp_battle_start",
       "fields": [
         {
           "name": "result",
@@ -809,6 +816,7 @@
         },
         {
           "name": "stage_id",
+          "command": { "name": "stage" },
           "wire": [
             "stageId"
           ],
@@ -817,6 +825,8 @@
         },
         {
           "name": "replace",
+          "command": { "via": "non-zero" },
+          "check": { "min": 0, "max": 1 },
           "wire": [
             "replace"
           ],
@@ -1101,6 +1111,7 @@
       "fields": [
         {
           "name": "act_id",
+          "command": { "name": "activity_id" },
           "wire": [
             "actId"
           ],
@@ -1117,6 +1128,7 @@
         },
         {
           "name": "battle_data",
+          "check": { "shape": "object" },
           "wire": [
             "battleData"
           ],
@@ -1125,9 +1137,10 @@
         }
       ]
     },
-    "handler": "act42d0::battle_finish",
+    "handler": "activity_battle::act42d0_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "act42d0_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -1235,6 +1248,7 @@
       "fields": [
         {
           "name": "act_id",
+          "command": { "name": "activity_id" },
           "wire": [
             "actId"
           ],
@@ -1251,6 +1265,7 @@
         },
         {
           "name": "buffs",
+          "command": { "via": "or-default" },
           "wire": [
             "buffs"
           ],
@@ -1267,6 +1282,7 @@
         },
         {
           "name": "assist_friend",
+          "command": { "via": "skip" },
           "wire": [
             "assistFriend"
           ],
@@ -1275,9 +1291,10 @@
         }
       ]
     },
-    "handler": "act42d0::battle_start",
+    "handler": "activity_battle::act42d0_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "act42d0_battle_start",
       "fields": [
         {
           "name": "result",
@@ -1312,6 +1329,7 @@
       "fields": [
         {
           "name": "act_id",
+          "command": { "name": "activity_id" },
           "wire": [
             "actId"
           ],
@@ -1328,6 +1346,7 @@
         },
         {
           "name": "battle_data",
+          "check": { "shape": "object" },
           "wire": [
             "battleData"
           ],
@@ -1336,9 +1355,10 @@
         }
       ]
     },
-    "handler": "act42d0::challenge_finish",
+    "handler": "activity_battle::act42d0_challenge_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "act42d0_challenge_finish",
       "fields": [
         {
           "name": "result",
@@ -1441,6 +1461,7 @@
       "fields": [
         {
           "name": "act_id",
+          "command": { "name": "activity_id" },
           "wire": [
             "actId"
           ],
@@ -1465,6 +1486,7 @@
         },
         {
           "name": "assist_friend",
+          "command": { "via": "skip" },
           "wire": [
             "assistFriend"
           ],
@@ -1473,9 +1495,10 @@
         }
       ]
     },
-    "handler": "act42d0::challenge_start",
+    "handler": "activity_battle::act42d0_challenge_start",
     "auth": true,
     "response_layout": {
+      "encoder": "act42d0_challenge_start",
       "fields": [
         {
           "name": "result",
@@ -2216,6 +2239,7 @@
         },
         {
           "name": "assist_friend",
+          "command": { "via": "skip" },
           "wire": [
             "assistFriend"
           ],
@@ -2301,6 +2325,7 @@
         },
         {
           "name": "battle_data",
+          "check": { "shape": "object" },
           "wire": [
             "battleData"
           ],
@@ -2463,6 +2488,7 @@
         },
         {
           "name": "team_id",
+          "command": { "via": "or-default" },
           "wire": [
             "teamId"
           ],
@@ -2479,6 +2505,7 @@
         },
         {
           "name": "assist_friend",
+          "command": { "via": "skip" },
           "wire": [
             "assistFriend"
           ],
@@ -4007,6 +4034,7 @@
         },
         {
           "name": "assist_friend",
+          "command": { "via": "skip" },
           "wire": [
             "assistFriend"
           ],
@@ -4542,6 +4570,7 @@
         },
         {
           "name": "data",
+          "command": { "via": "or-default" },
           "wire": [
             "data"
           ],
@@ -4550,6 +4579,8 @@
         },
         {
           "name": "battle_data",
+          "check": { "shape": "object" },
+          "command": { "via": "non-null" },
           "wire": [
             "battleData"
           ],
@@ -4767,6 +4798,7 @@
         },
         {
           "name": "data",
+          "command": { "via": "or-default" },
           "wire": [
             "data"
           ],
@@ -4775,6 +4807,8 @@
         },
         {
           "name": "battle_data",
+          "check": { "shape": "object" },
+          "command": { "via": "non-null" },
           "wire": [
             "battleData"
           ],
@@ -5841,9 +5875,10 @@
         }
       ]
     },
-    "handler": "act3d0::get_gacha_info",
+    "handler": "event_routes::act3d0_get_gacha_info",
     "auth": true,
     "response_layout": {
+      "encoder": "act3d0_get_gacha_info",
       "fields": [
         {
           "name": "info",
@@ -6532,6 +6567,7 @@
         },
         {
           "name": "assist_friend",
+          "command": { "via": "skip" },
           "wire": [
             "assistFriend"
           ],
@@ -6812,6 +6848,7 @@
         },
         {
           "name": "assist_friend",
+          "command": { "via": "skip" },
           "wire": [
             "assistFriend"
           ],
@@ -8440,6 +8477,7 @@
         },
         {
           "name": "battle_data",
+          "check": { "shape": "object" },
           "wire": [
             "battleData"
           ],
@@ -8448,6 +8486,7 @@
         },
         {
           "name": "operation_id",
+          "command": { "via": "or-default" },
           "wire": [
             "operationId"
           ],
@@ -8456,6 +8495,7 @@
         },
         {
           "name": "actor_id",
+          "command": { "via": "or-default" },
           "wire": [
             "actorId"
           ],
@@ -8465,7 +8505,6 @@
       ]
     },
     "handler": "arkodc::ark_odc_battle_finish",
-    "update": { "adapter": true },
     "auth": true,
     "response_layout": {
       "encoder": "ark_odc_battle_finish",
@@ -8711,6 +8750,7 @@
         },
         {
           "name": "x",
+          "command": { "via": "decode" },
           "wire": [
             "x"
           ],
@@ -8719,6 +8759,7 @@
         },
         {
           "name": "y",
+          "command": { "via": "decode" },
           "wire": [
             "y"
           ],
@@ -8727,6 +8768,7 @@
         },
         {
           "name": "z",
+          "command": { "via": "decode" },
           "wire": [
             "z"
           ],
@@ -8736,7 +8778,6 @@
       ]
     },
     "handler": "arkodc::ark_odc_save_position",
-    "update": { "adapter": true },
     "auth": true,
     "response_layout": {
       "fields": [

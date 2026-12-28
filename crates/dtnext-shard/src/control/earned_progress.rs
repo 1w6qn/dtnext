@@ -27,14 +27,14 @@ impl ShardWorker {
                 .map_err(|_| Error::Unavailable)?;
             return Ok(json!({"revision":revision, "published":false, "claims":counts}));
         };
-        self.commit_user_request_checked(uid, now, persist::OP_OPERATOR_EARNED_PROGRESS, |actor, _| {
-        if claim.expected_revision != actor.player.version() {
-            return Err(ShardError { status: 409, body: Default::default() });
-        }
-        let (ready, counts) = dtnext_rules::earned_progress::prepare(&actor.player, &package, now)?;
-        let published = !counts.empty();
-        if published { actor.player = ready; }
-        Ok(json!({"revision":actor.player.version(), "published":published, "claims":counts}))
-    }).map_err(|error| if error.status == 409 { Error::Conflict } else { Error::Unavailable })
+        self.request(uid, now, persist::OP_OPERATOR_EARNED_PROGRESS).commit_action(|actor, _| {
+            if claim.expected_revision != actor.player.version() {
+                return Err(ShardError { status: 409, body: Default::default() });
+            }
+            let (ready, counts) = dtnext_rules::earned_progress::prepare(&actor.player, &package, now)?;
+            let published = !counts.empty();
+            if published { actor.player = ready; }
+            Ok(json!({"revision":actor.player.version(), "published":published, "claims":counts}))
+        }).map_err(|error| if error.status == 409 { Error::Conflict } else { Error::Unavailable })
     }
 }

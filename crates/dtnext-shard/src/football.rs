@@ -13,7 +13,7 @@ impl ShardWorker {
         activity_id: &str,
         command: FootballCommand,
     ) -> ShardResult {
-        self.commit_package_request(uid, now, persist::OP_ACT_FOOTBALL, "阵地足球内容包不可用", |player, package| {
+        self.request(uid, now, persist::OP_ACT_FOOTBALL).commit_package("阵地足球内容包不可用", |player, package| {
             let state = &mut player.player;
             let bytes = match command {
                 FootballCommand::Start {

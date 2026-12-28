@@ -77,28 +77,6 @@ pub(super) fn record_battle_assist(
 }
 
 impl ShardWorker {
-    pub(super) fn prepare_social_period(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if self.resources.package.is_none() {
-            return Ok(());
-        }
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let day = dtnext_rules::reset::game_day_key(now);
-        if player
-            .player
-            .get_i64(&["dnExt", "socialCredit", "day"])
-            .is_some_and(|saved| saved >= day)
-        {
-            return Ok(());
-        }
-        // 周期推进只更新当前玩家。跨玩家的投递和回执仍走下方持久化入口。
-        self.commit_user_request_checked(uid, now, persist::OP_SOCIAL_COMMIT, |staged, package| {
-            if let Some(package) = package {
-                dtnext_rules::social_credit::refresh_daily(&mut staged.player, package, now)?;
-            }
-            Ok(())
-        })
-    }
-
     pub(super) fn social_command(
         &mut self,
         uid: &str,
@@ -114,9 +92,10 @@ impl ShardWorker {
         } else {
             AppendDurability::Flush
         };
-        self.commit_required_request(
-            uid, now, persist::OP_SOCIAL_COMMIT, durability, "社交写入需要可用的持久化日志",
-            |candidate, package| {
+        self.request(uid, now, persist::OP_SOCIAL_COMMIT)
+            .durability(durability)
+            .require_store("社交写入需要可用的持久化日志")
+            .commit_action(|candidate, package| {
                 let package = package.ok_or_else(|| ShardError::internal("社交内容包未加载"))?;
                 let state = &mut candidate.player;
                 if !take_delta {
@@ -287,11 +266,13 @@ impl ShardWorker {
         }
         crate::execution::Periods::Ordinary.prepare(self, uid, now)?;
         // 关系库收到成功回执后可删除待投记录。持久化分片在此同步落盘。
-        self.commit_user_partitions(uid, now, OP_SET_PUSH_FLAG, dtnext_store::wal::AppendDurability::Sync, |candidate, _| {
-            candidate.player.set_i64(path, flag).map_err(anyhow_to_shard)?;
-            let bytes = if take_delta { candidate.take_delta_part().into_bytes() } else { Vec::new() };
-            Ok(ShardReply::plain(bytes))
-        })
+        self.request(uid, now, OP_SET_PUSH_FLAG)
+            .durability(dtnext_store::wal::AppendDurability::Sync)
+            .commit_action(|candidate, _| {
+                candidate.player.set_i64(path, flag).map_err(anyhow_to_shard)?;
+                let bytes = if take_delta { candidate.take_delta_part().into_bytes() } else { Vec::new() };
+                Ok(ShardReply::plain(bytes))
+            })
     }
 
     pub(super) fn message_board_snapshot(&mut self, uid: &str, now: i64) -> ShardResult {

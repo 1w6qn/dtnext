@@ -47,6 +47,7 @@ pub(super) fn reward_only(
         let char_id = chars[id_at]
             .as_str().filter(|id| !id.is_empty()).or_internal("特别招募干员配置无效")?;
         let grant = crate::char_grant::grant_char(state, package, now, char_id, "CLASSIC")?;
+        state.record_rule("按选定的特别招募队列领取干员");
         activity.insert("hit".into(), Value::from(char_id));
         let potent = grant
             .potent

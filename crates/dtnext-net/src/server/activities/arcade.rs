@@ -1,24 +1,15 @@
 use crate::bindings::PlayerResponse;
-use crate::server::{bad_request, start_battle_assist, PostContext};
+use crate::server::PostContext;
 use dtnext_contract::request;
 use dtnext_shard::player_ops::arcade::ArcadeCommand;
 use dtnext_shard::player_ops::side_story::Act12SideCommand;
 
 crate::bindings::forward_commands! {
-    arcade {
-        activity_arcade_battle_start(req) prepare {
-            let assist_friend = start_battle_assist(&req.assist_friend);
-            if !req.assist_friend.is_null() && assist_friend.is_none() {
-                return bad_request();
-            }
-        } => ArcadeCommand::Start {
-            activity_id: req.activity_id,
-            stage_id: req.stage_id,
-            squad: req.squad,
-            assist_friend,
-        };
-    };
-    [ArcadeCommand] { activity_arcade_battle_finish as Finish, }
+    arcade;
+    [ArcadeCommand] {
+        activity_arcade_battle_start as Start via execute_with_assist_id(assist_friend),
+        activity_arcade_battle_finish as Finish,
+    }
 }
 
 pub(crate) async fn activity_reward_milestone(

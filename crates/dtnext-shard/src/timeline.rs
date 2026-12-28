@@ -7,63 +7,17 @@ use crate::execution::Source;
 use crate::partition_wal::{AuxRows, PendingState};
 use crate::{persist, ShardStore};
 use anyhow::{ensure, Context, Result};
+use dtnext_ops::control::timeline::{
+    Battle, Change, Phase, Record, Reward, Summary, TimelineSource,
+};
 use dtnext_state::{ChangedPartitions, ExecutionEvidence, EXT_PARTITION};
 use dtnext_store::wal::AppendDurability;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::panic::Location;
-
-pub(super) use battle::Battle;
 
 const CAPACITY: u8 = 96;
 const CHANGE_BUDGET: usize = 80 * 1024;
 const RESPONSE_BUDGET: usize = 230 * 1024;
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Summary {
-    seq: String,
-    ts: i64,
-    operation: String,
-    op: u16,
-    endpoint: Option<String>,
-    #[serde(default)]
-    source: String,
-    command: Option<String>,
-    origin: Option<String>,
-    #[serde(default)]
-    auxiliary: usize,
-    durability: String,
-    partitions: Vec<String>,
-    omitted: Vec<String>,
-    change_count: usize,
-    snapshot: bool,
-    stage_id: Option<String>,
-    phase: Option<battle::Phase>,
-    rewards_truncated: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Change {
-    path: Vec<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    before: Option<Value>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    after: Option<Value>,
-}
-
-// 字段不存在代表增删，显式 null 仍是可还原的值。
-fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(d).map(Some)
-}
+const ITEM_PARTITIONS: [&str; 3] = ["inventory", "status", "consumable"];
 
 fn location(site: &Location<'_>) -> String {
     let file = site.file().replace('\\', "/");
@@ -74,120 +28,109 @@ fn location(site: &Location<'_>) -> String {
     format!("{relative}:{}", site.line())
 }
 
-#[derive(Serialize, Deserialize)]
-struct Reward {
-    source: String,
-    id: String,
-    count: i64,
-    #[serde(rename = "type")]
-    kind: String,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Record {
-    event: Summary,
-    changes: Vec<Change>,
-    #[serde(default)]
-    writers: std::collections::BTreeMap<String, String>,
-    #[serde(default)]
+#[derive(Default)]
+pub(crate) struct Trace {
     rules: Vec<String>,
-    #[serde(default)]
     rewards: Vec<Reward>,
-    battle: Option<Box<Battle>>,
+    truncated: bool,
+    battle: Option<Battle>,
 }
 
-impl Record {
+impl Trace {
+    fn rule(&mut self, name: &str) {
+        if !self.rules.iter().any(|rule| rule == name) {
+            self.rules.push(name.to_owned());
+        }
+    }
+
+    fn add(&mut self, source: impl Into<String>, id: &str, count: i64, kind: &str) {
+        if !ExecutionEvidence::can_append(self.rewards.len(), id, kind) {
+            self.truncated = true;
+            return;
+        }
+        self.rewards.push(Reward {
+            source: source.into(),
+            id: id.to_owned(),
+            count,
+            kind: kind.to_owned(),
+        });
+    }
+
     fn include_evidence(&mut self, evidence: &ExecutionEvidence) {
-        self.event.rewards_truncated |= evidence.truncated;
+        self.truncated |= evidence.truncated;
         for &rule in &evidence.rules {
-            if !self.rules.iter().any(|name| name == rule) {
-                self.rules.push(rule.to_owned());
-            }
+            self.rule(rule);
         }
         // 同一批发放可能同时有战斗分类和底层物品明细，分类已覆盖的数量只展示一次。
         let mut categorized = std::collections::BTreeMap::new();
         for reward in &self.rewards {
-            let entry = categorized
-                .entry((reward.id.clone(), reward.kind.clone()))
-                .or_insert(0i64);
-            *entry = entry.saturating_add(reward.count.max(0));
+            let count = categorized.entry((&reward.id, &reward.kind)).or_insert(0i64);
+            *count = count.saturating_add(reward.count.max(0));
         }
+        let mut uncovered = Vec::new();
         for grant in &evidence.grants {
-            let key = (grant.id.clone(), grant.kind.clone());
             let mut count = grant.count;
-            if let Some(remaining) = categorized.get_mut(&key) {
+            if let Some(remaining) = categorized.get_mut(&(&grant.id, &grant.kind)) {
                 let overlap = count.max(0).min(*remaining);
                 count -= overlap;
                 *remaining -= overlap;
             }
-            if count == 0 {
-                continue;
+            if count != 0 {
+                uncovered.push((grant, count));
             }
-            if self.rewards.len() == ExecutionEvidence::MAX_GRANTS {
-                self.event.rewards_truncated = true;
-                break;
-            }
-            self.rewards.push(Reward {
-                source: location(grant.site),
-                id: key.0,
-                kind: key.1,
-                count,
-            });
+        }
+        for (grant, count) in uncovered {
+            self.add(location(grant.site), &grant.id, count, &grant.kind);
         }
     }
+}
 
-    fn capture(&mut self, partitions: &ChangedPartitions) {
-        if let Some(evidence) = partitions.evidence() {
-            self.include_evidence(evidence);
-        }
-        let mut parts: Vec<_> = partitions
+fn capture(record: &mut Record, partitions: &ChangedPartitions) {
+    let mut parts: Vec<_> = partitions
+        .iter()
+        .filter(|p| p.key() != EXT_PARTITION)
+        .collect();
+    // 登录等大批量刷新也优先保留资产变化。一个分区只能全留或整段标记缺失。
+    parts.sort_by_key(|p| {
+        ITEM_PARTITIONS
             .iter()
-            .filter(|p| p.key() != EXT_PARTITION)
-            .collect();
-        // 登录等大批量刷新也优先保留资产变化。一个分区只能全留或整段标记缺失。
-        parts.sort_by_key(|p| match p.key() {
-            "inventory" => 0,
-            "status" => 1,
-            "consumable" => 2,
-            _ => 3,
-        });
-        let mut budget = CHANGE_BUDGET;
-        let mut scratch = Vec::new();
-        for part in parts {
-            self.event.partitions.push(part.key().to_owned());
-            if let Some(site) = part.last_write() {
-                self.writers.insert(part.key().to_owned(), location(site));
-            }
-            let start = self.changes.len();
-            let mut remaining = budget;
-            let complete = part.visit_changes(|path, before, after| {
-                if before == after {
-                    return true;
-                }
-                let change = Change {
-                    path: path.iter().map(|s| (*s).to_owned()).collect(),
-                    before,
-                    after,
-                };
-                scratch.clear();
-                if serde_json::to_writer(&mut scratch, &change).is_err()
-                    || scratch.len() > remaining
-                {
-                    return false;
-                }
-                remaining -= scratch.len();
-                self.changes.push(change);
-                true
-            });
-            if complete {
-                budget = remaining;
-            } else {
-                self.changes.truncate(start);
-                self.event.omitted.push(part.key().to_owned());
-            }
+            .position(|key| *key == p.key())
+            .unwrap_or(ITEM_PARTITIONS.len())
+    });
+    let mut budget = CHANGE_BUDGET;
+    let mut scratch = Vec::new();
+    for part in parts {
+        record.event.partitions.push(part.key().to_owned());
+        if let Some(site) = part.last_write() {
+            record.writers.insert(part.key().to_owned(), location(site));
         }
-        self.event.change_count = self.changes.len();
+        let start = record.changes.len();
+        let mut remaining = budget;
+        let complete = part.visit_changes(|path, before, after| {
+            if before == after {
+                return true;
+            }
+            let change = Change {
+                path: path.iter().map(|s| (*s).to_owned()).collect(),
+                before,
+                after,
+            };
+            scratch.clear();
+            if serde_json::to_writer(&mut scratch, &change).is_err() || scratch.len() > remaining {
+                return false;
+            }
+            remaining -= scratch.len();
+            record.changes.push(change);
+            true
+        });
+        if complete {
+            budget = remaining;
+        } else {
+            record.changes.truncate(start);
+            record.event.omitted.push(part.key().to_owned());
+        }
     }
+    record.event.change_count = record.changes.len();
 }
 
 #[derive(Default)]
@@ -233,19 +176,25 @@ impl ShardStore {
         }
         let mut window = self.history_window(uid)?;
         let (source, endpoint) = match self.request.map(|request| request.source) {
-            Some(Source::Endpoint(path)) => ("endpoint", Some(path.to_owned())),
-            Some(Source::Command) => ("command", None),
-            Some(Source::Control) => ("control", None),
-            Some(Source::Period) => ("period", None),
-            None => ("system", None),
+            Some(Source::Endpoint(path)) => (TimelineSource::Endpoint, Some(path.to_owned())),
+            Some(Source::Command) => (TimelineSource::Command, None),
+            Some(Source::Control) => (TimelineSource::Control, None),
+            Some(Source::Period) => (TimelineSource::Period, None),
+            None => (TimelineSource::System, None),
         };
+        let mut trace = write.trace.take().map(|trace| *trace).unwrap_or_default();
+        if let PendingState::Partitions { partitions } = state {
+            if let Some(evidence) = partitions.evidence() {
+                trace.include_evidence(evidence);
+            }
+        }
         let event = Summary {
             seq: self.next_seq().to_string(),
             ts: write.now,
             op: write.operation,
             operation: persist::operation_name(write.operation),
             endpoint,
-            source: source.to_owned(),
+            source: Some(source),
             command: self.request.map(|request| request.command.to_owned()),
             origin: Some(location(write.origin)),
             auxiliary: rows.len(),
@@ -258,30 +207,20 @@ impl ShardStore {
             omitted: Vec::new(),
             change_count: 0,
             snapshot: matches!(state, PendingState::Snapshot { .. }),
-            stage_id: write.battle.as_ref().and_then(|b| b.stage_id.clone()),
-            phase: write.battle.as_ref().map(|b| b.phase),
-            rewards_truncated: write.battle.as_ref().is_some_and(|b| b.truncated),
+            stage_id: trace.battle.as_ref().and_then(|b| b.stage_id.clone()),
+            phase: trace.battle.as_ref().map(|b| b.phase),
+            rewards_truncated: trace.truncated,
         };
-        let mut battle = write.battle.take();
-        let (rules, rewards) = battle
-            .as_mut()
-            .map(|trace| {
-                (
-                    std::mem::take(&mut trace.rules),
-                    std::mem::take(&mut trace.rewards),
-                )
-            })
-            .unwrap_or_default();
         let mut record = Record {
             event,
             changes: Vec::new(),
             writers: Default::default(),
-            rules,
-            rewards,
-            battle,
+            rules: trace.rules,
+            rewards: trace.rewards,
+            battle: trace.battle,
         };
         match state {
-            PendingState::Partitions { partitions } => record.capture(partitions),
+            PendingState::Partitions { partitions } => capture(&mut record, partitions),
             PendingState::Snapshot { snapshot } => {
                 // 导入和备份恢复会整体替换存档，旧账号的差异不能用于新基线。
                 for slot in window.slots() {

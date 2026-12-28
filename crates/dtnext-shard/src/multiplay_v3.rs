@@ -28,15 +28,13 @@ impl ShardWorker {
             Action::SettleLike => AppendDurability::Sync,
             _ => AppendDurability::Flush,
         };
-        let write = crate::commit::PlayerWrite::new(now, persist::OP_MULTIPLAY_V3, durability);
-        self.commit_with_receipt(
-            uid,
-            write,
-            |player, package| {
+        self.request(uid, now, persist::OP_MULTIPLAY_V3)
+            .durability(durability)
+            .commit_with(|receipt, player, package| {
                 let package = package.ok_or_else(|| RuleError::internal("缺少促融共竞内容包"))?;
                 let response =
                     multiplay_v3::execute(&mut player.player, package, uid, now, action, args)?;
-                if matches!(action, Action::InviteReceive | Action::RecordOutcome) {
+                let mut reply = if matches!(action, Action::InviteReceive | Action::RecordOutcome) {
                     ShardReply::json(&response)
                 } else {
                     ShardReply::json_with_delta(
@@ -45,11 +43,10 @@ impl ShardWorker {
                         &[],
                         "无效的促融共竞响应",
                     )
-                }
-            },
-            |worker, staged, mut reply| {
+                }?;
+                let staged = &mut player.player;
                 if action == Action::RecordOutcome {
-                    let messages = worker.reward_notices(uid, staged, now)?;
+                    let messages = receipt.rewards(staged)?;
                     if !messages.is_empty() {
                         let activity = args["activityId"]
                             .as_str()
@@ -65,10 +62,9 @@ impl ShardWorker {
                     action,
                     Action::BattleFinish | Action::GuideBattleFinish | Action::CommitAlbum
                 ) {
-                    worker.attach_reward_notices(uid, staged, now, &mut reply)?;
+                    reply.attach_pushes(receipt.rewards(staged)?, true)?;
                 }
                 Ok(reply)
-            },
-        )
+            })
     }
 }

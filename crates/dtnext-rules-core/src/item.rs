@@ -15,25 +15,45 @@ pub fn buy_ap_unlimited(package: &Package) -> Option<bool> {
     crate::gamedata::feature_flag(package, "BuyApTimeNoLimitFlag")
 }
 
-pub fn status_currency(item_type: &str) -> Option<dtnext_state::WalletCurrency> {
-    use dtnext_state::WalletCurrency::*;
-    Some(match item_type {
-        "GOLD" => Gold,
-        "DIAMOND" => AndroidDiamond,
-        "DIAMOND_SHD" => DiamondShard,
-        "HGG_SHD" => HggShard,
-        "LGG_SHD" => LggShard,
-        "CLASSIC_SHD" => ClassicShard,
-        "SOCIAL_PT" => SocialPoint,
-        "TKT_TRY" => PracticeTicket,
-        "TKT_RECRUIT" => RecruitLicense,
-        "TKT_INST_FIN" => InstantFinishTicket,
-        "TKT_GACHA" => GachaTicket,
-        "TKT_GACHA_10" => TenGachaTicket,
-        "CLASSIC_TKT_GACHA" => ClassicGachaTicket,
-        "CLASSIC_TKT_GACHA_10" => ClassicTenGachaTicket,
-        _ => return None,
-    })
+macro_rules! wallet_items {
+    ($($kind:literal => $currency:ident),+ $(,)?) => {
+        pub fn wallet_currency(item_type: &str) -> Option<WalletCurrency> {
+            match item_type {
+                $($kind => Some(WalletCurrency::$currency),)+
+                _ => None,
+            }
+        }
+
+        pub fn wallet_item_type(currency: WalletCurrency) -> Option<&'static str> {
+            match currency {
+                $(WalletCurrency::$currency => Some($kind),)+
+                WalletCurrency::IosDiamond => None,
+            }
+        }
+    };
+}
+
+wallet_items! {
+    "GOLD" => Gold,
+    "DIAMOND" => AndroidDiamond,
+    "DIAMOND_SHD" => DiamondShard,
+    "HGG_SHD" => HggShard,
+    "LGG_SHD" => LggShard,
+    "CLASSIC_SHD" => ClassicShard,
+    "SOCIAL_PT" => SocialPoint,
+    "TKT_TRY" => PracticeTicket,
+    "TKT_RECRUIT" => RecruitLicense,
+    "TKT_INST_FIN" => InstantFinishTicket,
+    "TKT_GACHA" => GachaTicket,
+    "TKT_GACHA_10" => TenGachaTicket,
+    "CLASSIC_TKT_GACHA" => ClassicGachaTicket,
+    "CLASSIC_TKT_GACHA_10" => ClassicTenGachaTicket,
+    "AP_GAMEPLAY" => Ap,
+}
+
+pub fn status_currency(item_type: &str) -> Option<WalletCurrency> {
+    // 理智发放还需维护恢复时钟，不能走普通余额写入。
+    wallet_currency(item_type).filter(|currency| *currency != WalletCurrency::Ap)
 }
 
 pub fn status_field(item_type: &str) -> Option<&'static str> {

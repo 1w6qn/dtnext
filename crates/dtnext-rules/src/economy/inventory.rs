@@ -6,7 +6,9 @@ pub mod item {
     use dtnext_rules_core::item::{consumable, current_ap, grant, item_meta, pack_content, Resource};
     use dtnext_rules_core::tables::ITEM_TABLE;
 
-    pub use dtnext_rules_core::item::{grant_ap, item_type_name, pack_rewards};
+    pub use dtnext_rules_core::item::{
+        grant_ap, item_type_name, pack_rewards, wallet_currency, wallet_item_type,
+    };
     pub use dtnext_rules_core::reward::{GrantedItem, ITEM_TYPE_ENUM};
 
     #[derive(Debug, Clone, PartialEq, Eq)]

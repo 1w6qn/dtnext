@@ -167,6 +167,7 @@ fn claim(
     let result = give_rewards(state, package, now, activity, &mission.org_id, &rewards)?;
     let target = target(&mission.requirement);
     write_act13side_mission(state, id, MISSION_STATE_CLAIMED, MissionProgress { target, value: target })?;
+    state.record_rule("提交已完成的长期事务并领取奖励");
     Ok(result)
 }
 

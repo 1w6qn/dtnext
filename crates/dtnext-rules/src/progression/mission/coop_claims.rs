@@ -16,12 +16,12 @@ pub(super) mod interlock {
         }
         let (group, missions) = activity_missions(package, ID).or_internal("联锁竞赛缺少任务配置")?;
         refresh_mission_nodes(state, &missions)?;
-        for meta in requested_missions(ID, request, &group, &missions, DuplicateIds::Keep) {
+        for meta in requested_missions(ID, request, &group, &missions) {
             if !claimable_progress(state, package, meta) {
                 continue;
             }
             grant_mission_rewards(state, package, now, &meta.rewards, &mut out, ACTIVITY_MISSION_TYPE)?;
-            write_node(state, meta, MISSION_STATE_CLAIMED, 1, 1)?;
+            common::mark_progress_claimed(state, meta, MissionProgress { target: 1, value: 1 })?;
             out.changed = true;
         }
         complete_rewardless_activity_group(state, ID, &group)?;
@@ -72,7 +72,7 @@ pub(super) mod multiplay {
             ));
         }
         grant_mission_rewards(state, pkg, now, &meta.rewards, out, &meta.ty)?;
-        progress.write(state, meta, MISSION_STATE_CLAIMED)?;
+        common::mark_progress_claimed(state, meta, progress)?;
         out.changed = true;
         complete_rewardless_activity_group(state, ID, group)
     }

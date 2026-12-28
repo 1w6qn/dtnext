@@ -5,7 +5,7 @@ use dtnext_rules_core::item::{item_type_name, pack_rewards};
 use serde::{Deserialize, Serialize};
 use super::{
     activity_window, checkin_window, game_day_key, json_reward,
-    require_dyn_act_config, require_type, response_field,
+    require_dyn_act_config, require_type, response_field, SWITCH,
 };
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::random::next_u64;
@@ -225,6 +225,7 @@ pub(super) fn raffle(
         }
     }
     write_board(state, id, board)?;
+    state.record_rule("消耗翻牌次数并领取牌面奖励");
     let mut fields = response_field("rewards", &items);
     fields.insert("extraRaffle".into(), Value::from(u8::from(extra)));
     Ok(fields)
@@ -240,13 +241,9 @@ pub(super) fn grand(
     let config = require_dyn_act_config(package, id)?;
     let size = prizes(id, &config)?.len();
     let mut board = board(state, id, now, false, size)?;
-    match board.grand_status {
-        2 => {
-            write_board(state, id, board)?;
-            return Ok(response_field("rewards", &[]));
-        }
-        1 => {}
-        _ => return Err(RuleError::bad_request("翻开全部祈愿牌后才可领取大奖")),
+    if !SWITCH.check(Some(i64::from(board.grand_status)), "翻开全部祈愿牌后才可领取大奖")? {
+        write_board(state, id, board)?;
+        return Ok(response_field("rewards", &[]));
     }
     let reward = json_reward(package, &config["grandRewards"])?;
     let rewards = if reward.item_type == "ITEM_PACK" {
@@ -260,7 +257,8 @@ pub(super) fn grand(
         vec![reward]
     };
     let items = event.grant(state, &rewards, config.get("apSupplyOutOfDateDict"))?;
-    board.grand_status = 2;
+    board.grand_status = SWITCH.claimed as u8;
     write_board(state, id, board)?;
+    state.record_rule("翻开全部祈愿牌后领取大奖");
     Ok(response_field("rewards", &items))
 }

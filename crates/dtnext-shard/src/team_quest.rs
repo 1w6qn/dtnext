@@ -118,17 +118,12 @@ fn project(
 impl ShardWorker {
     pub(super) fn refresh_team_quest(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         let resources = self.resources.clone();
-        if !resources
-            .team_quest_contents
-            .values()
-            .any(|content| (content.start..=content.reward_end).contains(&now))
-        {
-            return Ok(());
-        }
-        self.commit_user_request_checked(uid, now, persist::OP_TEAM_QUEST, |player, _| {
-            refresh_player(&mut player.player, &resources, uid, now)?;
-            Ok(())
-        })
+        let active = resources.team_quest_contents.values()
+            .any(|content| (content.start..=content.reward_end).contains(&now));
+        self.request(uid, now, persist::OP_TEAM_QUEST).commit_refresh(
+            "team_quest::refresh_player", active.then_some(resources),
+            |player, resources| refresh_player(&mut player.player, &resources, uid, now),
+        )
     }
 
     pub(super) fn team_quest_command(
@@ -224,9 +219,11 @@ impl ShardWorker {
                 Ok(ShardReply::plain(bytes))
             };
         let reply = if claim {
-            self.commit_event_request(uid, now, persist::OP_TEAM_QUEST, apply)
+            self.request(uid, now, persist::OP_TEAM_QUEST).commit_events(apply)
         } else {
-            self.commit_user_partitions(uid, now, persist::OP_TEAM_QUEST, durability, apply)
+            self.request(uid, now, persist::OP_TEAM_QUEST)
+                .durability(durability)
+                .commit_action(apply)
         }?;
         if let (Some(index), Some(journal)) = (processed_invite, &resources.team_quest_journal) {
             if let Err(error) = journal.acknowledge_invite(id, uid, index) {

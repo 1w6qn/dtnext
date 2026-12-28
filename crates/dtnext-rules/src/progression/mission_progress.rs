@@ -128,7 +128,10 @@ use dtnext_rules_core::mission::{
 pub use battle::on_cost_ap;
 use dtnext_rules_core::mission::{BattleMissionCtx, ensure_group_marker};
 pub(crate) use battle::advance_battle;
-pub(crate) use claims::{claim_reward, confirm_group, confirm_standard, exchange_rewards, ClaimReward, PeriodClaim};
+pub(crate) use claims::{
+    claim_reward, confirm_group, confirm_standard, exchange_rewards, mark_group_claimed,
+    mark_progress_claimed, ClaimReward, PeriodClaim, MISSION_CLAIM_RULE,
+};
 pub use dtnext_rules_core::mission::on_diy_comfort;
 pub(crate) use evaluation::evaluate_value;
 pub use events::{on_set_assist_char_list, on_char_upgrade, on_evolve_char};

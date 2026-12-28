@@ -13,7 +13,7 @@ use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_read, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
-use crate::reward_claim::{DuplicateIds, Medals, Request, Requirement};
+use crate::reward_claim::{claimed_values, Medals, Request, Requirement};
 use crate::medal_progress::{record_battle_stats, BattleMedalStats};
 use crate::mission::{
     record_boss_rush_battle, refresh_boss_rush_missions, BossRushBattleMissionCtx,
@@ -473,13 +473,10 @@ pub fn claim(
     let season = active_season(state, package, id, now)?;
     let point = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
     let path = ["activity", TYPE, id, "milestone", "got"];
-    let got = match state.get(&path) {
-        Some(Value::Array(got)) => got,
-        _ => Vec::new(),
-    };
+    let got = claimed_values(state, &path);
     let rows = season.milestones().map(|(id, points, item)| (id, Requirement::Points(points), item));
     Request::one_or_all(milestone_id, point, now)
         .select(rows, "试炼之路奖励尚未达成")?
-        .prepare(&got, DuplicateIds::Skip, |_, item| Ok([RewardBundle::from_record(package, item)?]))?
+        .prepare(&got, |_, item| Ok([RewardBundle::from_record(package, item)?]))?
         .grant_recorded(state, package, now, &path, got, Medals::None)
 }

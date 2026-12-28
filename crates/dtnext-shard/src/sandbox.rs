@@ -8,20 +8,6 @@ use serde_json::Value;
 use super::{persist, ShardError, ShardReply, ShardResult, ShardWorker};
 
 impl ShardWorker {
-    pub(super) fn refresh_sandbox_v2(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let resources = self.resources.clone();
-        let Some(content) = resources.sandbox_v2.as_ref() else {
-            return Ok(());
-        };
-        self.commit_user_request_checked(uid, now, persist::OP_SANDBOX_V2, |player, package| {
-            if let Some(package) = package {
-                sandbox_v2::refresh(&mut player.player, package, content, uid, now)
-                    .map_err(super::anyhow_to_shard)?;
-            }
-            Ok(())
-        })
-    }
-
     pub(super) fn sandbox_v2_command(
         &mut self,
         uid: &str,
@@ -34,11 +20,8 @@ impl ShardWorker {
             if let (Some(topic), Some(content)) = (args["topicId"].as_str(), &resources.sandbox_v3)
             {
                 if content.contains(topic) {
-                    return self.commit_user_request_checked(
-                        uid,
-                        now,
-                        persist::OP_SANDBOX_V3,
-                        |player, _| {
+                    return self.request(uid, now, persist::OP_SANDBOX_V3)
+                        .commit_action(|player, _| {
                             let response = sandbox_v3::select_topic(
                                 &mut player.player,
                                 content,
@@ -47,8 +30,7 @@ impl ShardWorker {
                             )
                             .map_err(sandbox_error)?;
                             sandbox_response(response, player)
-                        },
-                    );
+                        });
                 }
             }
         }
@@ -72,21 +54,10 @@ impl ShardWorker {
             sandbox_response(response, player)
         };
         if matches!(action, Action::MonthBattleFinish | Action::GetChallengeReward) {
-            self.commit_event_request(uid, now, persist::OP_SANDBOX_V2, apply)
+            self.request(uid, now, persist::OP_SANDBOX_V2).commit_events(apply)
         } else {
-            self.commit_user_request_checked(uid, now, persist::OP_SANDBOX_V2, apply)
+            self.request(uid, now, persist::OP_SANDBOX_V2).commit_action(apply)
         }
-    }
-
-    pub(super) fn refresh_sandbox_v3(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let resources = self.resources.clone();
-        let Some(content) = resources.sandbox_v3.as_ref() else {
-            return Ok(());
-        };
-        self.commit_user_request_checked(uid, now, persist::OP_SANDBOX_V3, |player, _| {
-            sandbox_v3::refresh(&mut player.player, content).map_err(super::anyhow_to_shard)?;
-            Ok(())
-        })
     }
 
     pub(super) fn sandbox_v3_command(
@@ -101,7 +72,7 @@ impl ShardWorker {
             .sandbox_v3
             .as_ref()
             .ok_or_else(|| ShardError::unavailable("重启锚点内容不可用"))?;
-        self.commit_user_request_checked(uid, now, persist::OP_SANDBOX_V3, |player, package| {
+        self.request(uid, now, persist::OP_SANDBOX_V3).commit_action(|player, package| {
             let package = package.ok_or_else(|| ShardError::unavailable("重启锚点内容包不可用"))?;
             let response = sandbox_v3::apply(
                 &mut player.player,

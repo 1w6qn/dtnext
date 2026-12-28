@@ -2,7 +2,7 @@ use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
 use super::super::multiplay_battle::claimed_milestones;
 use crate::grant::grant_rewards_with_chars;
-use crate::reward_claim::{Batch, DuplicateIds};
+use crate::reward_claim::{append_claimed, Batch};
 use super::{FAMILY, Season, number};
 
 pub(super) fn rewards(value: &Value) -> RuleResult<Vec<RewardBundle>> {
@@ -47,12 +47,12 @@ pub(super) fn add_points(
     let old = state.get_i64_or_zero(&path);
     let point = old.saturating_add(points.max(0)).min(cap).max(old);
     let got_path = ["activity", FAMILY, id, "milestone", "got"];
-    let mut got = claimed_milestones(state, &got_path)?;
+    let got = claimed_milestones(state, &got_path)?;
     let entries = rows.into_iter().map(|row| {
         let id = row["Id"].as_str().filter(|id| !id.is_empty()).or_internal("促融共竞热度里程碑缺少编号")?;
         Ok((id, row))
     });
-    let batch = Batch::collect(entries, &got, DuplicateIds::Skip, |_, row| {
+    let batch = Batch::collect(entries, &got, |_, row| {
         if number(row, "NeedPointCnt") > point {
             return Ok(None);
         }
@@ -68,9 +68,8 @@ pub(super) fn add_points(
         return Err(RuleError::internal("促融共竞热度里程碑存在循环奖励"));
     }
     let granted = batch.issue(state, package, now)?;
-    got.extend(batch.ids);
     state.set_i64(&path, point)?;
-    state.set_value(&got_path, json!(got))?;
+    append_claimed(state, &got_path, got, batch.ids)?;
     Ok((point - old, granted.items))
 }
 

@@ -470,6 +470,9 @@ impl SeasonAward<'_> {
         let items = grant_confirmed_bundle(state, package, now, reward)?
             .or_internal("全息作战赛季奖励未能入库")?;
         let changed = progress::write(state, &self.path, json!(1))?;
+        if changed {
+            state.record_rule("全息作战赛季奖章达到领奖档位");
+        }
         Ok(RecalSeasonReward { items, claimed: true, changed })
     }
 }

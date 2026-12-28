@@ -157,6 +157,7 @@ struct HandlerDecl {
     domain: String,
     action: String,
     input: HandlerInput,
+    arguments: Option<String>,
     update: UpdateBinding,
 }
 
@@ -164,7 +165,6 @@ struct HandlerDecl {
 #[serde(default, deny_unknown_fields)]
 pub struct UpdateBinding {
     pub context: UpdateContext,
-    pub adapter: bool,
     pub receipt: bool,
     pub force_activity: Option<ForcedActivity>,
 }
@@ -190,13 +190,13 @@ pub enum UpdateContext {
 }
 
 impl UpdateContext {
-    pub fn constructor(self) -> &'static str {
+    pub fn argument(self) -> &'static str {
         match self {
-            Self::Plain => "new",
-            Self::Uid => "with_uid",
-            Self::Seed => "seeded",
-            Self::Battle => "battle",
-            Self::Training => "training",
+            Self::Plain => "",
+            Self::Uid => "uid",
+            Self::Seed => "seed",
+            Self::Battle => "battle_id",
+            Self::Training => "training_battle_id",
         }
     }
 }
@@ -490,6 +490,8 @@ pub enum CommandRead {
     Decode,
     DecodeOrDefault,
     OrDefault,
+    Required,
+    Parse,
     NonNull,
     NonZero,
     Into,
@@ -497,8 +499,16 @@ pub enum CommandRead {
     Skip,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum JsonShape {
+    Object,
+    Array,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 struct CheckDef {
+    shape: Option<JsonShape>,
     #[serde(default)]
     min: Option<i64>,
     #[serde(default)]
@@ -677,7 +687,6 @@ struct FieldRow {
     ty: FieldTy,
     required: bool,
     read: FieldRead,
-    command: CommandField,
     client: bool,
     check: Option<CheckDef>,
 }

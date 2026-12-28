@@ -128,7 +128,7 @@ pub fn get_reward(
     };
     state.try_update(|draft| {
         let outcome = grant_rewards_with_chars(draft, package, now, &rewards)?;
-        draft.set_value(&mark, json!({"ts": now, "count": 1}))?;
+        crate::reward_claim::mark(draft, &mark, json!({"ts": now, "count": 1}), "终极企鹅勋章达到领奖档位")?;
         Ok(MilestoneReward { reward: outcome.reward_items })
     })
 }

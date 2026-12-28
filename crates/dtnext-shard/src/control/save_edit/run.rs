@@ -8,7 +8,7 @@ impl SavePartition<'_> {
         edit: Edit,
         value_changed: bool,
         result: &mut Value,
-    ) -> Result<Option<(String, SaveWrite)>, EditError> {
+    ) -> Result<Option<(String, PlayerState)>, EditError> {
         let Self {
             uid,
             key,
@@ -66,6 +66,6 @@ impl SavePartition<'_> {
             result["runPreview"] = json!(RunPreview { at, result: proof });
             return Ok(None);
         }
-        Ok(Some((after, SaveWrite::Run(staged))))
+        Ok(Some((after, staged)))
     }
 }

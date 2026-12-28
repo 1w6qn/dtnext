@@ -19,7 +19,7 @@ impl ShardWorker {
         activity_id: &str,
         buffs: &[String],
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_VEC_BREAK, |player, package| {
+        self.request(uid, now, persist::OP_VEC_BREAK).commit_action(|player, package| {
             let package = package.ok_or_else(content_unavailable)?;
             vec_break::change_buff(&mut player.player, package, activity_id, now, buffs)?;
             Ok(player.delta_reply(response::vec_break_v2_change_buff_list_body))
@@ -35,7 +35,7 @@ impl ShardWorker {
         stage_id: &str,
         slots: &Value,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, operation(version), |player, package| {
+        self.request(uid, now, operation(version)).commit_action(|player, package| {
             let package = package.ok_or_else(content_unavailable)?;
             vec_break::set_defend(
                 &mut player.player,
@@ -64,7 +64,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let version = if v2.is_some() { Version::V2 } else { Version::Original };
         let battle_id = super::random_battle_id();
-        self.commit_user_request_checked(uid, now, operation(version), |player, package| {
+        self.request(uid, now, operation(version)).commit_action(|player, package| {
             let package = package.ok_or_else(content_unavailable)?;
             let Some((activity_id, mode)) = v2 else {
                 vec_break::start_original_battle(&mut player.player, package, now, stage_id, squad, assist, &battle_id)?;
@@ -96,7 +96,7 @@ impl ShardWorker {
             Some(_) => Version::V2,
             None => Version::Original,
         };
-        self.commit_user_request_checked(uid, now, operation(version), |player, package| {
+        self.request(uid, now, operation(version)).commit_action(|player, package| {
             let package = package.ok_or_else(content_unavailable)?;
             let outcome = vec_break::finish_battle(
                 &mut player.player,

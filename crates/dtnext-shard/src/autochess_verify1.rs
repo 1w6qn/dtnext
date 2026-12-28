@@ -6,18 +6,6 @@ use super::{
 };
 
 impl ShardWorker {
-    pub(super) fn refresh_autochess_verify1(
-        &mut self,
-        uid: &str,
-        now: i64,
-    ) -> Result<(), ShardError> {
-        self.refresh_open_activity(
-            uid, now, persist::OP_AUTOCHESS_VERIFY1,
-            autochess_verify1::reward_open,
-            autochess_verify1::refresh,
-        )
-    }
-
     pub(super) fn autochess_verify1_command(
         &mut self,
         uid: &str,
@@ -48,11 +36,8 @@ impl ShardWorker {
                 autochess_verify1::assist_candidate(&mut player.player, &package, uid, now, args)?;
             return ShardReply::json(&value);
         }
-        self.commit_event_request(
-            uid,
-            now,
-            persist::OP_AUTOCHESS_VERIFY1,
-            |player, package| {
+        self.request(uid, now, persist::OP_AUTOCHESS_VERIFY1)
+            .commit_events(|player, package| {
                 let package =
                     package.ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
                 let battle_id = if action == "battleStart" {
@@ -83,8 +68,7 @@ impl ShardWorker {
                     &[&["activity", autochess_verify1::FAMILY, autochess_verify1::ID]],
                     "无效的卫戍协议响应",
                 )
-            },
-        )
+            })
     }
 
     pub(super) fn autochess_verify1_claim(
@@ -93,9 +77,8 @@ impl ShardWorker {
         now: i64,
         milestone_id: Option<&str>,
     ) -> ShardResult {
-        self.commit_package_request(
-            uid, now, persist::OP_AUTOCHESS_VERIFY1, "卫戍协议内容包不可用",
-            |player, package| {
+        self.request(uid, now, persist::OP_AUTOCHESS_VERIFY1).commit_package(
+            "卫戍协议内容包不可用", |player, package| {
                 let claim = autochess_verify1::claim_milestones(&mut player.player, package, now, milestone_id)?;
                 player.milestone_body(milestone_id.is_none(), &claim.milestones, &claim.items, &claim.medals)
             },

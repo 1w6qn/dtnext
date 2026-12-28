@@ -2165,6 +2165,7 @@
         "fields": [
           {
             "name": "set",
+            "command": { "via": "decode", "name": "marks" },
             "wire": [
               "set",
               "chrIdDict"

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use super::{AutoChessData, season::state_path};
 use super::progression::{self, append_reward, claim_missions, season_missions, MissionFacts};
 pub use crate::reward_claim::Claim as LegacyMilestoneClaim;
-use crate::reward_claim::{DuplicateIds, Medals, Request, Requirement};
+use crate::reward_claim::{claimed_values, Medals, Request, Requirement};
 use crate::grant::grant_rewards_with_chars;
 
 const SHARED: &str = "autochessSeason";
@@ -450,7 +450,7 @@ pub fn claim_milestones(
     let rows = season["milestoneList"].as_array().or_internal("卫戍协议缺少历史功勋奖励")?;
     let point = state.get_i64_or_zero(&state_path(activity, &["milestone", "point"]));
     let got_path = state_path(activity, &["milestone", "got"]);
-    let got = state.get(&got_path).and_then(|value| value.as_array().cloned()).unwrap_or_default();
+    let got = claimed_values(state, &got_path);
     let request = Request::one_or_all(milestone_id, point, now);
     let mut reached = Vec::new();
     for row in rows {
@@ -463,7 +463,7 @@ pub fn claim_milestones(
         }
     }
     let batch = request.selection.reached(reached, "卫戍协议功勋奖励档位未开放或认证不足")?
-        .prepare(&got, DuplicateIds::Skip, |id, item| {
+        .prepare(&got, |id, item| {
             let reward = RewardBundle::deserialize(item).map_err(|err| {
                 RuleError::internal(format!("无效的卫戍协议历史功勋奖励 {id}: {err}"))
             })?;

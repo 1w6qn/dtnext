@@ -1,6 +1,5 @@
 mod act3d0;
 mod act42d0;
-mod act5d0;
 mod act_dp;
 
 pub use act42d0::Act42D0;
@@ -67,26 +66,26 @@ use crate::*;
 use dtnext_rules as rules;
 
 player_rules! { |now, player|
-    UserRecvLongTermCheckInReward(req: ReceiveLongTermCheckInRewardRequest) [event OP_LONG_TERM_CHECK_IN_REWARD]
+    UserRecvLongTermCheckInReward(req: ReceiveLongTermCheckInRewardRequest) [commit_events OP_LONG_TERM_CHECK_IN_REWARD]
         |package: "内容包未加载，无法处理累计签到领奖"| items = rules::long_term_check_in_reward(package, now, &req.group_id)
         log("player::progression", group_id = req.group_id, rewards = items.len(), "recvLongTermCheckInReward")
         => user_recv_long_term_check_in_reward_body[items];
-    ActivityChainLogInReward(req: GetChainLogInRewardRequest) [event OP_ACTIVITY_CHECKIN]
+    ActivityChainLogInReward(req: GetChainLogInRewardRequest) [commit_events OP_ACTIVITY_CHECKIN]
         |package: "内容包未加载，无法处理开服签到请求"| reward = rules::chain_login_reward(package, now, req.index)
         log("player::progression", index = req.index, claimed = reward.is_some(), "getChainLogInReward")
         => activity_get_chain_log_in_reward_body[reward];
-    ActivityChainLogInFinalRewards(_req: GetChainLogInFinalRewardsRequest) [event OP_ACTIVITY_CHECKIN]
+    ActivityChainLogInFinalRewards(_req: GetChainLogInFinalRewardsRequest) [commit_events OP_ACTIVITY_CHECKIN]
         |package: "内容包未加载，无法处理开服签到请求"| rewards = rules::chain_login_final_rewards(package, now)
         log("player::progression", items = rewards.len(), "getChainLogInFinalRewards")
         => activity_get_chain_log_in_final_rewards_body[rewards];
-    ActivityOpenServerCheckInReward(req: GetOpenServerCheckInRewardRequest) [event OP_ACTIVITY_CHECKIN]
+    ActivityOpenServerCheckInReward(req: GetOpenServerCheckInRewardRequest) [commit_events OP_ACTIVITY_CHECKIN]
         |package: "内容包未加载，无法处理开服签到请求"| reward = rules::open_server_checkin_reward(package, now, req.index)
         log("player::progression", index = req.index, claimed = reward.is_some(), "getOpenServerCheckInReward")
         => activity_get_open_server_check_in_reward_body[reward];
-    InviteSwitchAccept { invite_type: String, invite_id: String, operate: i64 } [user OP_INVITE_SWITCH_ACCEPT]
+    InviteSwitchAccept { invite_type: String, invite_id: String, operate: i64 } [commit_action OP_INVITE_SWITCH_ACCEPT]
         |_| changed = rules::switch_invite_accept(&invite_type, &invite_id, operate)
         log(worker, invite_type, invite_id, operate, changed, "switchInviteAccept") => invite_switch_accept_body(0);
-    PerformanceStoryStart(req: PerformanceStoryRequest) [user OP_PERFORMANCE_STORY_START]
+    PerformanceStoryStart(req: PerformanceStoryRequest) [commit_action OP_PERFORMANCE_STORY_START]
         |package| changed = rules::start_story(package, &req.story_id)
         log(worker, story_id = req.story_id, changed, "startPerformanceStory") => performance_story_start_story_body;
 }
@@ -99,7 +98,7 @@ player_operation! { |uid, now|
 
 player_operation! { |uid, now|
     CheckIn {} [Ordinary] =>
-        commit_event_request(persist::OP_CHECK_IN, |player, package|
+        request(persist::OP_CHECK_IN).commit_events(|player, package|
             player.check_in_response(now, package));
     Act5D1 { action: Act5D1Action } [Skip] => act5d1(action);
 }
@@ -153,7 +152,7 @@ impl ShardWorker {
         ) -> Result<rules::backflow::GrantOutcome, rules::RuleError>,
         response_body: fn(i64, &[u8], &[u8]) -> Vec<u8>,
     ) -> ShardResult {
-        self.commit_event_request(uid, now, persist::OP_BACKFLOW, |worker, package| {
+        self.request(uid, now, persist::OP_BACKFLOW).commit_events(|worker, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
             let out = apply(&mut worker.player, package)?;
             let result = i64::from(out.reward_items.is_empty());
@@ -169,11 +168,8 @@ impl ShardWorker {
         trap_domain_id: Option<&str>,
         trap_squad: Option<&[String]>,
     ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid,
-            now,
-            persist::OP_TEMPLATE_TRAP_SET_SQUAD,
-            |player, package| {
+        self.request(uid, now, persist::OP_TEMPLATE_TRAP_SET_SQUAD)
+            .commit_action(|player, package| {
                 let outcome = rules::template_trap::submit_trap_squad(
                     &mut player.player,
                     package,
@@ -203,7 +199,6 @@ impl ShardWorker {
                     "setTrapSquad"
                 );
                 Ok(ShardReply::plain(response))
-            },
-        )
+            })
     }
 }

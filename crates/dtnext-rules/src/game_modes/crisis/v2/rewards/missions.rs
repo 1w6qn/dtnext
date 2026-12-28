@@ -1,5 +1,4 @@
-use std::collections::BTreeSet;
-
+use crate::reward_claim::unique;
 use dtnext_rules_core::prelude::*;
 
 use super::super::{
@@ -75,17 +74,12 @@ impl<'a> MissionMap<'a> {
         };
         let mut path = Vec::with_capacity(record.len() + 3);
         path.extend_from_slice(record);
-        let mut seen = BTreeSet::new();
         let mut claimed = None;
-        for mission in missions {
-            let id = json_str(mission, "id");
-            let Some(kind) = MissionKind::parse(mission) else {
-                continue;
-            };
-            if id.is_empty()
-                || (self.kind == MapKind::Temporary && kind != MissionKind::Challenge)
-                || !seen.insert((kind, id))
-            {
+        let requested = missions.iter().filter_map(|mission| {
+            Some((MissionKind::parse(mission)?, json_str(mission, "id")))
+        });
+        for (kind, id) in unique(requested) {
+            if id.is_empty() || (self.kind == MapKind::Temporary && kind != MissionKind::Challenge) {
                 continue;
             }
             let (definition_key, state_key) = kind.keys();

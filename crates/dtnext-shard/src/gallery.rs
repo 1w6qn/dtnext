@@ -82,15 +82,9 @@ impl ShardWorker {
         now: i64,
         apply: impl FnOnce(&mut PlayerState, Option<&Package>) -> Result<Value, ShardError>,
     ) -> ShardResult {
-        self.commit_logged_object(
-            uid,
-            now,
-            persist::OP_GALLERY_COMMIT,
-            "形艺特辑写入需要持久化日志",
-            "invalid gallery result",
-            &[],
-            apply,
-        )
+        self.request(uid, now, persist::OP_GALLERY_COMMIT)
+            .require_store("形艺特辑写入需要持久化日志")
+            .commit_object("invalid gallery result", &[], apply)
     }
 
     pub(super) fn gallery_thumbnail(

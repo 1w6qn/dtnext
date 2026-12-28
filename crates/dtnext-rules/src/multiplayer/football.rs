@@ -12,7 +12,7 @@ use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::{unlock_activity_stages, COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_read, ext_remove, ext_write};
-use crate::reward_claim::{self, DuplicateIds, Medals, Selection};
+use crate::reward_claim::{self, Medals, Selection};
 use crate::BattleMedalStats;
 
 pub use content::is_activity;
@@ -403,7 +403,7 @@ pub fn claim(
         }
     }
     let claim = selection.ordered(available, "阵地足球奖杯档位未开放或积分不足")?
-        .prepare(&got, DuplicateIds::Skip, |_, item| Ok([RewardBundle::from_record(package, item)?]))?
+        .prepare(&got, |_, item| Ok([RewardBundle::from_record(package, item)?]))?
         .grant(state, package, now)?;
     if !claim.milestones.is_empty() {
         initialize(state, &cup)?;

@@ -25,17 +25,19 @@ macro_rules! bind_update {
     (@project $out:ident, $delta:ident, $field:ident: Bool) => { $out.$field };
     ($domain:ident, $action:ident, $command:ident, $request:ident, $fields:tt,
      $encoder:ident, { $($field:ident: $kind:ident),* },
-     [$constructor:ident $mapping:ident ($($receipt:tt)?)
+     [($($argument:ident)?) ($($receipt:tt)?)
         $(force $activity:literal $unchanged:literal $($leaf:literal)?)?]) => {
         pub(crate) async fn $action(
             ctx: crate::server::PostContext<'_>,
             _req: dtnext_contract::request::$request,
         ) -> crate::bindings::PlayerResponse {
-            let command = $crate::bindings::bind_update!(@$mapping _req, $domain, $action, $command, $fields);
-            let update = dtnext_shard::PlayerUpdate::$constructor(
-                POLICY,
+            let command = $crate::bindings::mapped_command!(_req, rules::$command, $fields);
+            let update = POLICY.update(
                 concat!(stringify!($domain), "::", stringify!($action)),
-                rules::$action,
+                |player, inputs, command| {
+                    let package = POLICY.package(&inputs)?;
+                    Ok(rules::$action(player, package, inputs.now, command $(, inputs.$argument())?)?)
+                },
                 |outcome, delta| {
                     let _out = outcome $($receipt)?;
                     Ok(dtnext_contract::response::$encoder(
@@ -49,29 +51,16 @@ macro_rules! bind_update {
             ctx.player().execute(update.bind(command)).await
         }
     };
-    (@mapped $req:ident, $domain:ident, $action:ident, $command:ident, $fields:tt) => {
-        crate::bindings::mapped_command!($req, rules::$command, $fields)
-    };
-    (@adapter $req:ident, $domain:ident, $action:ident, $command:ident, $fields:tt) => {
-        match crate::server::activities::$domain::$action($req) {
-            Some(command) => command,
-            None => return crate::server::bad_request(),
-        }
-    };
 }
 pub(crate) use bind_update;
 
 macro_rules! bind_domains {
-    ($($domain:ident: $op:ident = $number:tt, $missing:literal $(except [$($skip:ident),*])?;)+) => {
+    ($($domain:ident: $op:ident = $number:tt, $missing:literal;)+) => {
         $(pub(crate) mod $domain {
             use dtnext_rules::$domain as rules;
             use dtnext_shard::update_policies::$op as POLICY;
 
             macro_rules! emit {
-                $($(
-                    ($skip, manual) => { pub(crate) use crate::server::activities::$domain::$skip; };
-                    ($skip, $cmd:ident, $req:ident, $input:tt, $enc:ident, $out:tt, $policy:tt) => { emit!($skip, manual); };
-                )*)?
                 ($action:ident, $cmd:ident, $req:ident, $input:tt, $enc:ident, $out:tt, $policy:tt) => {
                     bind_update!($domain, $action, $cmd, $req, $input, $enc, $out, $policy);
                 };

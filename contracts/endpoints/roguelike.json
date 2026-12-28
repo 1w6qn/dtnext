@@ -686,6 +686,7 @@
       "fields": [
         {
           "name": "select",
+          "command": { "name": "buy" },
           "wire": [
             "select"
           ],
@@ -695,6 +696,7 @@
         },
         {
           "name": "leave",
+          "command": { "via": "non-zero" },
           "wire": [
             "leave"
           ],
@@ -3234,6 +3236,7 @@
       "fields": [
         {
           "name": "to",
+          "command": { "via": "try-into" },
           "wire": [
             "to"
           ],
@@ -3242,6 +3245,7 @@
         },
         {
           "name": "stage_id",
+          "command": { "via": "required" },
           "wire": [
             "stageId"
           ],
@@ -3259,7 +3263,7 @@
       ]
     },
     "handler": "act12d6::battle_start",
-    "update": { "context": "battle", "adapter": true },
+    "update": { "context": "battle" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3524,6 +3528,7 @@
       "fields": [
         {
           "name": "to",
+          "command": { "via": "try-into" },
           "wire": [
             "to"
           ],
@@ -3533,7 +3538,6 @@
       ]
     },
     "handler": "act12d6::move_to",
-    "update": { "adapter": true },
     "auth": true,
     "response_layout": {
       "fields": [

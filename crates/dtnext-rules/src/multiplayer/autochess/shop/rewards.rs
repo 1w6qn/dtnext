@@ -1,4 +1,5 @@
 use super::*;
+use crate::reward_claim::Batch;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 
 impl Ledger {
@@ -16,37 +17,32 @@ impl Ledger {
             .or_internal("卫戍商店累计消费奖励目录缺失")?;
 
         let used = self.spent();
-        let received = self.received();
         let mut available = Vec::new();
         for (id, prize) in prizes {
             let required = nonnegative_integer(prize, "costTotal")?;
-            if used < required
-                || received
-                    .iter()
-                    .any(|value| value.as_str() == Some(id.as_str()))
-            {
-                continue;
+            if used >= required {
+                available.push((required, id.as_str(), prize));
             }
+        }
+        available.sort_by_key(|(required, id, _)| (*required, *id));
+        let rows = available.into_iter().map(|(_, id, prize)| Ok((id, prize)));
+        let batch = Batch::collect(rows, self.received(), |_, prize| {
             let reward = RewardBundle::new(
                 required_string(prize, "itemId")?,
                 positive_integer(prize, "count")?,
                 enum_name(package, prize.get("itemType"), ITEM_TYPE_ENUM)?,
             );
-            available.push((required, id, reward));
-        }
-        available.sort_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
-        if available.is_empty() {
+            Ok(Some([reward]))
+        })?;
+        if batch.ids.is_empty() {
             return Ok(json!({"itemList": [], "pushMessage": []}));
         }
 
-        let (ids, rewards): (Vec<_>, Vec<_>) = available
-            .into_iter()
-            .map(|(_, id, reward)| (id.as_str(), reward))
-            .unzip();
         state.try_update(|next| {
-            let items = grant_rewards(next, package, data, now, &rewards)?;
-            self.record_claims(ids.into_iter());
+            let items = grant_rewards(next, package, data, now, &batch.rewards)?;
+            self.record_claims(batch.ids);
             self.save(next, catalog)?;
+            next.record_rule("卫戍商店累计消费达到领奖档位");
             Ok(json!({"itemList": items, "pushMessage": []}))
         })
     }

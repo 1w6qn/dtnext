@@ -141,11 +141,8 @@ impl ShardWorker {
         if slots == previous["slots"] {
             return Ok(json!({ "squadId": squad_id, "slots": slots, "changed": false }));
         }
-        let saved = self.commit_user_request_checked(
-            uid,
-            now,
-            persist::OP_SQUAD_FORMATION,
-            |staged, package| {
+        let saved = self.request(uid, now, persist::OP_SQUAD_FORMATION)
+            .commit_action(|staged, package| {
                 dtnext_rules::squad_formation(&mut staged.player, package, squad_id, &slots)?;
                 if let Some(id) = operation {
                     use dtnext_rules::journey_receipts::{record, Receipt};
@@ -158,8 +155,7 @@ impl ShardWorker {
                     .player
                     .get(&["troop", "squads", key.as_str(), "slots"])
                     .unwrap_or(Value::Null))
-            },
-        )
+            })
         .map_err(|err| {
             if err.status == 400 {
                 EditError::Invalid

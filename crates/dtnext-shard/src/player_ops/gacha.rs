@@ -27,7 +27,7 @@ player_operation! {
 player_operation! { |worker, uid, now|
     GachaChoosePoolUp { pool_id: String, choose_char: serde_json::Value } [Ordinary] => {
         let gacha = worker.resources.gacha.clone();
-        worker.commit_user_request_checked(uid, now, OP_GACHA_CHOOSE_POOL_UP, |staged, package| {
+        worker.request(uid, now, OP_GACHA_CHOOSE_POOL_UP).commit_action(|staged, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
             let applied = dtnext_rules::choose_pool_up(
                 gacha.as_deref(), package, &mut staged.player, &pool_id, &choose_char, now,
@@ -41,7 +41,7 @@ player_operation! { |worker, uid, now|
     GachaFreeChar { pool_id: String } [Ordinary] => {
         worker.require_purchase_allowed(uid, &pool_id, true)?;
         let gacha = worker.resources.gacha.clone();
-        worker.commit_event_request(uid, now, OP_GACHA_FREE_CHAR, |staged, package| {
+        worker.request(uid, now, OP_GACHA_FREE_CHAR).commit_events(|staged, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
             let outcome = dtnext_rules::gacha::claim_free_char_v4(
                 &mut staged.player, package, gacha.as_deref(), now, &pool_id,

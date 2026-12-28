@@ -189,7 +189,7 @@ pub fn get_milestone_reward(
     let item = grant_rewards_with_chars(state, package, now, &rewards)?
         .reward_items
         .into_iter().next().or_internal("火蓝之心里程碑奖励未入账")?;
-    state.set_i64(&mark, 1)?;
+    crate::reward_claim::mark(state, &mark, 1, "汐斯塔的黑曜石达到领奖档位")?;
     Ok(MilestoneReward { item })
 }
 

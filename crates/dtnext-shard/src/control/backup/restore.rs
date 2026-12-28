@@ -111,18 +111,12 @@ impl PlayerBackups<'_> {
     ) -> BackupResult {
         let uid = self.uid;
         let request_id = self.request_id;
-        let _replacement = worker.resources.begin_save_replace(uid).map_err(Conflict)?;
+        let resources = worker.resources.clone();
+        let _replacement = resources.begin_save_replace(uid).map_err(Conflict)?;
         if self.entries.len() >= MAX_BACKUPS {
             return Err(Conflict("需要一个空备份位来保留恢复前的存档"));
         }
-        let mut candidate = PlayerState::from_save_shared(raw.into()).map_err(storage)?;
-        let player = worker
-            .players
-            .get_mut(uid)
-            .expect("restore source is resident");
-        candidate
-            .prepare_replacement_delta(&player.player)
-            .map_err(storage)?;
+        let candidate = PlayerState::from_save_shared(raw.into()).map_err(storage)?;
         let rescue_id: String = {
             let bytes = rand::random::<[u8; 16]>();
             bytes
@@ -135,21 +129,13 @@ impl PlayerBackups<'_> {
         }
         self.prepend(&rescue_id, "恢复前自动备份", &live, true);
         let snapshot_key = self.snapshot_key(&rescue_id);
-        let name = dtnext_rules::social_profile::nickname(&mut candidate);
-        let candidate = crate::commit::Committed::replace(
-            worker.store.as_mut().ok_or(BackupError::Storage)?,
-            uid,
-            crate::commit::PlayerWrite::joint(self.now, crate::persist::OP_RESTORE_BACKUP)
-                .with_rows([
-                    (self.index_key, encode(&self.entries)?),
-                    (snapshot_key, live),
-                ], "恢复备份需要分片持久化"),
-            candidate,
-            true,
-        ).map_err(storage)?;
-        worker.social_directory.observe_name(worker.shard_id, uid, name);
-        player.publish_state(candidate);
-        player.clear_derived_caches();
+        worker.request(uid, self.now, crate::persist::OP_RESTORE_BACKUP)
+            .with_rows([
+                (self.index_key, encode(&self.entries)?),
+                (snapshot_key, live),
+            ], "恢复备份需要分片持久化")
+            .commit_snapshot(crate::commit::Snapshot::Replace(candidate))
+            .map_err(storage)?;
         tracing::info!(
             uid,
             backup_id = id,

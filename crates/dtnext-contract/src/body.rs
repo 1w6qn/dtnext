@@ -229,6 +229,18 @@ impl Body {
     }
 }
 
+pub fn require_json_shape(
+    field: &'static str,
+    value: Value,
+    matches: fn(&Value) -> bool,
+) -> Result<Value, BodyError> {
+    if value.is_null() || matches(&value) {
+        Ok(value)
+    } else {
+        Err(BodyError::FieldType(field))
+    }
+}
+
 pub fn require_i64_in(
     field: &'static str,
     value: i64,

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::{StandardBattleStage, stage_conditions_satisfied};
 use crate::activities::shared::stages::{self, resolve_stage_at};
 use crate::activities::shared::battle::{BattleSlot, Report};
-use crate::reward_claim::{DuplicateIds, Medals, Selection};
+use crate::reward_claim::{claimed_values, Medals, Selection};
 use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
@@ -431,8 +431,8 @@ pub fn claim(
     }
     let reached = selection.ordered(available, "逐影之礼奖励尚未达成")?;
     let path = ["activity", TYPE, id, "milestone", "got"];
-    let got = state.get(&path).and_then(|value| value.as_array().cloned()).unwrap_or_default();
-    reached.prepare(&got, DuplicateIds::Skip, |_, reward| {
+    let got = claimed_values(state, &path);
+    reached.prepare(&got, |_, reward| {
         let reward = reward.or_internal("逐影之礼缺少奖励配置")?;
         let bundle = RewardBundle::from_record(package, reward)?;
         RuleError::internal_if(bundle.id.is_empty() || bundle.count <= 0, "逐影之礼奖励配置无效")?;

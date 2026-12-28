@@ -13,7 +13,7 @@ impl ShardWorker {
         activity_id: &str,
         command: BossRushCommand,
     ) -> ShardResult {
-        self.commit_package_request(uid, now, persist::OP_BOSS_RUSH, "引航者试炼内容包不可用", |player, package| {
+        self.request(uid, now, persist::OP_BOSS_RUSH).commit_package("引航者试炼内容包不可用", |player, package| {
             let state = &mut player.player;
             let bytes = match command {
                 BossRushCommand::Start {

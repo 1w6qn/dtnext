@@ -38,7 +38,7 @@ pub(super) fn confirm_mission(
         return Ok(());
     }
     grant_mission_rewards(state, pkg, now, &meta.rewards, out, ACTIVITY_MISSION_TYPE)?;
-    write_node(state, meta, MISSION_STATE_CLAIMED, target, value)?;
+    common::mark_progress_claimed(state, meta, MissionProgress { target, value })?;
     complete_rewardless_activity_group(state, &edition.id, &edition.group)?;
     out.changed = true;
     Ok(())
@@ -54,7 +54,7 @@ pub(super) fn confirm(
     let mut out = MissionOutcome::default();
     let editions = editions(pkg);
     let edition = some_or!(editions.iter().find(|edition| edition.id == activity_id), return Ok(out));
-    for meta in requested_missions(activity_id, claim, &edition.group, &edition.missions, DuplicateIds::Keep) {
+    for meta in requested_missions(activity_id, claim, &edition.group, &edition.missions) {
         confirm_mission(state, pkg, now, edition, meta, &mut out)?;
     }
     Ok(out)
@@ -140,6 +140,6 @@ fn take_milestone(
         rewards,
         Some(&edition.expiries),
     )?;
-    state.set_value(&history, json!({"ts": now.to_string()}))?;
+    crate::reward_claim::mark(state, &history, json!({"ts": now.to_string()}), "收集活动积分达到领奖档位")?;
     Ok(items)
 }

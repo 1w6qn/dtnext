@@ -17,7 +17,7 @@ impl ShardWorker {
         let Some(left) = rooms.team_departure(uid, id, now)? else {
             return Ok(None);
         };
-        self.commit_user_request_checked(uid, now, persist::OP_AUTOCHESS, |player, _| {
+        self.request(uid, now, persist::OP_AUTOCHESS).commit_action(|player, _| {
             autochess::season::clear_departed_team(&mut player.player, id)?;
             Ok(())
         })?;

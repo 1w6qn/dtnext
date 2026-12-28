@@ -32,9 +32,20 @@ const IN_BATTLE: &str = "BATTLE_WAIT_END";
 const ENDED: &str = "GAME_END";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-struct Position {
+pub struct Position {
     x: i64,
     y: i64,
+}
+
+impl TryFrom<Value> for Position {
+    type Error = ();
+
+    fn try_from(value: Value) -> Result<Self, Self::Error> {
+        Ok(Self {
+            x: value["x"].as_i64().ok_or(())?,
+            y: value["y"].as_i64().ok_or(())?,
+        })
+    }
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -474,8 +485,7 @@ pub fn choose_initial_recruit(
 }
 
 pub struct MoveTo {
-    pub x: i64,
-    pub y: i64,
+    pub to: Position,
 }
 
 pub fn move_to(
@@ -485,7 +495,7 @@ pub fn move_to(
     command: MoveTo,
 ) -> RuleResult<Updated> {
     with_run(player, package, now, ID, |run, _, _| {
-        dungeon::move_to(run, Position { x: command.x, y: command.y })
+        dungeon::move_to(run, command.to)
     })
 }
 
@@ -592,8 +602,7 @@ pub fn upgrade_char(
 }
 
 pub struct BattleStart {
-    pub x: i64,
-    pub y: i64,
+    pub to: Position,
     pub stage_id: String,
     pub squad: Value,
 }
@@ -616,7 +625,7 @@ pub fn battle_start(
         battle::start(
             run,
             package,
-            Position { x: command.x, y: command.y },
+            command.to,
             &command.stage_id,
             &command.squad,
             &nonce,

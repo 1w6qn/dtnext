@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use super::*;
-use crate::reward_claim::{slots::collect_levels, DuplicateIds, Selection};
+use crate::reward_claim::{slots::collect_levels, Selection};
 
 const CYCLE_RECORDS: &str = "cycleRecords";
 
@@ -533,7 +533,8 @@ pub fn season_mission_award(
 fn claim_missions(info: &SeasonInfo, season: &mut Value, mission_ids: &[String]) -> RuleResult<Vec<GrantedItem>> {
     let mut granted = Vec::new();
     let selection = if mission_ids.is_empty() { Selection::All } else { Selection::List(mission_ids) };
-    for (id, def) in selection.in_request_order(&info.missions, |(id, _)| id.as_str(), DuplicateIds::Keep) {
+    let missions = info.missions.iter().map(|(id, def)| (id.as_str(), def));
+    for (id, def) in selection.in_request_order(missions) {
         let entry = &mut season["missions"][id];
         if at_bool(entry, "hasRecv") || at_i64(entry, "value") < at_i64(entry, "target") {
             continue;

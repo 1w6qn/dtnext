@@ -124,7 +124,7 @@ impl ShardWorker {
         args: &Value,
         transport: Transport,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ARKHUB, |player, package| {
+        self.request(uid, now, persist::OP_ARKHUB).commit_action(|player, package| {
             let value = arkhub::execute(&mut player.player, package, now, action, args)?;
             match transport {
                 // 网关自行投影结果，保留玩家尚未投递的 HTTP 增量。

@@ -53,6 +53,30 @@ pub(super) mod claims {
         ExchangeTiers,
     }
 
+    pub(crate) const MISSION_CLAIM_RULE: &str = "确认并领取已完成的任务";
+
+    pub(crate) fn mark_progress_claimed(
+        state: &mut PlayerState,
+        meta: &MissionDef,
+        progress: MissionProgress,
+    ) -> RuleResult {
+        if progress.write(state, meta, MISSION_STATE_CLAIMED)? {
+            state.record_rule(MISSION_CLAIM_RULE);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn mark_group_claimed(
+        state: &mut PlayerState,
+        path: &[&str],
+        out: &mut MissionOutcome,
+    ) -> RuleResult {
+        crate::reward_claim::mark(state, path, 1, "组内全部任务已领取，领取任务组奖励")?;
+        out.group_rewards = out.reward_items.clone();
+        out.changed = true;
+        Ok(())
+    }
+
     pub(crate) fn confirm_standard(
         state: &mut PlayerState,
         pkg: &Package,
@@ -63,7 +87,7 @@ pub(super) mod claims {
         period_claim: PeriodClaim,
         rules: &MissionRules,
     ) -> RuleResult {
-        progress.write(state, &meta, MISSION_STATE_CLAIMED)?;
+        mark_progress_claimed(state, &meta, progress)?;
         out.changed = true;
         let mut rewards: Vec<RewardBundle> = Vec::new();
         match meta.ty.as_str() {
@@ -130,12 +154,10 @@ pub(super) mod claims {
             return Ok(out);
         }
         (rules.grant)(state, pkg, now, &group.rewards, &mut out, &group.ty)?;
-        out.group_rewards = out.reward_items.clone();
-        state.set_i64(&["mission", "missionGroups", group_id], 1)?;
+        mark_group_claimed(state, &["mission", "missionGroups", group_id], &mut out)?;
         seed_following_guide_groups(state, pkg, group_id)?;
         sync_sub_missions(state, pkg)?;
         unlock_ready_missions(state, pkg, rules)?;
-        out.changed = true;
         Ok(out)
     }
 
@@ -162,7 +184,7 @@ pub(super) mod claims {
         }
         let remaining = points - reward.cost;
         state.set_i64(&balance, remaining)?;
-        state.set_i64(&claimed, 1)?;
+        crate::reward_claim::mark(state, &claimed, 1, "消耗周期任务积分兑换档位奖励")?;
         Ok(TierClaim::Claimed(remaining))
     }
 

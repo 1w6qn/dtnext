@@ -110,6 +110,9 @@ pub(super) fn contract(
 }
 
 fn field_type(field: &Value, via: CommandRead) -> Result<String> {
+    if via == CommandRead::Parse {
+        return Ok("i64".into());
+    }
     if via == CommandRead::NonZero {
         return Ok("bool".into());
     }
@@ -118,7 +121,7 @@ fn field_type(field: &Value, via: CommandRead) -> Result<String> {
     }
     let ty = match field["ty"].as_str().context("缺少请求字段类型")? {
         "string" | "string-or-integer" | "string-or-number" => "String",
-        "string-or-null" if via == CommandRead::OrDefault => "String",
+        "string-or-null" if matches!(via, CommandRead::OrDefault | CommandRead::Required) => "String",
         "string-or-null" => return Ok("Option<String>".into()),
         "i64" => "i64",
         "bool" => "bool",
@@ -129,7 +132,7 @@ fn field_type(field: &Value, via: CommandRead) -> Result<String> {
         "json" => return Ok("serde_json::Value".into()),
         other => bail!("不支持的请求字段类型 {other}"),
     };
-    Ok(if field["required"] == true || via == CommandRead::OrDefault {
+    Ok(if field["required"] == true || matches!(via, CommandRead::OrDefault | CommandRead::Required) {
         ty.to_owned()
     } else {
         format!("Option<{ty}>")
@@ -166,9 +169,6 @@ pub(super) fn render(
         .map(serde_json::from_value)
         .transpose()?
         .unwrap_or_default();
-    if update.adapter {
-        println!("{domain}::{action} 通过专用适配器拆解请求，命令骨架按原请求字段列出，合入前请按适配器核对。");
-    }
     let context = match update.context {
         UpdateContext::Plain => "",
         UpdateContext::Uid => "\n    _uid: &str,",

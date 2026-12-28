@@ -16,14 +16,9 @@ impl ShardWorker {
         } else {
             &[]
         };
-        self.commit_logged_object(
-            uid,
-            now,
-            persist::OP_APRIL_FOOL_COMMIT,
-            "愚人节活动写入需要持久化日志",
-            "无效的活动响应",
-            forced,
-            |player, package| {
+        self.request(uid, now, persist::OP_APRIL_FOOL_COMMIT)
+            .require_store("愚人节活动写入需要持久化日志")
+            .commit_object("无效的活动响应", forced, |player, package| {
                 // 序号随本次开战一同落 WAL，冻结时钟和进程重启均不会复用已接受的战斗号。
                 let sequence = player
                     .get_i64(&["dnExt", "aprilFool", "sequence"])
@@ -50,7 +45,6 @@ impl ShardWorker {
                     }
                 }
                 Ok(result)
-            },
-        )
+            })
     }
 }

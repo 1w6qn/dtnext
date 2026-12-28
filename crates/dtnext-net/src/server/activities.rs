@@ -1,11 +1,5 @@
-pub(crate) mod act3d0;
-pub(crate) mod act12d6;
-pub(crate) mod act42d0;
-pub(super) mod missions;
-pub(crate) mod act13side;
-pub(crate) mod act20side;
-pub(crate) mod act24side;
+pub(super) mod activity_battle;
 pub(super) mod arcade;
+pub(super) mod exhibition;
 pub(super) mod halfidle;
-pub(super) mod act_dp;
-pub(crate) mod arkodc;
+pub(super) mod missions;

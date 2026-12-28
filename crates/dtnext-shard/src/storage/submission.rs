@@ -44,10 +44,6 @@ impl ShardStore {
         let prepared = Submission::prepare(self, uid, write, state, aux)?;
         Ok(Some(prepared.append()?.publish()))
     }
-
-    pub(crate) fn commit_aux_only(&mut self, uid: &str, write: PlayerWrite) -> Result<()> {
-        self.submit(uid, write, PendingState::Auxiliary).map(drop)
-    }
 }
 
 impl<'a> Submission<'a, Prepared> {

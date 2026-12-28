@@ -26,6 +26,7 @@
           },
           {
             "name": "battle_data",
+            "command": { "via": "skip" },
             "wire": [
               "battleData"
             ],
@@ -35,6 +36,7 @@
           },
           {
             "name": "complete_time",
+            "command": { "via": "skip" },
             "wire": [
               "completeTime"
             ],
@@ -44,6 +46,7 @@
           },
           {
             "name": "is_cheat",
+            "command": { "via": "skip" },
             "wire": [
               "isCheat"
             ],
@@ -201,6 +204,7 @@
           },
           {
             "name": "use_practice_ticket",
+            "command": { "via": "or-default" },
             "wire": [
               "usePracticeTicket"
             ],
@@ -219,6 +223,7 @@
           },
           {
             "name": "assist_friend",
+            "command": { "via": "skip" },
             "wire": [
               "assistFriend"
             ],
@@ -228,6 +233,7 @@
           },
           {
             "name": "is_replay",
+            "command": { "via": "or-default" },
             "wire": [
               "isReplay"
             ],
@@ -826,6 +832,7 @@
           },
           {
             "name": "battle_data",
+            "command": { "via": "non-null" },
             "wire": [
               "battleData"
             ],
@@ -835,6 +842,7 @@
           },
           {
             "name": "complete_time",
+            "command": { "via": "skip" },
             "wire": [
               "completeTime"
             ],
@@ -844,6 +852,7 @@
           },
           {
             "name": "is_cheat",
+            "command": { "via": "skip" },
             "wire": [
               "isCheat"
             ],
@@ -1144,6 +1153,7 @@
         "fields": [
           {
             "name": "squad_id",
+            "command": { "via": "parse" },
             "wire": [
               "squadId"
             ],
@@ -1626,6 +1636,7 @@
         "fields": [
           {
             "name": "squad_id",
+            "command": { "via": "parse" },
             "wire": [
               "squadId"
             ],
@@ -1644,6 +1655,7 @@
           },
           {
             "name": "change_skill",
+            "command": { "via": "skip" },
             "wire": [
               "changeSkill"
             ],
@@ -2676,6 +2688,7 @@
           },
           {
             "name": "assist_friend",
+            "command": { "via": "skip" },
             "wire": [
               "assistFriend"
             ],

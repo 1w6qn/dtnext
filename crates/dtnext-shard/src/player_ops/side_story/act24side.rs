@@ -1,13 +1,4 @@
 use super::Act24SideCommand;
-use dtnext_rules::act24side;
-
-use crate::{persist, ShardError, ShardWorker};
-
-impl ShardWorker {
-    pub(crate) fn refresh_act24side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_activity_refresh(uid, now, persist::OP_ACT24SIDE, act24side::refresh)
-    }
-}
 
 player_operation! {
     Act24Side { activity_id: String, command: Act24SideCommand } [Ordinary] |worker, uid, now| {

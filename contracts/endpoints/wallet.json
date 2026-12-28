@@ -489,6 +489,8 @@
           },
           {
             "name": "buy",
+            "command": { "via": "skip" },
+            "check": { "min": 0, "max": 0 },
             "wire": [
               "buy"
             ],
@@ -849,6 +851,8 @@
           },
           {
             "name": "special_tag_id",
+            "command": { "via": "skip" },
+            "check": { "min": -1, "max": 0 },
             "wire": [
               "specialTagId"
             ],
@@ -2338,6 +2342,7 @@
         "fields": [
           {
             "name": "char_inst_id_list",
+            "command": { "name": "char_inst_ids" },
             "wire": [
               "charInstIdList"
             ],
@@ -2378,6 +2383,7 @@
         "fields": [
           {
             "name": "char_inst_id_list",
+            "command": { "name": "char_inst_ids" },
             "wire": [
               "charInstIdList"
             ],

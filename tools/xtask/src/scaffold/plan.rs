@@ -79,10 +79,6 @@ impl<'a> Plan<'a> {
         let registered = ops
             .iter()
             .find(|op| op.domain.as_deref() == Some(domain.as_str()));
-        ensure!(
-            bare_id || registered.is_none_or(|op| op.covers(&domain, &action)),
-            "{path} 使用专用处理流程，请用 cargo xtask locate {path} 查看现有入口"
-        );
         let prefix = format!("{domain}::");
         let has_handlers = contracts
             .routes()

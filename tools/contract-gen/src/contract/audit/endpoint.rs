@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use anyhow::{bail, Context, Result};
 
 use super::{
-    handler_variant, is_rust_ident, BodyRow, CheckDef, CommandRead, EndpointDef, Envelope, FieldDef,
+    handler_variant, is_rust_ident, BodyRow, CheckDef, CommandField, CommandRead, EndpointDef, Envelope, FieldDef,
     FieldRead, FieldRow, FieldTy, GenBodyMode, HandlerDecl, HandlerInput, Method, PostInput,
     RespKind, ResponseFieldRow, Row,
 };
@@ -127,7 +127,14 @@ fn handler(endpoint: &EndpointDef, method: Method) -> Result<Option<HandlerDecl>
     if !variant.starts_with(|c: char| c.is_ascii_alphabetic()) || variant == "Self" {
         bail!("invalid generated handler variant {variant:?} for {name}");
     }
+    // 同一解码类型可投递给不同命令，投影属于处理器，不参与请求结构去重。
+    let arguments = endpoint.body.as_ref()
+        .filter(|body| body.fields.iter().any(|f| f.command != CommandField::default()))
+        .map(|body| body.fields.iter()
+            .filter_map(|f| f.command.argument(&f.name))
+            .collect::<Vec<_>>().join(", "));
     Ok(Some(HandlerDecl {
+        arguments,
         name: name.to_owned(),
         variant,
         domain: domain.to_owned(),
@@ -238,10 +245,13 @@ fn request_field(field: &FieldDef, path: &str) -> Result<FieldRow> {
         {
             bail!("JSON command projection for {name} in {path} requires a JSON field");
         }
-        CommandRead::OrDefault
+        CommandRead::Parse if !matches!(ty, FieldTy::StrOrNumber | FieldTy::StrOrInteger | FieldTy::Str | FieldTy::NullableStr) => {
+            bail!("parse for {name} in {path} requires a string field");
+        }
+        CommandRead::OrDefault | CommandRead::Required
             if ty == FieldTy::Json || (field.required && ty != FieldTy::NullableStr) =>
         {
-            bail!("or-default for {name} in {path} requires an optional field");
+            bail!("command projection for {name} in {path} requires an optional field");
         }
         _ => {}
     }
@@ -264,13 +274,18 @@ fn request_field(field: &FieldDef, path: &str) -> Result<FieldRow> {
         ty,
         required: field.required,
         read: field.read,
-        command: field.command.clone(),
         client: client_field(field.source.as_deref(), "body", name, path)?,
         check: field.check.clone(),
     })
 }
 
 fn validate_check(check: &CheckDef, ty: FieldTy, name: &str, path: &str) -> Result<()> {
+    if check.shape.is_some() {
+        if ty != FieldTy::Json || check.has_string_bounds() || check.has_integer_bounds() {
+            bail!("shape for {name} in {path} requires a JSON field without other checks");
+        }
+        return Ok(());
+    }
     match ty {
         FieldTy::StrOrNumber | FieldTy::StrOrInteger => {
             bail!(

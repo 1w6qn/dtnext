@@ -223,12 +223,12 @@ pub(super) fn claim(
         RuleError::reject_if(count > points / step, "战备物资可领取份数不足")?;
         let cycle = reward_cycle(package, config)?;
         let length = cycle.len() as i64;
-        let next = activity["nextRewardIndex"]
+        let index = activity["nextRewardIndex"]
             .as_i64().filter(|index| (1..=length).contains(index)).or_internal("战备物资奖励索引无效")?;
+        let (next, quantities) = crate::reward_claim::slots::cycle(&cycle, index - 1, count);
         let mut rewards = Vec::with_capacity(cycle.len());
-        for offset in 0..count.min(length) {
-            let mut reward = cycle[((next - 1 + offset) % length) as usize].clone();
-            let turns = count / length + i64::from(offset < count % length);
+        for (reward, turns) in quantities {
+            let mut reward = reward.clone();
             reward.count = reward
                 .count
                 .checked_mul(turns).or_internal("战备物资奖励数量溢出")?;
@@ -238,10 +238,8 @@ pub(super) fn claim(
         let expiries = json!({"ap_supply_lt_010": 1716753599_i64});
         let items = event.grant(state, &rewards, Some(&expiries))?;
         activity.insert("unconfirmedPoints".into(), json!(points - count * step));
-        activity.insert(
-            "nextRewardIndex".into(),
-            json!((next - 1 + count) % length + 1),
-        );
+        activity.insert("nextRewardIndex".into(), json!(next + 1));
+        state.record_rule("扣除累计理智并推进战备物资奖励周期");
         items
     };
     write_activity(state, TYPE, id, activity)?;

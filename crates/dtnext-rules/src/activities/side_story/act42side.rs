@@ -277,7 +277,7 @@ pub fn get_daily_rewards(
         .ok().and_then(|i| activity.daily_rewards.get(i)).or_internal("工坊赠品档位无效")?;
     let rewards = grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?
         .reward_items;
-    state.set_i64(&path, 0)?;
+    crate::reward_claim::mark(state, &path, 0, "领取当日工坊赠品")?;
     Ok(DailyRewards { rewards })
 }
 

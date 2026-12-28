@@ -127,9 +127,9 @@ impl ShardWorker {
             id,
             result: decision.result,
         };
-        let write = crate::commit::PlayerWrite::joint(0, crate::persist::OP_ARKHUB_EXCHANGE_APPLY)
-            .with_rows([(format!("arkhub:exchange:{uid}"), encode(&receipt)?)], "奇象交换需要持久化");
-        self.commit_state(uid, write, state)?;
+        self.request(uid, 0, crate::persist::OP_ARKHUB_EXCHANGE_APPLY)
+            .with_rows([(format!("arkhub:exchange:{uid}"), encode(&receipt)?)], "奇象交换需要持久化")
+            .commit_state(state)?;
         journal.applied(&receipt.id, uid)?;
         Ok(Some(receipt))
     }

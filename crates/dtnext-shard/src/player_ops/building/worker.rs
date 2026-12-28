@@ -6,7 +6,7 @@ impl ShardWorker {
             return Ok(reply);
         }
         let resources = self.resources.clone();
-        self.commit_user_request_checked(uid, ts, persist::OP_BUILDING_ELAPSED_RECYCLE, |staged, _| {
+        self.request(uid, ts, persist::OP_BUILDING_ELAPSED_RECYCLE).commit_action(|staged, _| {
             let version = staged.player.version();
             dtnext_rules::construction::repair_empty_training_room(&mut staged.player)?;
             let advanced = dtnext_rules::building_timeline::tick_elapsed(
@@ -21,17 +21,6 @@ impl ShardWorker {
         })
     }
 
-    pub(super) fn commit_building_request(
-        &mut self,
-        uid: &str,
-        now: i64,
-        op: u16,
-        action: impl FnOnce(&mut PlayerWorker, &crate::resources::BuildingTables) -> ShardResult,
-    ) -> ShardResult {
-        let resources = self.resources.clone();
-        self.commit_user_request_checked(uid, now, op, |player, _| action(player, &resources.building))
-    }
-
     pub(super) fn workshop_synthesis(
         &mut self,
         uid: &str,
@@ -43,15 +32,8 @@ impl ShardWorker {
         let package = resources.package.as_deref()
             .ok_or_else(|| ShardError::unavailable("加工站配方需要内容包"))?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let seq = match self.store.as_ref() {
-            Some(store) => store.next_seq(),
-            None => {
-                self.synthesis_seq += 1;
-                self.synthesis_seq
-            }
-        };
-        let seed = dtnext_rules::synthesis_seed(uid, seq, now, formula_id, times);
-        self.commit_event_request(uid, now, persist::OP_WORKSHOP_SYNTHESIS, |staged, _| {
+        let seed = dtnext_rules::synthesis_seed(uid, self.next_write_seq(), now, formula_id, times);
+        self.request(uid, now, persist::OP_WORKSHOP_SYNTHESIS).commit_events(|staged, _| {
             let mut rng = dtnext_rules::SeededRng::new(seed);
             let outcome = dtnext_rules::workshop::synthesize(
                 &mut staged.player,

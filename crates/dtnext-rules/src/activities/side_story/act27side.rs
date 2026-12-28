@@ -10,7 +10,7 @@ use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::prelude::*;
 use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
-use crate::reward_claim::{self, DuplicateIds, Medals, Request};
+use crate::reward_claim::{self, Medals, Request};
 use crate::PlayerEdit;
 
 pub use event::stage_belongs;
@@ -442,7 +442,7 @@ pub fn claim(
         .map_err(|error| RuleError::internal(format!("风情街营业领奖记录无效：{error}")))?;
     Request::one_or_all(milestone_id, points, now)
         .milestones(content::milestones(package, id)?, "营业奖励档位不存在或消费券不足")?
-        .prepare(&claimed, DuplicateIds::Keep, |_, reward| {
+        .prepare(&claimed, |_, reward| {
             if id == RERUN && reward.item_type == "FURN" {
                 event::convert_furniture(state, package, &reward)
             } else {

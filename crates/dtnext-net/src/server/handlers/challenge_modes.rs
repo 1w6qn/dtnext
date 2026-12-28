@@ -8,25 +8,14 @@ crate::bindings::forward_commands! {
     challenge_modes {
         rune_battle_start(request) =>
             player_ops::rune::RuneArchiveBattleStart { request };
-        vec_break_original_battle_start(req, execute_with_assist(assist_char)) =>
-            player_ops::vec_break::VecBreakOriginalStart {
-                stage_id: req.stage_id,
-                squad: req.squad,
-                assist_char,
-            };
-        vec_break_v2_battle_start(req, execute_with_assist(assist_char)) =>
-            player_ops::vec_break::VecBreakOffenseStart {
-                activity_id: req.activity_id,
-                stage_id: req.stage_id,
-                squad: req.squad,
-                assist_char,
-            };
     };
     [VecBreakSetDefend { version = VecBreakVersion }] {
         vec_break_original_set_defend as Original,
         vec_break_v2_set_defend as V2,
     }
     [player_ops::vec_break] {
+        vec_break_original_battle_start as VecBreakOriginalStart via execute_with_assist(assist_char),
+        vec_break_v2_battle_start as VecBreakOffenseStart via execute_with_assist(assist_char),
         vec_break_v2_get_season_record as VecBreakSeasonRecord,
         vec_break_original_battle_finish as VecBreakOriginalFinish,
         vec_break_v2_change_buff_list as VecBreakChangeBuff,

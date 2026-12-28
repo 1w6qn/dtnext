@@ -123,9 +123,9 @@ pub fn claim_missions<'a>(
     mut grant: impl FnMut(&mut PlayerState, &mut MissionOutcome, &[RewardBundle]) -> RuleResult,
 ) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
-    let selection = Selection::missions(activity, claim);
+    let mut selected = Selection::missions(activity, claim).select_once();
     for (id, target, rewards) in missions {
-        if !selection.includes(id) {
+        if !selected(id) {
             continue;
         }
         let path = mission_path(id);

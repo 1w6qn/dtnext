@@ -46,16 +46,15 @@ impl ShardWorker {
         let act24 = entry.act24_id.is_some();
         let reply = if outcome.result == 0 {
             let reply = entry.success_reply(&mut prepared, &outcome, &battle_id, start_key)?;
-            let operation = activity::start_operation(
-                &outcome.stage_id,
+            let operation = activity::operation(
+                activity::Phase::Start { stage: &outcome.stage_id, retro: entry.options.is_retro },
                 package.as_deref(),
                 now,
-                entry.options.is_retro,
                 entry.auto_deploy.is_some(),
                 act24,
             );
             let write = PlayerWrite::ordinary(now, operation)
-                .with_battle(BattleTrace::start(&outcome, entry.auto_deploy));
+                .with_trace(Trace::start(&outcome, entry.auto_deploy));
             let phase = Ready(write);
             QuestBattle { uid, now, candidate: prepared, phase }.commit(self)?;
             reply

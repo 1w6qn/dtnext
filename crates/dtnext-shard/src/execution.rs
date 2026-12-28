@@ -1,5 +1,6 @@
 //! 玩家操作在所属分片线程上执行，周期结算和回包使用同一个队列信封。
 
+use crate::activities::refresh;
 use crate::{ShardResult, ShardWorker};
 use tokio::sync::oneshot;
 
@@ -62,11 +63,11 @@ impl Periods {
             now,
         };
         worker.in_request(period("SocialPeriod"), |worker| {
-            worker.prepare_social_period(uid, now)
+            refresh::SOCIAL_PERIOD.commit(worker, uid, now)
         })?;
         if matches!(self, Self::Ordinary) {
             worker.in_request(period("MissionPeriod"), |worker| {
-                worker.prepare_mission_period(uid, now)
+                refresh::MISSION_PERIOD.commit(worker, uid, now)
             })?;
         }
         Ok(())

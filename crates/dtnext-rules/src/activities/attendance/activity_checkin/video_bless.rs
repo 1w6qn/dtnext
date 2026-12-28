@@ -29,17 +29,12 @@ pub(super) fn video_claim(
 ) -> RuleResult<Map<String, Value>> {
     require_type(event.package, event.id, "CHECKIN_VIDEO")?;
     let mut checkin = video(state, event)?;
-    let config = &checkin.config;
-    let mark = checkin.activity
-        .get_mut("history")
-        .and_then(Value::as_array_mut)
-        .and_then(|history| history.get_mut(index as usize)).or_bad_request("该视频签到档位尚未开放")?;
     let mut items = Vec::new();
-    if mark.as_i64() != Some(HISTORY.claimed) {
+    if checkin.take_day(index as usize, "该视频签到档位尚未开放")? {
+        let config = &checkin.config;
         let row = required_field(required_field(config, "checkInList")?, &index.to_string())?;
         let rewards = json_rewards(event.package, required_field(row, "itemList")?)?;
         items = event.grant(state, &rewards, config.get("apSupplyOutOfDateDict"))?;
-        *mark = Value::from(HISTORY.claimed);
         state.record_rule("领取已开放的视频签到档位");
     }
     checkin.save(state)?;

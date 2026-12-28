@@ -50,12 +50,10 @@ crate::bindings::forward_commands! {
                     "solution": req.solution,
                 }),
             };
-        complete_upgrade_specialization(_) =>
-            player_ops::building::CompleteUpgradeSpecialization {
-                char_inst_id: None,
-                target_skill: None,
-            };
     };
+    [player_ops::building, char_inst_id = None, target_skill = None] {
+        complete_upgrade_specialization,
+    }
     manual { sync, get_others_message_board_content, }
     request {
         clean_room_slot, confirm_private_dorm_intimacy, change_diy_solution,

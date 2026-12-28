@@ -1,62 +1,41 @@
-use super::Reward;
+use super::{Battle, Phase, Trace};
 use dtnext_rules::battle::{
     continuous::AutoDeploy, CAMPAIGN_DIAMOND_ID, CAMPAIGN_DIAMOND_TYPE, GOLD_ID, GOLD_TYPE,
 };
 use dtnext_rules::{
     GrantedItem, StandardBattleFinishOutcome, StandardBattleStartOutcome, TrainingGroundFinish,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum Phase {
-    Start,
-    Finish,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Battle {
-    pub(super) phase: Phase,
-    pub(super) stage_id: Option<String>,
-    #[serde(default, skip_serializing)]
-    pub(super) rules: Vec<String>,
-    facts: Value,
-    #[serde(default, skip_serializing)]
-    pub(super) rewards: Vec<Reward>,
-    #[serde(default, skip_serializing)]
-    pub(super) truncated: bool,
-}
-
-impl Battle {
-    fn new(phase: Phase, stage_id: Option<String>, rules: Vec<String>, facts: Value) -> Box<Self> {
+impl Trace {
+    fn battle(phase: Phase, stage_id: Option<String>, facts: Value) -> Box<Self> {
         Box::new(Self {
-            phase,
-            stage_id,
-            rules,
-            facts,
-            rewards: Vec::new(),
-            truncated: false,
+            battle: Some(Battle {
+                phase,
+                stage_id,
+                facts,
+            }),
+            ..Self::default()
         })
     }
 
     pub(crate) fn training_start(stage: Option<&str>) -> Box<Self> {
-        Self::new(
+        let mut trace = Self::battle(
             Phase::Start,
             stage.map(|id| id.trim().to_owned()),
-            vec!["训练场已开放，已保存战斗凭证".into()],
             json!({}),
-        )
+        );
+        trace.rule("训练场已开放，已保存战斗凭证");
+        trace
     }
 
     pub(crate) fn training_finish(out: &TrainingGroundFinish) -> Box<Self> {
-        let mut trace = Self::new(
+        let mut trace = Self::battle(
             Phase::Finish,
             out.stage_id.clone(),
-            vec!["训练场战报与开战凭证匹配".into()],
             json!({"首通": out.first}),
         );
+        trace.rule("训练场战报与开战凭证匹配");
         for item in &out.items {
             trace.add("训练场首通", &item.id, item.count, &item.ty);
         }
@@ -69,58 +48,42 @@ impl Battle {
             "演习券消耗": start.practice_cost,
             "理智保护": start.is_ap_protect != 0,
         });
-        let mut rules = vec!["通过开战检查，已保存战斗凭证".into()];
-        if let Some(mode) = mode {
+        let mode = mode.map(|mode| {
             let (name, count) = match mode {
                 AutoDeploy::Continuous(n) => ("连续代理", n),
                 AutoDeploy::Multiple(n) => ("代理指挥+", n),
             };
             facts["计划场次"] = json!(count);
-            rules.push(name.to_owned());
+            name
+        });
+        let mut trace = Self::battle(Phase::Start, Some(start.stage_id.clone()), facts);
+        trace.rule("通过开战检查，已保存战斗凭证");
+        if let Some(name) = mode {
+            trace.rule(name);
         }
-        Self::new(Phase::Start, Some(start.stage_id.clone()), rules, facts)
+        trace
     }
 
     // 在连续代理拼接前取本场结果。普通奖励列表已合入常规掉落，不能再把两份相加。
     pub(crate) fn finish(out: &StandardBattleFinishOutcome) -> Box<Self> {
-        let mut trace = Self::new(
-            Phase::Finish,
-            out.stage_id.clone(),
-            out.evidence
-                .rules
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect(),
-            json!({
-                "关卡评级": out.complete_state, "击杀": out.kills, "首通": out.first_clear,
-                "通关计数增量": out.complete_times_delta, "经验": out.exp_gain,
-                "龙门币": out.gold_gain, "信赖": out.favor_gain,
-                "本场回执返还理智": out.ap_fail_return,
-            }),
-        );
+        let mut facts = json!({
+            "关卡评级": out.complete_state, "击杀": out.kills, "首通": out.first_clear,
+            "通关计数增量": out.complete_times_delta, "经验": out.exp_gain,
+            "龙门币": out.gold_gain, "信赖": out.favor_gain,
+            "本场回执返还理智": out.ap_fail_return,
+        });
         if let Some(ap) = out.evidence.ap_spent {
-            trace.facts["计入任务的理智消耗"] = json!(ap);
+            facts["计入任务的理智消耗"] = json!(ap);
         }
         if out.evidence.runs > 0 {
-            trace.facts["实际场次"] = json!(out.evidence.runs);
+            facts["实际场次"] = json!(out.evidence.runs);
         }
         if out.campaign && !out.is_practice {
-            trace.facts["剿灭结算前额度"] = json!(out.campaign_fee_before);
-            trace.facts["剿灭结算后额度"] = json!(out.campaign_fee_after);
-            if out.campaign_gained > 0 {
-                trace.add(
-                    "剿灭合成玉",
-                    CAMPAIGN_DIAMOND_ID,
-                    out.campaign_gained,
-                    CAMPAIGN_DIAMOND_TYPE,
-                );
-            }
-        }
-        if let Some(points) = &out.evidence.trial_points {
-            trace.add("联锁试炼积分", &points.id, points.count, &points.item_type);
+            facts["剿灭结算前额度"] = json!(out.campaign_fee_before);
+            facts["剿灭结算后额度"] = json!(out.campaign_fee_after);
         }
         if out.six_star_gain != 0 {
-            trace.facts["六星关卡积分增量"] = json!(out.six_star_gain);
+            facts["六星关卡积分增量"] = json!(out.six_star_gain);
         }
         if let Some(stats) = &out.drop_coverage {
             for (name, count) in [
@@ -131,9 +94,13 @@ impl Battle {
                 ("掉落版本不匹配", stats.incompatible),
             ] {
                 if count != 0 {
-                    trace.facts[name] = json!(count);
+                    facts[name] = json!(count);
                 }
             }
+        }
+        let mut trace = Self::battle(Phase::Finish, out.stage_id.clone(), facts);
+        for name in &out.evidence.rules {
+            trace.rule(name);
         }
         for (hit, rule) in [
             (out.six_star_extra.is_some(), "模拟作战"),
@@ -150,8 +117,19 @@ impl Battle {
             (!out.unlock_stages.is_empty(), "解锁后续关卡"),
         ] {
             if hit {
-                trace.rules.push(rule.to_owned());
+                trace.rule(rule);
             }
+        }
+        if out.campaign && !out.is_practice && out.campaign_gained > 0 {
+            trace.add(
+                "剿灭合成玉",
+                CAMPAIGN_DIAMOND_ID,
+                out.campaign_gained,
+                CAMPAIGN_DIAMOND_TYPE,
+            );
+        }
+        if let Some(points) = &out.evidence.trial_points {
+            trace.add("联锁试炼积分", &points.id, points.count, &points.item_type);
         }
         if out.gold_gain > 0 {
             trace.add("基础收益", GOLD_ID, out.gold_gain, GOLD_TYPE);
@@ -174,21 +152,5 @@ impl Battle {
             trace.add("返还", &item.id, item.count, &item.ty);
         }
         trace
-    }
-
-    fn add(&mut self, source: &str, id: &str, count: i64, kind: &str) {
-        if self.rewards.len() == dtnext_state::ExecutionEvidence::MAX_GRANTS
-            || id.len() + kind.len() > 256
-        {
-            self.truncated = true;
-            self.facts["奖励明细已截断"] = json!(true);
-            return;
-        }
-        self.rewards.push(Reward {
-            source: source.to_owned(),
-            id: id.to_owned(),
-            count,
-            kind: kind.to_owned(),
-        });
     }
 }

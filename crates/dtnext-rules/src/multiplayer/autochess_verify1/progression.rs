@@ -8,7 +8,7 @@ use serde::Deserialize;
 use super::{Catalog, Constants, EXT, ID, PATH, RUN, TRAINING};
 use super::super::autochess::progression::{self as shared, claim_missions, mission_path, write_mission};
 pub use crate::reward_claim::Claim as MilestoneClaim;
-use crate::reward_claim::{DuplicateIds, Medals, Request, Requirement};
+use crate::reward_claim::{claimed_values, Medals, Request, Requirement};
 use crate::grant::grant_rewards_with_chars;
 
 const FUNNY: &str = "mode_funny";
@@ -466,12 +466,12 @@ pub fn claim_milestones(
     let catalog = &*Catalog::get(package)?;
     RuleError::reject_if(!catalog.rewarding(package, now) || !state.contains(PATH), "卫戍协议功勋兑换处未开放")?;
     let point = state.get_i64_or_zero(&MILESTONE_POINT);
-    let got = state.get(&MILESTONE_GOT).and_then(|value| value.as_array().cloned()).unwrap_or_default();
+    let got = claimed_values(state, &MILESTONE_GOT);
     let rows = catalog.activity.mile_stone_list.iter()
         .map(|row| (row.milestone_id.as_str(), Requirement::Points(row.token_num), &row.item));
     Request::one_or_all(milestone_id, point, now)
         .select(rows, "卫戍协议功勋奖励档位不存在或认证不足")?
-        .prepare(&got, DuplicateIds::Keep, |_, item| Ok([item.clone()]))?
+        .prepare(&got, |_, item| Ok([item.clone()]))?
         .grant_recorded(state, package, now, &MILESTONE_GOT, got, Medals::Return(ID))
 }
 

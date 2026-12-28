@@ -15,7 +15,7 @@ use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use crate::ext::{ext_get, ext_remove, ext_write};
-use crate::reward_claim::{self, DuplicateIds, Medals, Request};
+use crate::reward_claim::{self, Medals, Request};
 use content::{Activity, Challenge, ACTIVITY_TYPE};
 use course::{Course, Phase};
 use shop::ShopCounters;
@@ -566,7 +566,7 @@ pub fn claim(
     } else {
         Vec::new()
     };
-    reached.prepare(&got, DuplicateIds::Keep, |key, reward| {
+    reached.prepare(&got, |key, reward| {
         let converted = original_got.iter().any(|id| id == key)
             .then(|| repeat_reward(&reward.id)).flatten();
         Ok([converted.unwrap_or(reward)])

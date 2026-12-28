@@ -1,16 +1,9 @@
-//! Special reward sources: activity ledgers and original gallery rewards continue to resolve separately.
-
 pub(super) mod activity {
+    use super::super::Receipt;
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::activity::story_collection;
     use dtnext_rules_core::mission::collection;
     use crate::activities::shared::sidestory::SideStory;
-
-    // 自走棋测试期只有批量发放会走活动积分账本。
-    pub(in super::super) enum Receipt {
-        Single,
-        Batch,
-    }
 
     #[track_caller]
     pub(in super::super) fn try_grant_points(
@@ -18,14 +11,14 @@ pub(super) mod activity {
         package: Option<&Package>,
         now: i64,
         reward: &RewardBundle,
-        receipt: Receipt,
+        receipt: &Receipt<'_>,
     ) -> RuleResult<Option<Vec<GrantedItem>>> {
-        let Some(package) = package.filter(|_| reward.item_type == "ACTIVITY_ITEM" && reward.count > 0)
-        else {
+        let Some(package) = package.filter(|_| reward.item_type == "ACTIVITY_ITEM") else {
             return Ok(None);
         };
+        // 自走棋测试期只有批量发放会走活动积分账本。
         let mut granted = match receipt {
-            Receipt::Batch => crate::autochess_verify1::progression::grant_points(state, package, now, reward)?,
+            Receipt::Batch(_) => crate::autochess_verify1::progression::grant_points(state, package, now, reward)?,
             Receipt::Single => None,
         };
         if granted.is_none() {
@@ -64,62 +57,61 @@ pub(super) mod activity {
             }
             return Ok(Some(true));
         }
-        if matches!(ty, "FLOAT_PARADE" | "ACTIVITY_ITEM") {
-            if let Some(pkg) = package {
-                if let Some(granted) = collection::grant_points(state, pkg, now, reward)? {
-                    return Ok(Some(granted));
-                }
+        if ty == "CHARM" {
+            return crate::act12side::grant_charm(state, package, now, reward).map(Some);
+        }
+        let item = ty == "ACTIVITY_ITEM";
+        let coin = ty == "ACTIVITY_COIN";
+        if let Some(pkg) = package.filter(|_| item || ty == "FLOAT_PARADE") {
+            if let Some(granted) = collection::grant_points(state, pkg, now, reward)? {
+                return Ok(Some(granted));
             }
         }
-        Ok(match ty {
-            "ACTIVITY_ITEM" | "ACTIVITY_COIN" | "ET_STAGE"
-                if crate::act3d0::grant_activity_item(state, package, now, reward)? => Some(true),
-            "ACTIVITY_COIN" | "ACTIVITY_ITEM" if crate::act11d0::grant_currency(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if story_collection::grant_currency(state, package, reward)? => Some(true),
-            "CHARM" => Some(crate::act12side::grant_charm(state, package, now, reward)?),
-            "ACTIVITY_ITEM" if crate::act12side::grant_activity_item(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act13d5::grant_securities(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act24side::grant_activity_item(state, package, now, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act27side::event::grant_currency(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act45side::grant_currency(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act46side::currency::grant(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act13side::grant_activity_item(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act17side::grant_compass(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act19side::grant_currency(state, reward)? => Some(true),
-            "ACTIVITY_COIN" | "ACTIVITY_ITEM" | "ACT_CART_COMPONENT"
-                if crate::act20side::grant_item(state, package, now, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act21side::economy::grant_currency(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act25side::grant_currency(state, reward)? => {
-                Some(true)
-            }
-            "ACTIVITY_ITEM" if crate::act29side::grant_activity_item(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act32side::grant_currency(state, package, now, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act36side::grant_recipe(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act42side::economy::grant_currency(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act38side::grant_currency(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::act44side::grant_currency(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if SideStory::grant(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::multiplayer::interlock::grant_points(state, package, now, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::activity_checkin::year5::grant_currency(state, reward)? => Some(true),
-            "ACTIVITY_ITEM" if crate::mainss::grant_currency(state, package, reward)? => Some(true),
-            "ACTIVITY_COIN"
-                if match package {
-                    Some(package) => crate::default_activity::grant_currency(state, package, now, reward)?,
-                    None => false,
-                } =>
+
+        // 以下处理器的 false 仅表示未命中。重叠的货币规则按原顺序短路。
+        let currency = item || coin;
+        let granted = (currency || ty == "ET_STAGE")
+            && crate::act3d0::grant_activity_item(state, package, now, reward)?
+            || currency && crate::act11d0::grant_currency(state, reward)?
+            || item && (
+                story_collection::grant_currency(state, package, reward)?
+                || crate::act12side::grant_activity_item(state, reward)?
+                || crate::act13d5::grant_securities(state, reward)?
+                || crate::act24side::grant_activity_item(state, package, now, reward)?
+                || crate::act27side::event::grant_currency(state, reward)?
+                || crate::act45side::grant_currency(state, reward)?
+                || crate::act46side::currency::grant(state, reward)?
+                || crate::act13side::grant_activity_item(state, reward)?
+                || crate::act17side::grant_compass(state, reward)?
+                || crate::act19side::grant_currency(state, reward)?
+            )
+            || (currency || ty == "ACT_CART_COMPONENT")
+                && crate::act20side::grant_item(state, package, now, reward)?
+            || item && (
+                crate::act21side::economy::grant_currency(state, reward)?
+                || crate::act25side::grant_currency(state, reward)?
+                || crate::act29side::grant_activity_item(state, reward)?
+                || crate::act32side::grant_currency(state, package, now, reward)?
+                || crate::act36side::grant_recipe(state, reward)?
+                || crate::act42side::economy::grant_currency(state, reward)?
+                || crate::act38side::grant_currency(state, reward)?
+                || crate::act44side::grant_currency(state, reward)?
+                || SideStory::grant(state, reward)?
+                || crate::multiplayer::interlock::grant_points(state, package, now, reward)?
+                || crate::activity_checkin::year5::grant_currency(state, reward)?
+                || crate::mainss::grant_currency(state, package, reward)?
+            );
+        if granted {
+            return Ok(Some(true));
+        }
+        if let Some(package) = package.filter(|_| currency) {
+            if coin && crate::default_activity::grant_currency(state, package, now, reward)?
+                || crate::act9d0::grant_currency(state, package, now, reward)?
             {
-                Some(true)
+                return Ok(Some(true));
             }
-            "ACTIVITY_ITEM" | "ACTIVITY_COIN"
-                if match package {
-                    Some(package) => crate::act9d0::grant_currency(state, package, now, reward)?,
-                    None => false,
-                } =>
-            {
-                Some(true)
-            }
-            _ => None,
-        })
+        }
+        Ok(None)
     }
 }
 

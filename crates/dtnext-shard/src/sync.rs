@@ -1,53 +1,67 @@
 use super::*;
+use crate::activities::refresh;
+use crate::commit::PlayerRequest;
 use crate::player_ops::sync::AccountSync;
 use crate::resources::ShardResources;
 use serde_json::Value;
 
 impl ShardWorker {
-    pub(super) fn sync_data(&mut self, uid: &str, ts: i64, accept_gzip: bool, phase_now: i64) -> ShardResult {
-        // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
-        if dtnext_rules::onboarding::pending(state) && self.resources.package.is_some() {
-            self.commit_user_request_checked(uid, ts, persist::OP_NEW_ROLE_SYNC, |player, package| {
-                let package = package.ok_or_else(|| ShardError::internal("开局内容包不可用"))?;
-                dtnext_rules::onboarding::initialize(&mut player.player, package, ts)?;
-                Ok(())
-            })?;
+    pub(super) fn account_sync(&mut self, uid: &str, ts: i64, kind: AccountSync) -> ShardResult {
+        match kind {
+            AccountSync::Data { phase_now, .. } => {
+                self.player_mut(uid).map_err(anyhow_to_shard)?;
+                self.refresh_group(uid, ts, refresh::LOGIN_START)?;
+                self.refresh_retro(uid, ts)?;
+                self.refresh_sandboxes(uid, ts)?;
+                self.refresh_online_activities(uid, ts, refresh::LOGIN_ACTIVITIES)?;
+                self.refresh_autochess(uid, ts, phase_now)?;
+                self.refresh_group(uid, ts, refresh::LOGIN_END)?;
+            }
+            AccountSync::Status => {
+                self.refresh_group(uid, ts, refresh::STATUS_START)?;
+                self.refresh_online_activities(uid, ts, &[])?;
+                self.refresh_group(uid, ts, refresh::STATUS_END)?;
+            }
+            AccountSync::Push => self.refresh_crisis_v2(uid, ts)?,
         }
-        self.refresh_backflow(uid, ts, true)?;
-        self.refresh_retro(uid, ts)?;
-        self.refresh_sandbox_v2(uid, ts)?;
-        self.refresh_sandbox_v3(uid, ts)?;
-        self.refresh_online_activities(uid, ts, true)?;
-        self.refresh_autochess(uid, ts, phase_now)?;
-        self.refresh_autochess_verify1(uid, ts)?;
-        self.refresh_enemy_duel(uid, ts)?;
-        self.refresh_mission_only(uid, ts)?;
-        self.refresh_collection(uid, ts)?;
-        self.refresh_recruit_only(uid, ts)?;
-        self.refresh_float_parade(uid, ts)?;
-        self.commit_account_sync(uid, ts, AccountSync::Data { accept_gzip, phase_now })
+        self.request(uid, ts, OP_SYNC_DATA).commit_account_sync(kind)
     }
 
-    pub(super) fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
-        self.refresh_backflow(uid, ts, false)?;
-        self.refresh_campaign_return_training(uid, ts)?;
-        self.refresh_autochess_verify1(uid, ts)?;
-        self.refresh_online_activities(uid, ts, false)?;
-        self.refresh_enemy_duel(uid, ts)?;
-        self.refresh_recruit_only(uid, ts)?;
-        self.refresh_float_parade(uid, ts)?;
-        self.commit_account_sync(uid, ts, AccountSync::Status)
+    fn refresh_retro(&mut self, uid: &str, now: i64) -> ShardResult<()> {
+        let Some(package) = self.resources.package.clone() else { return Ok(()) };
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        if let Some(mut prepared) = dtnext_rules::retro_refresh::prepare_refresh(
+            &mut player.player, &package, now, &mut player.checked_retro,
+        )? {
+            prepared.record_rule("rules::retro_refresh::prepare_refresh");
+            self.request(uid, now, persist::OP_RETRO_REFRESH).commit_state(prepared)?;
+        }
+        Ok(())
     }
 
-    pub(super) fn sync_push_message(&mut self, uid: &str, ts: i64) -> ShardResult {
-        self.refresh_crisis_v2(uid, ts)?;
-        self.commit_account_sync(uid, ts, AccountSync::Push)
-    }
-
-    fn commit_account_sync(&mut self, uid: &str, ts: i64, kind: AccountSync) -> ShardResult {
+    fn refresh_sandboxes(&mut self, uid: &str, now: i64) -> ShardResult<()> {
         let resources = self.resources.clone();
-        self.commit_user_request_checked(uid, ts, OP_SYNC_DATA, |player, package| {
+        self.request(uid, now, persist::OP_SANDBOX_V2).commit_refresh(
+            "rules::sandbox_v2::refresh",
+            resources.package.as_deref().zip(resources.sandbox_v2.as_ref()),
+            |player, (package, content)| {
+                dtnext_rules::sandbox_v2::refresh(&mut player.player, package, content, uid, now)
+                    .map_err(anyhow_to_shard)
+            },
+        )?;
+        self.request(uid, now, persist::OP_SANDBOX_V3).commit_refresh(
+            "rules::sandbox_v3::refresh",
+            resources.sandbox_v3.as_ref(),
+            |player, content| dtnext_rules::sandbox_v3::refresh(&mut player.player, content).map_err(anyhow_to_shard),
+        )
+    }
+}
+
+impl PlayerRequest<'_> {
+    fn commit_account_sync(self, kind: AccountSync) -> ShardResult {
+        let ts = self.now();
+        self.commit_with(|receipt, player, package| {
+            let resources = receipt.resources();
             // 外层已处理周期、跨玩家投递和实时玩法。仅复用同秒、同版本、无写入且无推送的账号结算。
             if let AccountSync::Data { accept_gzip, .. } = kind {
                 if player.account_settled(ts) {
@@ -112,7 +126,7 @@ impl ShardWorker {
                     dtnext_rules::activity_checkin::refresh_status(state, package, ts, &resources.switch_releases)?;
                 }
             } else {
-                collect_account_push(state, &mut player.sync_cache, &resources, ts, &mut messages)?;
+                collect_account_push(state, &mut player.sync_cache, resources, ts, &mut messages)?;
             }
             if matches!(kind, AccountSync::Data { .. }) {
                 // 凭证区月度轮转仅在商店列表与购买端点执行。

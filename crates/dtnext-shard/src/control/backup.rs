@@ -152,19 +152,13 @@ impl PlayerBackups<'_> {
         let raw = worker.live_snapshot(self.uid)?;
         self.prepend(id, label, &raw, false);
         let snapshot_key = self.snapshot_key(id);
-        worker
-            .store
-            .as_mut()
-            .ok_or(BackupError::Storage)?
-            .commit_aux_only(
-                self.uid,
-                crate::commit::PlayerWrite::joint(self.now, crate::persist::OP_OPERATOR_BACKUP)
-                    .with_rows([
-                        (self.index_key, encode(&self.entries)?),
-                        (snapshot_key, raw),
-                    ], "保存备份需要分片持久化"),
-            )
-            .map_err(storage)?;
+        worker.request(self.uid, self.now, crate::persist::OP_OPERATOR_BACKUP)
+            .with_rows([
+                (self.index_key, encode(&self.entries)?),
+                (snapshot_key, raw),
+            ], "保存备份需要分片持久化")
+            .commit_aux()
+            .map_err(|err| storage(String::from_utf8_lossy(&err.body)))?;
         tracing::info!(
             uid = self.uid,
             backup_id = id,
@@ -181,17 +175,11 @@ impl PlayerBackups<'_> {
         };
         self.entries.remove(pos);
         let snapshot_key = self.snapshot_key(id);
-        worker
-            .store
-            .as_mut()
-            .ok_or(BackupError::Storage)?
-            .commit_aux_only(
-                self.uid,
-                crate::commit::PlayerWrite::joint(self.now, crate::persist::OP_OPERATOR_BACKUP)
-                    .with_rows([(self.index_key, encode(&self.entries)?)], "删除备份需要分片持久化")
-                    .without_row(snapshot_key),
-            )
-            .map_err(storage)?;
+        worker.request(self.uid, self.now, crate::persist::OP_OPERATOR_BACKUP)
+            .with_rows([(self.index_key, encode(&self.entries)?)], "删除备份需要分片持久化")
+            .without_row(snapshot_key)
+            .commit_aux()
+            .map_err(|err| storage(String::from_utf8_lossy(&err.body)))?;
         tracing::info!(
             uid = self.uid,
             backup_id = id,

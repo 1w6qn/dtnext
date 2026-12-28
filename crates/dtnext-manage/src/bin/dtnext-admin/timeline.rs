@@ -1,6 +1,9 @@
-use super::{Cli, print_json};
-use anyhow::{Context, Result, bail, ensure};
+use super::{print_json, Cli};
+use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Subcommand};
+use dtnext_ops::control::timeline::{
+    pointer, Change, Path, Phase, Record, Summary, TimelineSource,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::fmt::Write;
@@ -12,9 +15,9 @@ pub(super) struct Filters {
     item: Option<String>,
     /// 匹配变更路径，使用绝对 JSON Pointer，例如 /status/gold。
     #[arg(long)]
-    path: Option<String>,
+    path: Option<Path>,
     /// 限定提交来源。
-    #[arg(long, value_parser = ["endpoint", "command", "control", "period", "system"])]
+    #[arg(long, value_parser = TimelineSource::OPTIONS.map(|(source, _)| source.as_str()))]
     source: Option<String>,
 }
 
@@ -51,13 +54,13 @@ pub(super) enum Player {
         to: u64,
         /// 仅比较指定路径，使用绝对 JSON Pointer，例如 /status/gold。
         #[arg(long)]
-        path: Option<String>,
+        path: Option<Path>,
     },
     /// 查看指定提交后的字段值。
     Field {
         uid: String,
         /// 绝对 JSON Pointer，例如 /status/gold。
-        path: String,
+        path: Path,
         #[arg(long)]
         at: u64,
     },
@@ -97,7 +100,10 @@ impl Filters {
         for (name, value) in [
             ("itemId", self.item.as_deref()),
             ("operation", operation),
-            ("path", self.path.as_deref()),
+            (
+                "path",
+                self.path.as_ref().map(ToString::to_string).as_deref(),
+            ),
             ("source", self.source.as_deref()),
         ] {
             parameter(&mut query, name, value)?;
@@ -144,6 +150,10 @@ impl Explain {
     }
 }
 
+fn at_query(at: u64, path: &Path) -> String {
+    format!("?at={at}&path={}", encode(&path.to_string()))
+}
+
 impl Player {
     pub(super) async fn run(&self, cli: &Cli) -> Result<()> {
         let (uid, query) = match self {
@@ -160,12 +170,17 @@ impl Player {
                 path,
             } => {
                 let mut query = format!("?from={from}&to={to}");
-                parameter(&mut query, "path", path.as_deref())?;
+                parameter(
+                    &mut query,
+                    "path",
+                    path.as_ref().map(ToString::to_string).as_deref(),
+                )?;
                 (uid, query)
             }
-            Self::Field { uid, at, path } => (uid, format!("?at={at}&path={}", encode(path))),
+            Self::Field { uid, at, path } => (uid, at_query(*at, path)),
             Self::Partition { uid, at, key } => {
-                (uid, format!("?at={at}&partition={}", encode(key)))
+                let path = Path::partition(key.clone()).map_err(anyhow::Error::msg)?;
+                (uid, at_query(*at, &path))
             }
         };
         let response = cli.timeline(uid, &query).await?;
@@ -175,7 +190,7 @@ impl Player {
         let data = &response["data"];
         match self {
             Self::Timeline { .. } => {
-                let items = rows(data, "items")?;
+                let items = Vec::<Summary>::deserialize(&data["items"])?;
                 println!(
                     "玩家 {uid} · 匹配 {} 条 · 最多保留 {} 条",
                     items.len(),
@@ -189,25 +204,28 @@ impl Player {
                 if data["incomplete"] == true {
                     println!("保留记录中有未展开的变更或奖励，筛选结果可能不完整。");
                 }
-                for event in items {
+                for event in &items {
                     summary(event)?;
                 }
             }
             Self::Event { .. } => {
                 println!("玩家 {uid}");
-                summary(&data["event"])?;
-                evidence(data)?;
-                changes(data)?;
+                let record = Record::deserialize(data)?;
+                summary(&record.event)?;
+                evidence(&record)?;
+                changes(&record.changes);
             }
             Self::Diff { from, to, path, .. } => {
                 println!("玩家 {uid} · ({from}, {to}] · {} 次提交", data["events"]);
                 if let Some(path) = path {
                     println!("比较路径  {path}");
                 }
-                omitted(data)?;
-                changes(data)?;
+                omitted(&Vec::<String>::deserialize(&data["omitted"])?);
+                changes(&Vec::<Change>::deserialize(&data["changes"])?);
             }
-            Self::Partition { key, at, .. } | Self::Field { path: key, at, .. } => {
+            Self::Partition { at, .. } | Self::Field { at, .. } => {
+                let path = Vec::<String>::deserialize(&data["path"])?;
+                let key = pointer(&path);
                 println!("玩家 {uid} · #{at} · {key}");
                 match data["exists"].as_bool() {
                     Some(true) => {
@@ -223,104 +241,84 @@ impl Player {
     }
 }
 
-fn rows<'a>(data: &'a Value, key: &str) -> Result<&'a [Value]> {
-    data[key]
-        .as_array()
-        .map(Vec::as_slice)
-        .with_context(|| format!("缺少 {key} 列表"))
-}
-
-fn omitted(data: &Value) -> Result<()> {
-    let keys = Vec::<&str>::deserialize(&data["omitted"])?;
+fn omitted(keys: &[String]) {
     if !keys.is_empty() {
         println!("  未展开的分区  {}", keys.join("、"));
     }
-    Ok(())
 }
 
-fn summary(event: &Value) -> Result<()> {
-    let seq = event["seq"].as_str().context("缺少提交序号")?;
-    let time = match event["ts"].as_i64().context("缺少时间戳")? {
+fn summary(event: &Summary) -> Result<()> {
+    let time = match event.ts {
         0 => "时间未记录".to_owned(),
         ts => ts.to_string(),
     };
-    let op = event["operation"].as_str().context("缺少操作名")?;
-    let durability = event["durability"].as_str().context("缺少耐久级别")?;
-    let partitions = Vec::<&str>::deserialize(&event["partitions"])?;
-    let mut line = format!("#{seq}  {time}  {op} ({})  {durability}", event["op"]);
-    for (key, label) in [
-        ("source", "来源 "),
-        ("endpoint", ""),
-        ("command", "命令 "),
-        ("stageId", "关卡 "),
+    let mut line = format!(
+        "#{}  {time}  {} ({})  {}",
+        event.seq, event.operation, event.op, event.durability
+    );
+    for (value, label) in [
+        (event.source.map(TimelineSource::as_str), "来源 "),
+        (event.endpoint.as_deref(), ""),
+        (event.command.as_deref(), "命令 "),
+        (event.stage_id.as_deref(), "关卡 "),
     ] {
-        if let Some(text) = event[key].as_str().filter(|s| !s.is_empty()) {
+        if let Some(text) = value.filter(|s| !s.is_empty()) {
             write!(line, "  {label}{text}")?;
         }
     }
-    if let Some(count) = event["auxiliary"].as_u64().filter(|n| *n > 0) {
-        write!(line, "  {count} 条辅助记录")?;
+    if event.auxiliary > 0 {
+        write!(line, "  {} 条辅助记录", event.auxiliary)?;
     }
-    if event["snapshot"] == true {
+    if event.snapshot {
         line.push_str("  快照起点");
     }
     println!(
         "{line}  {}  {} 项变更",
-        partitions.join("、"),
-        event["changeCount"]
+        event.partitions.join("、"),
+        event.change_count
     );
-    if let Some(origin) = event["origin"].as_str().filter(|s| !s.is_empty()) {
+    if let Some(origin) = &event.origin {
         println!("  源码  {origin}");
     }
-    if event["rewardsTruncated"] == true {
+    if event.rewards_truncated {
         println!("  奖励列表仅保留了部分记录");
     }
-    omitted(event)
-}
-
-fn changes(data: &Value) -> Result<()> {
-    let rows = rows(data, "changes")?;
-    if rows.is_empty() {
-        println!("  无可展示的字段变化");
-    }
-    for change in rows {
-        let mut path = String::new();
-        for key in Vec::<&str>::deserialize(&change["path"])? {
-            path.push('/');
-            path.push_str(&key.replace('~', "~0").replace('/', "~1"));
-        }
-        let value = |key: &str| {
-            change
-                .get(key)
-                .map_or_else(|| "不存在".to_owned(), Value::to_string)
-        };
-        println!("  {path}  {} → {}", value("before"), value("after"));
-    }
+    omitted(&event.omitted);
     Ok(())
 }
 
-fn evidence(data: &Value) -> Result<()> {
-    if let Some(writers) = data["writers"].as_object() {
-        for (partition, writer) in writers {
-            println!("  最后写入  {partition}  {}", writer.as_str().context("分区写入位置无效")?);
-        }
+fn changes(rows: &[Change]) {
+    if rows.is_empty() {
+        println!("  无可展示的字段变化");
     }
-    let battle = &data["battle"];
-    // 较早记录只在战斗信息内保存规则和奖励。
-    let field = |key: &str| data.get(key).or_else(|| battle.get(key));
-    if let Some(rules) = field("rules") {
-        for rule in Vec::<&str>::deserialize(rules)? {
-            println!("  规则  {rule}");
-        }
+    let value = |v: &Option<Value>| {
+        v.as_ref()
+            .map_or_else(|| "不存在".to_owned(), Value::to_string)
+    };
+    for change in rows {
+        println!(
+            "  {}  {} → {}",
+            pointer(&change.path),
+            value(&change.before),
+            value(&change.after)
+        );
     }
-    if !battle.is_null() {
-        let phase = match battle["phase"].as_str() {
-            Some("start") => "战斗开始",
-            Some("finish") => "战斗结算",
-            _ => bail!("未知战斗阶段"),
+}
+
+fn evidence(record: &Record) -> Result<()> {
+    for (partition, writer) in &record.writers {
+        println!("  最后写入  {partition}  {writer}");
+    }
+    for rule in &record.rules {
+        println!("  规则  {rule}");
+    }
+    if let Some(battle) = &record.battle {
+        let phase = match battle.phase {
+            Phase::Start => "战斗开始",
+            Phase::Finish => "战斗结算",
         };
         println!("{phase}");
-        for (name, value) in battle["facts"].as_object().context("缺少战斗数据")? {
+        for (name, value) in battle.facts.as_object().context("缺少战斗数据")? {
             if let Some(text) = value.as_str() {
                 println!("  {name}  {text}");
             } else {
@@ -328,13 +326,11 @@ fn evidence(data: &Value) -> Result<()> {
             }
         }
     }
-    if let Some(rewards) = field("rewards") {
-        for reward in rewards.as_array().context("奖励列表无效")? {
-            let source = reward["source"].as_str().context("缺少奖励来源")?;
-            let id = reward["id"].as_str().context("缺少奖励 ID")?;
-            let kind = reward["type"].as_str().context("缺少奖励类型")?;
-            println!("  奖励  {source}  {id} × {}  {kind}", reward["count"]);
-        }
+    for reward in &record.rewards {
+        println!(
+            "  奖励  {}  {} × {}  {}",
+            reward.source, reward.id, reward.count, reward.kind
+        );
     }
     Ok(())
 }

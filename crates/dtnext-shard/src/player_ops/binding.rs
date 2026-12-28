@@ -18,11 +18,11 @@ macro_rules! player_operation {
         })+
     };
     (|$uid:ident, $now:ident| $(
-        $(#[$doc:meta])* $name:ident $fields:tt $periods:tt => $method:ident($($arg:expr),* $(,)?);
+        $(#[$doc:meta])* $name:ident $fields:tt $periods:tt => $method:ident($($arg:expr),* $(,)?) $(.$step:ident($($input:expr),* $(,)?))*;
     )+) => {
         $(player_operation! {
             $(#[$doc])* $name $fields $periods
-            |worker, $uid, $now| worker.$method($uid, $now $(, $arg)*)
+            |worker, $uid, $now| worker.$method($uid, $now $(, $arg)*)$(.$step($($input),*))*
         })+
     };
     ($(#[$doc:meta])* $name:ident ($req:ident: $input:ident)
@@ -82,7 +82,6 @@ macro_rules! player_operation {
     (@output $output:ty) => { $output };
 }
 
-// 每条规则先接收候选玩家状态。user 只提交分区，event 还提取当次新增通知。
 // 回执的圆括号传原生字段，方括号指定需序列化的 JSON 字段。
 macro_rules! player_rules {
     (|$now:ident, $player:ident| $(
@@ -93,7 +92,7 @@ macro_rules! player_rules {
     )+) => {
         $(player_operation! {
             $(#[$doc])* $name $fields [Ordinary] |worker, uid, $now|
-                player_rules!(@commit $policy, worker, uid, $now, $op, |$player, $package| {
+                worker.request(uid, $now, $crate::persist::$op).$policy(|$player, $package| {
                     $(let $package = $package.ok_or_else(|| $crate::ShardError::internal($missing))?;)?
                     $player.player.record_rule(stringify!($($rule)::+));
                     let $result = $($rule)::+(&mut $player.player $(, $arg)*)$(.map_err($map))? ?;
@@ -104,18 +103,6 @@ macro_rules! player_rules {
                     player_rules!(@reply $player, $response $(($($prefix),+))? $([$json])?)
                 })
         })+
-    };
-    (@commit user, $worker:ident, $uid:ident, $now:ident, $op:ident, $run:expr) => {
-        $worker.commit_user_request_checked($uid, $now, $crate::persist::$op, $run)
-    };
-    (@commit event, $worker:ident, $uid:ident, $now:ident, $op:ident, $run:expr) => {
-        $worker.commit_event_request($uid, $now, $crate::persist::$op, $run)
-    };
-    (@commit building, $worker:ident, $uid:ident, $now:ident, $op:ident, $run:expr) => {
-        $worker.commit_building_request($uid, $now, $crate::persist::$op, $run)
-    };
-    (@commit timed, $worker:ident, $uid:ident, $now:ident, $op:ident, $run:expr) => {
-        $worker.commit_timed_building_request($uid, $now, $crate::persist::$op, $run)
     };
     (@reply $player:ident, $response:ident [$json:expr]) => {
         $player.json_delta_reply(&$json, dtnext_contract::response::$response)
@@ -131,10 +118,8 @@ macro_rules! activity_operation {
     ) => {
         player_operation! {
             $name $fields [Ordinary] |worker, $uid, $now|
-                worker.commit_package_request(
-                    $uid, $now, $crate::persist::$operation, $missing,
-                    |$player, $package| $body,
-                )
+                worker.request($uid, $now, $crate::persist::$operation)
+                    .commit_package($missing, |$player, $package| $body)
         }
     };
     (impl $command:ty [$operation:ident, $missing:literal]
@@ -142,10 +127,8 @@ macro_rules! activity_operation {
     ) => {
         player_operation! {
             impl $command [Ordinary] |worker, $uid, $now, $value|
-                worker.commit_package_request(
-                    $uid, $now, $crate::persist::$operation, $missing,
-                    |$player, $package| $body,
-                )
+                worker.request($uid, $now, $crate::persist::$operation)
+                    .commit_package($missing, |$player, $package| $body)
         }
     };
 }
@@ -158,7 +141,7 @@ macro_rules! player_commands {
             $(#[$doc:meta])* $variant:ident
             $( { $($field:ident : $ty:ty),+ $(,)? } )?
             $( ( $value:ident : $arg:ty ) )?
-            => $method:ident($($param:expr),* $(,)?);
+            => $method:ident($($param:expr),* $(,)?) $(.$step:ident($($input:expr),* $(,)?))*;
         )+ }
         $($extra:item)*
     ) => {
@@ -172,7 +155,7 @@ macro_rules! player_commands {
                 $($prepare;)?
                 match command {
                     $( Self::$variant $( { $($field,)+ } )? $( ($value) )? =>
-                        $worker.$method($uid, $now $(, $param)*), )+
+                        $worker.$method($uid, $now $(, $param)*)$(.$step($($input),*))*, )+
                 }
             }
             ; fn command_name(&self) -> &'static str {

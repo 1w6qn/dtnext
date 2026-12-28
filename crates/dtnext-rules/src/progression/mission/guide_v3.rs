@@ -459,6 +459,7 @@ pub(super) fn confirm(
         v3::grant(&mut prepared, package, now, rewards)?
     };
     write_mission_node(&mut prepared, BUCKET, id, MISSION_STATE_CLAIMED, 1, 1)?;
+    prepared.record_rule("领取已完成的见习任务奖励");
     refresh(&mut prepared, package, now)?;
     *state = prepared;
     for point in points {

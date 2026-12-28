@@ -132,6 +132,21 @@ impl PostContext<'_> {
         shard_reply(out, self.endpoint.status)
     }
 
+    pub(in crate::server) async fn execute_with_assist_id<C>(
+        self,
+        friend: &serde_json::Value,
+        command: impl FnOnce(Option<String>) -> C,
+    ) -> PlayerResponse
+    where
+        C: dtnext_shard::PlayerOperation<Output = dtnext_shard::ShardReply>,
+    {
+        let assist = start_battle_assist(friend);
+        if !friend.is_null() && assist.is_none() {
+            return bad_request();
+        }
+        self.player().execute(command(assist)).await
+    }
+
     pub(in crate::server) async fn execute_with_assist<C>(
         self,
         friend: &serde_json::Value,
@@ -287,7 +302,7 @@ pub(in crate::server) async fn resolve_tower_assists(
 }
 
 /// 普通开战的助战形态来自 SquadFriendData.assistChar，实例号与本方编队无关。
-pub(in crate::server) fn start_battle_assist(friend: &serde_json::Value) -> Option<String> {
+fn start_battle_assist(friend: &serde_json::Value) -> Option<String> {
     use serde_json::Value;
 
     if let Some(char) = friend.get("assistChar") {

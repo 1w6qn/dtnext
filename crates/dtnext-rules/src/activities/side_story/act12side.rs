@@ -13,7 +13,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_TABLE};
 use crate::activities::shared::sidestory::stage_cleared;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::reward_claim::{DuplicateIds, Medals, Request, Requirement};
+use crate::reward_claim::{Medals, Request, Requirement};
 use content::{CHARM_LIST, CHARMS, IDS, MAIN_ENTRY, ORIGINAL, RERUN, TYPE};
 
 pub(crate) use battle::{
@@ -456,7 +456,7 @@ fn claim_milestone(
     } else {
         BTreeSet::new()
     };
-    let claim = reached.prepare(&already, DuplicateIds::Keep, |_, reward| {
+    let claim = reached.prepare(&already, |_, reward| {
         let converted = originally_claimed.contains(&reward.id)
             .then(|| content::repeat_reward(package, &reward.id, reward.count)).flatten();
         Ok([converted.unwrap_or(reward)])

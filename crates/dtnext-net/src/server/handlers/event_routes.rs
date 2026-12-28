@@ -3,28 +3,26 @@ use crate::bindings::PlayerResponse;
 use dtnext_contract::request;
 use dtnext_rules::backflow::NativeRewardClaim;
 use dtnext_shard::player_ops;
-use dtnext_shard::player_ops::activity::{Act5D1, Act5D1Action};
+use dtnext_shard::player_ops::activity::{Act5D1, Act5D1Action, BackflowNativeReward};
 
 crate::bindings::forward_commands! {
-    event_routes => request {
-        backflow_v2_get_disposable_reward(_) =>
-            player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::Welcome };
-        backflow_v2_get_sign_in_reward(req) =>
-            player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::SignIn(req.index) };
-        backflow_v2_get_mission_reward(req) =>
-            player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::MissionGroup(req.group_id) };
-        backflow_v2_auto_get_reward(_) =>
-            player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::AllMissions };
-        backflow_v2_get_point_reward(_) =>
-            player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::Points };
-    };
+    event_routes => request;
     manual { survey_start_survey, }
+    [BackflowNativeReward { action = NativeRewardClaim }] {
+        backflow_v2_get_disposable_reward as Welcome,
+        backflow_v2_auto_get_reward as AllMissions,
+        backflow_v2_get_point_reward as Points,
+    }
+    [BackflowNativeReward { action: NativeRewardClaim() }] {
+        backflow_v2_get_sign_in_reward as SignIn,
+        backflow_v2_get_mission_reward as MissionGroup,
+    }
     [Act5D1 { action: Act5D1Action }] {
         act5d1_get_info as GetInfo, act5d1_get_goods_list as GetGoodsList,
         act5d1_buy_rune as BuyRune, act5d1_buy_goods as BuyGoods,
     }
     [player_ops::activity] {
-        user_check_in as CheckIn, backflow_claim,
+        user_check_in as CheckIn, backflow_claim, act3d0_get_gacha_info as Act3D0GachaInfo,
         default_activity_shop_info,
         template_trap_set_trap_squad as TemplateTrapSetSquad,
         backflow_v2_get_show_detail as BackflowV2ShopPreview,

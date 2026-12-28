@@ -71,14 +71,8 @@ crate::bindings::forward_commands! {
             stage_id: req.stage_id,
             rune_ids,
         };
-        v2_battle_start(req, execute_with_assist(assist)) =>
-            player_ops::crisis::V2BattleStart {
-                map_id: req.map_id,
-                rune_slots: req.rune_slots,
-                squad: req.squad,
-                assist,
-            };
     };
+    [player_ops::crisis] { v2_battle_start via execute_with_assist(assist), }
 }
 
 fn challenge_point(point: Option<i64>, point_id: Option<&str>) -> Option<i64> {

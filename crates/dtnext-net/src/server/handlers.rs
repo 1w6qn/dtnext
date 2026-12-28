@@ -23,7 +23,7 @@ mod bindings {
     };
     pub(super) use crate::bindings::*;
     pub(super) use crate::server::activities::{
-        act_dp, arcade, halfidle, missions as activity_missions,
+        activity_battle, arcade, exhibition, halfidle, missions as activity_missions,
     };
     pub(super) use crate::server::game_modes::{boss_rush, rlv2, sandbox_v2, sandbox_v3};
     pub(super) use crate::server::multiplayer::{

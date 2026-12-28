@@ -16,7 +16,7 @@ use dtnext_shard::{PlayerOperation, ShardError, ShardReply, ShardResult};
 use crate::bindings::PlayerResponse;
 use crate::state::ServerState;
 
-pub(crate) mod activities;
+mod activities;
 pub(crate) mod assist;
 mod building;
 pub(crate) mod external_pay;
@@ -27,7 +27,6 @@ mod request;
 mod social;
 pub(crate) mod web_portal;
 
-use handlers::battle_support::start_battle_assist;
 pub(crate) use request::{
     is_account_capture_path, is_appstore_payment_path, GetContext, PostContext,
 };

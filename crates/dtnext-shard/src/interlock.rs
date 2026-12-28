@@ -3,7 +3,7 @@ use dtnext_rules::{interlock, StandardBattleFinishOutcome};
 use serde_json::to_vec;
 use crate::activities::push;
 use crate::commit::ReplyNotices;
-use crate::timeline::Battle as BattleTrace;
+use crate::timeline::Trace;
 
 use super::{persist, random_battle_id, response};
 use super::{PlayerWorker, ShardError, ShardReply, ShardResult, ShardWorker};
@@ -84,7 +84,7 @@ impl ShardWorker {
                             final_trial,
                         },
                     )?;
-                    trace = (outcome.result == 0).then(|| BattleTrace::start(&outcome, None));
+                    trace = (outcome.result == 0).then(|| Trace::start(&outcome, None));
                     let battle_id = to_vec(&outcome.battle_id)?;
                     let encode = if final_trial {
                         response::interlock_final_battle_start_body
@@ -116,13 +116,13 @@ impl ShardWorker {
                         battle_data.as_ref(),
                         final_trial,
                     )?;
-                    trace = result.applied.then(|| BattleTrace::finish(&result));
+                    trace = result.applied.then(|| Trace::finish(&result));
                     finish_reply(player, result, final_trial)?
                 }
             };
             Ok((ShardReply::plain(bytes), trace))
         };
-        self.commit_reply(uid, now, persist::OP_INTERLOCK, notices, apply)
+        self.request(uid, now, persist::OP_INTERLOCK).commit_reply(notices, |_, player, package| apply(player, package))
     }
 }
 

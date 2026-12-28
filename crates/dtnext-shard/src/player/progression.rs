@@ -32,25 +32,9 @@ impl PlayerWorker {
 
     pub(crate) fn activity_checkin_response(
         &mut self,
-        now: i64,
         action: &CheckinAction,
-        package: Option<&Package>,
-        switch_releases: Option<&std::collections::BTreeMap<String, i64>>,
-        totals: Option<&std::collections::BTreeMap<String, i64>>,
-        seed: u64,
+        fields: &serde_json::Value,
     ) -> ShardResult {
-        let package = package.ok_or_else(|| {
-            ShardError::internal("内容包未加载，无法处理活动登录或签到请求")
-        })?;
-        let fields = dtnext_rules::activity_checkin::claim(
-            &mut self.player,
-            package,
-            now,
-            action,
-            switch_releases,
-            totals,
-            seed,
-        )?;
         // 首次响应丢失后重试，仍重送该活动的状态和余额。
         let forced: &[&[&str]] = match action {
             CheckinAction::PrayReward { activity_id: Some(id), .. } =>
@@ -83,7 +67,7 @@ impl PlayerWorker {
                 part.as_bytes(),
             )));
         }
-        ShardReply::json_with_delta(&fields, &mut self.player, forced, "活动签到规则返回了非对象响应")
+        ShardReply::json_with_delta(fields, &mut self.player, forced, "活动签到规则返回了非对象响应")
     }
 
     pub(crate) fn trail_reward_reply(

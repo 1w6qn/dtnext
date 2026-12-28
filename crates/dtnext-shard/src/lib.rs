@@ -14,7 +14,6 @@ mod commit;
 mod control;
 mod enemy_duel;
 mod execution;
-mod fifth_anniv;
 mod football;
 mod gallery;
 mod halfidle;
@@ -195,6 +194,12 @@ pub struct ShardReply {
     pub gzip: bool,
 }
 
+impl From<Vec<u8>> for ShardReply {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::plain(bytes)
+    }
+}
+
 impl ShardReply {
     fn json(value: &(impl serde::Serialize + ?Sized)) -> ShardResult {
         Ok(Self::plain(serde_json::to_vec(value)?))
@@ -276,7 +281,7 @@ struct ShardWorker {
     players: HashMap<String, PlayerWorker>,
     social_directory: Arc<SocialDirectory>,
     /// 无持久化的分片用这个计数器给合成随机种子提供"序号"（有 WAL 时用记录序号）。
-    synthesis_seq: u64,
+    memory_write_seq: u64,
     /// 以启动配置为准，存储关闭或不可用时不能退回内存提交。
     memory_only: bool,
     store: Option<ShardStore>,
@@ -313,7 +318,7 @@ impl ShardWorker {
             residency: resident::Residency::new(settings.max_players, settings.max_hot_players),
             players: HashMap::new(),
             social_directory,
-            synthesis_seq: 0,
+            memory_write_seq: 0,
             memory_only: settings.memory_only,
             store,
             snapshot_interval,

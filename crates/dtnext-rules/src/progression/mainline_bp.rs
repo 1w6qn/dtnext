@@ -411,9 +411,9 @@ pub(crate) fn claim_missions(
     refresh_missions(&mut prepared, &missions)?;
     let mut rewards = Vec::new();
     let mut claimed = Vec::new();
-    let selection = Selection::missions(ID, claim);
+    let mut selected = Selection::missions(ID, claim).select_once();
     for mission in &missions {
-        if selection.includes(&mission.id)
+        if selected(&mission.id)
             && prepared.get_i64(&mission_path(&mission.id)) == Some(MISSION_STATE_ACTIVE)
             && prepared
                 .get(&["mission", "missions", "ACTIVITY", &mission.id, "progress"])
@@ -592,24 +592,19 @@ fn collect_honor_rewards(
     let start = state.get_i64_or_zero(&path("nextRewardIndex"))
         .rem_euclid(cycle_len);
     let points = state.get_i64_or_zero(&path("unconfirmedInfPoints"));
-    let full_cycles = count.div_euclid(cycle_len);
-    let tail = count.rem_euclid(cycle_len);
+    let (next, quantities) = crate::reward_claim::slots::cycle(cycle, start, count);
     let mut cost = 0i64;
-    for offset in 0..cycle_len {
-        let row = &cycle[((start + offset) % cycle_len) as usize];
-        let quantity = full_cycles + i64::from(offset < tail);
+    for (row, quantity) in quantities {
         cost = cost.saturating_add(row.token_num.saturating_mul(quantity));
-        if quantity > 0 {
-            for reward in &row.reward {
-                let mut reward = reward.clone();
-                reward.count = reward.count.saturating_mul(quantity);
-                rewards.push(reward);
-            }
+        for reward in &row.reward {
+            let mut reward = reward.clone();
+            reward.count = reward.count.saturating_mul(quantity);
+            rewards.push(reward);
         }
     }
     RuleError::reject_if(cost > points, "战备支援荣耀奖励点数不足")?;
     state.set_i64(&path("unconfirmedInfPoints"), points - cost)?;
-    state.set_i64(&path("nextRewardIndex"), (start + tail) % cycle_len)?;
+    state.set_i64(&path("nextRewardIndex"), next)?;
     state.record_rule("扣除战备支援荣耀点数并推进奖励周期");
     Ok(())
 }

@@ -21,17 +21,6 @@ impl Trace {
                 self.follow_handlers(tokens, action, file, report);
                 return Ok(());
             }
-            if own
-                && token.word == "macro_rules"
-                && word(tokens, i + 2) == "bind_purchase"
-                && let Some(body) = tokens.get(i + 3)
-                && word(&body.inner, 0) == "("
-                && word(&body.inner[0].inner, 0) == action
-            {
-                line = Some(token.line);
-                self.purchase(domain, token.line, file, report);
-                break;
-            }
             if word(tokens, i + 1) != "!" || word(tokens, i + 2) != "{" {
                 continue;
             }
@@ -102,7 +91,7 @@ impl Trace {
                                 name.context("转发缺少契约变体")?,
                             );
                         }
-                    } else if let Some(parent) = scope.inner.last() {
+                    } else if let Some(parent) = scope.inner.iter().take_while(|token| token.word != ",").last() {
                         self.constructor(&parent.word, name.context("转发缺少契约变体")?);
                     }
                 }
@@ -111,14 +100,14 @@ impl Trace {
                         line = Some(entry[0].line);
                     }
                 }
-                "bind_purchases" if own => {
+                "bind_purchases" if word(args, 0) == domain => {
                     if let Some(row) = args
                         .split(|t| t.word == ";")
                         .find(|row| word(row, 0) == action)
                     {
                         line = Some(row[0].line);
                         self.inspect(row, file);
-                        self.purchase("shop", row[0].line, file, report);
+                        self.purchase(domain, row[0].line, file, report);
                     }
                 }
                 "player_commands" if own => {
@@ -186,6 +175,7 @@ impl Trace {
             &file.path,
             line,
         );
+        self.methods.insert(("run".into(), Some("crates/dtnext-shard/src/update.rs".into())));
         self.methods.insert((
             factory.into(),
             Some("crates/dtnext-shard/src/update/shop.rs".into()),
