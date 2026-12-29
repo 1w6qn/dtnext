@@ -1,5 +1,7 @@
 mod auxiliary;
 mod checkpoint;
+pub(crate) mod import;
+pub(crate) mod partitions;
 mod submission;
 
 use std::collections::BTreeMap;
@@ -15,8 +17,8 @@ use dtnext_store::PlayerStore as PlayerDb;
 use self::auxiliary::AuxProjection;
 use self::checkpoint::SnapshotCycle;
 use crate::commit::PlayerWrite;
-use crate::partition_wal::{
-    self, AuxRows, EncodedSnapshot, PendingState, SeedTemplate, AUX_NEXT, OP_AUX_ONLY,
+use self::partitions::{
+    AuxRows, EncodedSnapshot, PendingState, SeedTemplate, AUX_NEXT, OP_AUX_ONLY,
 };
 use crate::{persist, PlayerSeed, ShardWorker};
 
@@ -30,13 +32,13 @@ struct PendingPlayer {
 pub(super) struct ShardStore {
     // 分片生命周期内种子和内容包固定；只供无存档且无 WAL 的新账号使用。
     seed_template: Option<SeedTemplate>,
-    pub(super) exchange_guard: Option<std::sync::Arc<crate::arkhub::ExchangeJournal>>,
+    pub(super) exchange_guard: Option<std::sync::Arc<crate::multiplayer::arkhub::ExchangeJournal>>,
     shard_id: u32,
     db: PlayerDb,
     aux: AuxProjection,
     pending: BTreeMap<String, PendingPlayer>,
     wal: WalWriter,
-    encoder: partition_wal::Encoder,
+    encoder: partitions::Encoder,
     pub(super) request: Option<crate::execution::RequestOrigin>,
     /// 最近一次快照覆盖到的序号（< seq 的记录都已落库）。
     snapshot_seq: u64,
@@ -120,7 +122,7 @@ impl PreparedStore {
             db,
             pending,
             wal: recovery.wal,
-            encoder: partition_wal::Encoder::default(),
+            encoder: partitions::Encoder::default(),
             request: None,
             snapshot_seq,
             last_snapshot_at: Instant::now(),
@@ -282,7 +284,7 @@ impl ShardStore {
             None if records.is_empty() => return Ok(None),
             None => (0, None),
         };
-        let (mut state, full) = partition_wal::restore(uid, state, records, base_seq)?;
+        let (mut state, full) = partitions::restore(uid, state, records, base_seq)?;
         if full {
             self.pending
                 .get_mut(uid)

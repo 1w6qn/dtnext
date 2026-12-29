@@ -1,9 +1,9 @@
 //! 资源点按产出者所在房间写入 buff.point。跨房间转化按依赖顺序计算，源资源仍可供其他技能使用。
 
-use crate::building_timeline::ActivationFlag;
+use crate::timeline::ActivationFlag;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use dtnext_rules_core::prelude::*;
-use crate::building_skills::{ActiveBuff, Operator};
+use crate::skills::{ActiveBuff, Operator};
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::room::RoomSlot;
 use crate::skill_text::{cc_terms, percentages, skill_values, stat_values, SkillValue};
@@ -83,7 +83,7 @@ fn step_after_phrase(text: &str, phrase: &str) -> Option<i64> {
 }
 
 fn faction_term(text: &str) -> Option<&str> {
-    crate::room_speed::description_term_id(text)
+    crate::room::speed::description_term_id(text)
         .filter(|term| !term.starts_with("cc.nation."))
 }
 
@@ -209,7 +209,7 @@ fn for_each_producer<'a>(
                         Some((*inst, id))
                     })
                     .collect();
-                let power = crate::room_speed::power_room_count(slots, active, &power_staff, package);
+                let power = crate::room::speed::power_room_count(slots, active, &power_staff, package);
                 let count = |room: &str| slots.iter().filter(|slot| slot.room_type == room).count() as i64;
                 // 两个产出公式只写在 cc.bd_wang_1 和 cc.bd_wang_2 的术语说明中。
                 points.insert("bd_wang_1".to_owned(), count("TRADING") + power);

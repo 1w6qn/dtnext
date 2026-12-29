@@ -7,7 +7,7 @@ use dtnext_rules::autochess::AutoChessData;
 use sha2::{Digest, Sha256};
 
 use super::LOG_TARGET;
-use crate::autochess::rooms::RoomJournal;
+use crate::multiplayer::autochess::rooms::RoomJournal;
 use crate::ShardOptions;
 
 pub(super) struct Catalogs {

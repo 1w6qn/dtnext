@@ -1,55 +1,49 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
 
 mod activities;
-mod advanced_gacha;
-mod april_fool;
-mod arcade;
-mod arkhub;
-mod autochess;
-mod autochess_verify1;
 mod building;
 mod combat;
 mod commit;
 mod control;
-mod enemy_duel;
+mod economy {
+    pub(crate) mod gacha;
+    pub(crate) mod pay;
+}
 mod execution;
-mod gallery;
-mod halfidle;
-mod interlock;
 mod mail;
-mod multiplay;
-mod multiplay_v3;
-mod multiplay_verify2;
-mod partition_wal;
-mod pay;
+mod modes {
+    pub(crate) mod rlv2;
+    mod rune;
+    mod sandbox;
+}
+mod multiplayer {
+    pub(crate) mod arkhub;
+    pub(crate) mod autochess;
+    mod enemy_duel;
+    mod interlock;
+    mod multiplay;
+    pub(crate) mod team_quest;
+    pub(crate) mod vec_break;
+}
 mod persist;
 mod player;
 pub mod player_ops;
-mod quest_battle;
 mod reply;
 mod resident;
 mod resources;
-mod rlv2;
 mod router;
-mod rune;
 mod runtime;
-mod sandbox;
-mod save_import;
-mod server_notice;
 mod social;
-mod stage_fog;
 mod storage;
 mod sync;
-mod team_quest;
 mod timeline;
 mod update;
-mod vec_break;
 
 use player::PlayerWorker;
 use social::SocialDirectory;
 use control::validate_control_token;
 pub use execution::{with_endpoint, PlayerOperation};
-pub use arkhub::{
+pub use multiplayer::arkhub::{
     arkhub_pixel_publish_period, arkhub_pixel_shard, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES,
     ARKHUB_PIXEL_PUBLISH_LIMIT,
 };
@@ -78,7 +72,7 @@ pub use router::{
     ControlError, ControlHandle, ControlRequest, ControlResult, ControlRouter, ShardDispatchError,
     ShardHandle, ShardRouter,
 };
-pub use save_import::{preview_new_import, SaveImportError};
+pub use storage::import::{preview_new_import, SaveImportError};
 use storage::ShardStore;
 
 use std::collections::hash_map::DefaultHasher;

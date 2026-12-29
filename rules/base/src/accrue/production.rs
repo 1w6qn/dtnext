@@ -6,7 +6,7 @@ pub(super) mod elapsed {
     };
     use crate::clue::ClueConstants;
     use crate::ext::{ext_get, ext_set, ext_set_i64};
-    use crate::building_skills::Operator;
+    use crate::skills::Operator;
     use crate::manufacture::ManufactFormula;
     use crate::mood::{MAX_AP, MOOD_AP_PER_POINT};
     use crate::trading::{next_order_completion, TradingConstants};
@@ -385,7 +385,7 @@ pub(super) mod elapsed {
         }
         state.set_f64(
             &["building", "status", "labor", "buffSpeed"],
-            crate::room_speed::round4(speed),
+            crate::room::speed::round4(speed),
         )?;
         Ok(())
     }
@@ -414,7 +414,7 @@ pub(super) mod elapsed {
         // 用工作秒结算，避免按秒累加 1/周期的误差把整架延迟到满仓消费之后。
         // 仅消除万分位速率网格附近的浮点误差，不截断导入档的额外小数。
         let work = previous * period + elapsed * speed;
-        let rounded = crate::room_speed::round4(work);
+        let rounded = crate::room::speed::round4(work);
         let work = if (work - rounded).abs() <= 4.0 * f64::EPSILON * period.max(work.abs()) {
             rounded
         } else {
@@ -447,7 +447,7 @@ pub(super) mod hire {
     //! processPoint 表示本次联络的剩余工作量。
 
     use crate::ext::ext_get_i64;
-    use crate::room_speed::{round4, stable_points, work_ratio};
+    use crate::room::speed::{round4, stable_points, work_ratio};
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::tables::BUILDING_TABLE;
 

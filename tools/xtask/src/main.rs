@@ -1,8 +1,10 @@
 mod artifacts;
 mod build;
 mod check;
-mod client_bridge;
-mod client_restore;
+mod client {
+    pub(super) mod bridge;
+    pub(super) mod restore;
+}
 mod command;
 mod gui;
 mod maintenance;
@@ -129,8 +131,8 @@ fn dispatch() -> Result<()> {
         }
         "scaffold" => scaffold::run(rest),
         "check" => check::run(rest),
-        "client-bridge" => client_bridge::run(rest),
-        "client-restore" => client_restore::run(rest),
+        "client-bridge" => client::bridge::run(rest),
+        "client-restore" => client::restore::run(rest),
         "contract" => command::contract(rest),
         "gui" => gui::run(CargoOptions::default(), rest.iter().map(String::as_str)),
         "bench-multi" => maintenance::bench_multi(rest),

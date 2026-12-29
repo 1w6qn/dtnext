@@ -11,7 +11,7 @@ use dtnext_state::{PlayerState, WalletCurrency};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use dtnext_rules_base::building_timeline::{self as building, BuildingTickResources, CURRENT_VERSION};
+use dtnext_rules_base::timeline::{self as building, BuildingTickResources, CURRENT_VERSION};
 
 mod boost;
 include!("planner/planning.rs");

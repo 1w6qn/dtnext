@@ -1,7 +1,7 @@
 //! 规则在候选态执行。回包和日志均准备成功后，分片才发布玩家状态及关联缓存。
 use super::*;
 use crate::activities::checkin::PreparedCounter;
-use crate::partition_wal::{AuxRows, EncodedSnapshot, PendingState};
+use crate::storage::partitions::{AuxRows, EncodedSnapshot, PendingState};
 use dtnext_rules::system_push::RequestNotices;
 use dtnext_store::wal::AppendDurability;
 use std::panic::Location;

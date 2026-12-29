@@ -624,7 +624,7 @@ pub(crate) mod mission_rules {
             }
             ("CompleteStageCondition", "8" | "10" | "11") => {
                 let reached = battle.is_some_and(|(stage, rank, _, info)| {
-                    stage_records::battle_threshold(meta, stage, rank, info, &Value::Null)
+                    stage::records::battle_threshold(meta, stage, rank, info, &Value::Null)
                 });
                 (1, saved.max(i64::from(reached)))
             }

@@ -1,6 +1,6 @@
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
-use crate::activities::shared::sidestory::stage_cleared as cleared;
+use crate::activities::shared::side_story::stage_cleared as cleared;
 use crate::ext::{ext_get, ext_set};
 use crate::reset::latest_game_day_start;
 use crate::PlayerEdit;
@@ -644,7 +644,7 @@ pub(crate) mod mission_rules {
         if !content::main_entry_cleared(state) {
             return Ok(());
         }
-        stage_clear::ClearRule::LoneTrail.apply(state, pkg, edition, None)
+        stage::clear::ClearRule::LoneTrail.apply(state, pkg, edition, None)
     }
 
     pub(crate) fn record_lone_trail_battle(
@@ -659,7 +659,7 @@ pub(crate) mod mission_rules {
             return Ok(());
         }
         let edition = some_or!(content::edition_at(pkg, started_at, false), return Ok(()));
-        stage_clear::ClearRule::LoneTrail.apply(state, pkg, edition, Some((stage, rank, runs)))
+        stage::clear::ClearRule::LoneTrail.apply(state, pkg, edition, Some((stage, rank, runs)))
     }
 
     pub(crate) fn claim_open(

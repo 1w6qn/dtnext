@@ -6,9 +6,9 @@ use std::io;
 use serde_json::Value;
 
 use super::{
-    battle_protocol::*,
+    protocol::battle::*,
     codec::{self, CharacterBattleStatus, ChessPosition, Frame, RoundEnemyInfo, SceneInfo},
-    team_protocol::{self as team, connection_state, player_state, team_state},
+    protocol::team::{self, connection_state, player_state, team_state},
 };
 
 pub(super) fn string<'a>(value: &'a Value, key: &str) -> &'a str {

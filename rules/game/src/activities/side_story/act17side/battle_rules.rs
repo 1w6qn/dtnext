@@ -47,7 +47,7 @@ pub mod battle {
         }
 
         pub(crate) fn adjust_drops(&self, round: DropRound<'_>, drops: &mut Drops) {
-            crate::activities::shared::sidestory::battle::clear_currency(
+            crate::activities::shared::side_story::battle::clear_currency(
                 &mut drops.first, &mut drops.normal, |id| compass_group(id).is_some(),
             );
             let compass = match self.group {
@@ -602,14 +602,14 @@ pub(crate) mod mission_rules {
         let reaches = |index| param(index).parse().is_ok_and(|gate: i64| ctx.complete_state >= gate);
         let stage_matches = |index| param(index).split('^').any(|stage| stage == ctx.stage_id);
         match (meta.template.as_str(), param(0)) {
-            ("CompleteStageAct", _) if stage_clear::matches_clear(meta, ctx.stage_id, ctx.complete_state) => {
+            ("CompleteStageAct", _) if stage::clear::matches_clear(meta, ctx.stage_id, ctx.complete_state) => {
                 ctx.runs
             }
             ("StageWithCondition", "0") if stage_matches(1) => {
                 dtnext_rules_core::battle_stats::enemy_total(ctx.enemy_stats, "killed", |id| id == param(2))
                     .saturating_mul(ctx.runs)
             }
-            ("CompleteStageCondition", _) => i64::from(stage_records::battle_threshold(
+            ("CompleteStageCondition", _) => i64::from(stage::records::battle_threshold(
                 meta, ctx.stage_id, ctx.complete_state, ctx.extra_info, ctx.enemy_stats,
             )),
             ("CompleteStageWithTechTree", "0") if ctx.tech_recorded && stage_matches(2) && reaches(1) => {

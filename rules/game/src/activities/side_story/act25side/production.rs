@@ -18,7 +18,7 @@ pub mod content {
         "char_4006_melnte",
     ];
 
-    crate::activities::shared::sidestory::story_stages! {
+    crate::activities::shared::side_story::story_stages! {
         STAGE_PREFIX, RETRO;
         active: |pkg, now| edition_at(pkg, now, false),
         allowed: |state, stage, archived| {

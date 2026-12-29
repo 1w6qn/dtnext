@@ -58,7 +58,7 @@ pub(super) enum Dialog {
     Services,
     StartPage,
     Slot(Option<String>, Entity<InputState>, bool),
-    OfficialImport(official_import::Draft),
+    OfficialImport(official::import::Draft),
     Colors([Entity<InputState>; 4]),
     Acquire(Option<PathBuf>),
     Release(library::Release),

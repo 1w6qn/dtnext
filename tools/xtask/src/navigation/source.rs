@@ -112,7 +112,7 @@ fn tokens(stream: TokenStream) -> Vec<Token> {
 }
 
 impl File {
-    fn new(path: &str, text: String) -> Self {
+    pub(super) fn new(path: &str, text: String) -> Self {
         Self {
             path: path.into(),
             text,

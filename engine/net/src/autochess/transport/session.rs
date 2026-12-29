@@ -15,7 +15,7 @@ use crate::{
         codec::{self, message_id as wire, Frame},
         native_capture::Capture,
         projection::{list, number, string, BattleProjection as View},
-        team_protocol::{self as team, TeamRequest},
+        protocol::team::{self, TeamRequest},
     },
     ServerState,
 };

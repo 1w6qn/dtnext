@@ -1,4 +1,4 @@
-use crate::activities::missions::stage_records;
+use crate::activities::missions::stage;
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::battle_stats;
 use dtnext_rules_core::prelude::*;
@@ -38,7 +38,7 @@ fn daily_matches(
         return false;
     }
     match (condition.as_str(), rest) {
-        ("8" | "9", [event, threshold]) => stage_records::event_threshold(
+        ("8" | "9", [event, threshold]) => stage::records::event_threshold(
             &stats["extraBattleInfo"], &stats["enemyStats"], targets, event, threshold, condition == "8",
         ),
         ("12", []) => targets.split('^')

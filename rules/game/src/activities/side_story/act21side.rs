@@ -7,7 +7,7 @@ use crate::medal_progress::settle_activity_medals;
 use crate::PlayerEdit;
 use dtnext_rules_core::activity::{main_entry_cleared, MAIN_ENTRY as ENTRY_STAGE};
 use dtnext_rules_core::prelude::*;
-use crate::activities::shared::sidestory::stage_cleared as stage_clear;
+use crate::activities::shared::side_story::stage_cleared as stage_clear;
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 use content::{Content, Gain, Logic, Ring, Task, TaskKind, Unlock};
 
@@ -32,7 +32,7 @@ pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Op
 pub use battle::stage_belongs;
 
 fn retro_available(package: &Package, now: i64) -> bool {
-    crate::activities::shared::sidestory::archive_open(package, RETRO, now)
+    crate::activities::shared::side_story::archive_open(package, RETRO, now)
 }
 
 fn retro_unlocked(state: &mut PlayerState) -> bool {
@@ -587,7 +587,7 @@ pub(crate) mod mission_rules {
             return Ok(());
         }
         for meta in activity_definitions(pkg, edition, false) {
-            stage_clear::initialize_mission(state, pkg, &meta)?;
+            stage::clear::initialize_mission(state, pkg, &meta)?;
         }
         Ok(())
     }
@@ -624,9 +624,9 @@ pub(crate) mod mission_rules {
         let branch = param_at(meta, 0);
         match (meta.template.as_str(), branch) {
             ("CompleteAnyStage" | "CompleteStageAct", _) => {
-                stage_clear::matches_clear(meta, battle.stage, battle.rank)
+                stage::clear::matches_clear(meta, battle.stage, battle.rank)
             }
-            ("CompleteStageCondition", "8" | "9") => stage_records::battle_threshold(
+            ("CompleteStageCondition", "8" | "9") => stage::records::battle_threshold(
                 meta, battle.stage, battle.rank, battle.extra_info, battle.enemy_stats,
             ),
             ("CompleteStageCondition", "13") => {

@@ -374,7 +374,7 @@ impl Envelope {
                     let room = state.get(&["building", "rooms", "MANUFACTURE", id])?;
                     let capacity = room["capacity"].as_i64().unwrap_or(0);
                     let extra = factory.entry(r.seats).or_insert_with(|| {
-                        rules::room_speed::manufacture_capacity_bonus_bound(
+                        rules::room::speed::manufacture_capacity_bonus_bound(
                             model.package,
                             state,
                             r.seats,
@@ -759,7 +759,7 @@ impl Envelope {
             let holder_can_trade = permits_trade(&long.holder);
             let possible_center = pool.iter().copied().filter(|id| *id != long.holder && !manufacturers.contains(id)).collect::<Vec<_>>();
             let center_base = model.rooms.iter().find(|r| r.kind == "CONTROL" && r.auto_assignment)
-                .and_then(|_| rules::room_speed::trade_opening_base_with_required_center(
+                .and_then(|_| rules::room::speed::trade_opening_base_with_required_center(
                     model.package, &mut state, &possible_center, required.controller));
             let synthetic = long.strongest_relaxed_holder_crew(pool.iter().copied().filter(|id| permits_trade(id)));
             let clock = long.crew_order_clock(&mut state, first.start, duration);
@@ -848,7 +848,7 @@ impl Envelope {
         if gold.min_hunters == gold.hunters.len() { required_makers.extend(&gold.hunters); }
         let center_candidates = pool.iter().copied().filter(|id| *id != opening.holder && !required_makers.contains(id))
             .collect::<Vec<_>>();
-        let control_base = rules::room_speed::trade_opening_base_with_required_center(
+        let control_base = rules::room::speed::trade_opening_base_with_required_center(
             model.package, &mut state, &center_candidates, gold.controller);
         let trade_free = |id| id != gold.controller && !required_makers.contains(&id);
         let relevant = roles.values().flat_map(|ids| ids.iter().copied()).collect::<BTreeSet<_>>();

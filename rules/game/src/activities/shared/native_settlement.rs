@@ -7,7 +7,7 @@ use dtnext_rules_core::stage::{StandardBattleStage, COMPLETE_STATE};
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use crate::battle::activity::{DropRound, Drops};
 use crate::battle::drop_patterns;
-use super::sidestory::battle::{FixedDrops, stage_rewards};
+use super::side_story::battle::{FixedDrops, stage_rewards};
 use super::window::ActivityPeriod;
 
 fn scoped(stage: &str) -> Option<&str> {

@@ -9,7 +9,7 @@ use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::activity::main_entry_cleared;
 use dtnext_rules_core::prelude::*;
-use crate::activities::shared::sidestory::{ActivityEntry, stage_cleared as passed};
+use crate::activities::shared::side_story::{ActivityEntry, stage_cleared as passed};
 use crate::activities::shared::battle::GrantedBattle;
 use dtnext_rules_core::squad::squad_inst_ids;
 use crate::ext::{ext_get_i64, ext_set_i64};

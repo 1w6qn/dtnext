@@ -263,7 +263,7 @@ pub mod drops {
         Ok(true)
     }
 
-    crate::activities::shared::sidestory::story_stages! {
+    crate::activities::shared::side_story::story_stages! {
         "act29side_", RETRO;
         active: active_id,
         entries: ["act29side_st01", "act29side_ex01", "act29side_s01"],

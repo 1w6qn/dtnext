@@ -20,7 +20,7 @@ mod activities;
 pub(crate) mod assist;
 mod building;
 pub(crate) mod external_pay;
-mod game_modes;
+mod modes;
 mod handlers;
 mod multiplayer;
 mod request;

@@ -1,12 +1,12 @@
 //! 回收站按已完成房间的业务时间累计。线格式见 2.7.91 PlayerBuildingRecycle。
 
-use crate::building_timeline::ActivationFlag;
+use crate::timeline::ActivationFlag;
 use dtnext_rules_core::tables::BUILDING_TABLE as TABLE;
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
-use crate::building_skills::ActiveBuff;
+use crate::skills::ActiveBuff;
 use dtnext_rules_core::prelude::*;
 use crate::mood;
-use crate::room_speed::round4 as round_speed;
+use crate::room::speed::round4 as round_speed;
 use std::collections::{BTreeMap, HashMap};
 
 const MOOD_COST_PROJECTION: &[&str] = &["building", "recycleMoodCostProjectionAt"];

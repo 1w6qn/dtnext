@@ -3,7 +3,7 @@ mod room;
 mod training_reductions;
 mod upgrade;
 
-use crate::building_skills::Operator;
+use crate::skills::Operator;
 use dtnext_rules_core::character::{char_key, char_row, ProfileRow, SkillEdit};
 use dtnext_rules_core::prelude::*;
 use room::{

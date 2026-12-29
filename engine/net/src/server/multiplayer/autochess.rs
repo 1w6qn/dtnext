@@ -1,3 +1,5 @@
+pub(in crate::server) mod verify1;
+
 use dtnext_rules::autochess::chess_pool::system_assist_chess_id;
 use dtnext_rules::social::Friend;
 use dtnext_shard::player_ops::autochess::{AutoChess, AutoChessVerify1};
@@ -89,7 +91,7 @@ impl AssistMode {
                 query["legacySeason"] = json!(legacy_season(ctx));
                 assist_list(ctx, friends, &query).await
             }
-            Self::Verify1 => super::autochess_verify1::assist_list(ctx, friends, &query).await,
+            Self::Verify1 => verify1::assist_list(ctx, friends, &query).await,
         };
         let mut args = match self {
             Self::Season => json!({"actId": activity}),

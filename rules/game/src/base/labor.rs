@@ -92,7 +92,7 @@ fn buy_labor_inner(
     }
     let next = current + units;
     state.set_i64(&["building", "status", "labor", "value"], next)?;
-    crate::mission_progress::on_cost_ap(state, package, ap_spent)?;
+    crate::mission::progress::on_cost_ap(state, package, ap_spent)?;
     Ok(BuyLaborOutcome {
         applied: true,
         ap_spent,

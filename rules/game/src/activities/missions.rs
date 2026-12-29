@@ -29,14 +29,16 @@ pub(crate) mod act53side;
 use crate::activities::events::act5d0::mission_rules as act5d0;
 pub(crate) use crate::activities::events::act9d0::mission_rules as act9d0;
 use crate::activities::side_story::act17side::mission_rules as deepsea;
-pub(crate) use crate::activities::standalone::default_activity::mission_rules as default_activity;
+pub(crate) use crate::activities::standalone::default::mission_rules as default_activity;
 pub(crate) use crate::activities::standalone::halfidle::mission_rules as halfidle;
 pub(crate) mod mainss;
-pub(crate) mod stage_clear;
-pub(crate) mod stage_records;
-pub(super) use stage_records::edition_progress;
-pub use stage_records::{refresh_act32side_missions, refresh_act55side_missions};
-pub(crate) use stage_records::{advance_act55side_missions, refresh_act36side_missions, refresh_act54side_missions};
+pub(crate) mod stage {
+    pub(crate) mod clear;
+    pub(crate) mod records;
+}
+pub(super) use stage::records::edition_progress;
+pub use stage::records::{refresh_act32side_missions, refresh_act55side_missions};
+pub(crate) use stage::records::{advance_act55side_missions, refresh_act36side_missions, refresh_act54side_missions};
 
 pub use act11d0::refresh_wolumonde;
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
@@ -74,7 +76,7 @@ pub(crate) use halfidle::refresh as refresh_halfidle_missions;
 pub(crate) use mainss::advance_mainss_missions;
 pub use mainss::refresh_mainss_missions;
 pub(crate) use mainss::refresh_mainss_permanent_missions;
-pub(crate) use stage_clear::StageMissionActivity;
+pub(crate) use stage::clear::StageMissionActivity;
 
 pub(crate) use act13d5::{refresh_act13d5_missions, update_act13d5_mission, update_act13d5_missions};
 

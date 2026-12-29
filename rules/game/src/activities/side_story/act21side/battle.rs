@@ -8,7 +8,7 @@ use super::{
     sync_map, task_path,
 };
 
-crate::activities::shared::sidestory::story_stages! {
+crate::activities::shared::side_story::story_stages! {
     "act21side_", RETRO;
     active: |pkg, now| edition_at(pkg, now, false),
 }
@@ -22,7 +22,7 @@ pub(super) fn seed_stage_entries(
     if mode != RETRO && edition_at(package, now, false).is_none() {
         return Ok(());
     }
-    crate::activities::shared::sidestory::seed_stage_entries(
+    crate::activities::shared::side_story::seed_stage_entries(
         state,
         package,
         now,

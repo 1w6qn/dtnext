@@ -1,13 +1,9 @@
-mod effects_active;
-pub(super) use effects_active::{bands, difficulty};
+pub(super) use effects::active::{bands, difficulty};
 pub(super) mod battle;
-mod battle_loot;
 pub(super) mod effects;
 pub(super) mod mechanics;
 pub(crate) mod opening;
 pub(crate) mod progress;
-pub(crate) mod relic_archive;
-pub(super) mod relic_exchange;
 pub(super) mod relics;
 pub(super) use relics::reward_pools;
 pub(crate) mod scrap;
@@ -55,7 +51,7 @@ pub(in crate::rlv2) mod battle_finish {
     use crate::rlv2::battle::policy::finish::*;
     use crate::rlv2::{
         add_hp, clamp_hp_current, battle::experience, map, mercenary, portal,
-        rogue_6::{bands, battle, battle_loot, difficulty, mechanics, relic_archive, relics::{self, triggers}, scrap, story},
+        rogue_6::{bands, battle, difficulty, mechanics, relics::{self, triggers}, scrap, story},
     };
 
     pub(in crate::rlv2) struct Rogue6;
@@ -98,7 +94,7 @@ pub(in crate::rlv2) mod battle_finish {
             }
             if r.damage.hp > 0 && p.player["property"]["hp"]["current"].as_i64() == Some(0) { r.victory = false; }
             if report.played_out() {
-                relic_archive::record_battle(p.state, p.pkg, &current, b.snapshot, b.stage, r.victory, observed_hp_loss)?;
+                relics::archive::record_battle(p.state, p.pkg, &current, b.snapshot, b.stage, r.victory, observed_hp_loss)?;
             }
             r.vehicle_run = Some(current);
             Ok(false)
@@ -148,7 +144,7 @@ pub(in crate::rlv2) mod battle_finish {
             Ok((after - before).max(0))
         }
         fn prepare_award(&self, p: &mut BattlePhase<'_, '_, '_>, current: &Value, r: &mut Resolution) -> RuleResult {
-            if r.victory { r.verdict.base_award = Some(battle_loot::base_award(p.state, current, p.battle)?); }
+            if r.victory { r.verdict.base_award = Some(battle::loot::base_award(p.state, current, p.battle)?); }
             Ok(())
         }
         fn before_player_save(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution) -> RuleResult {
@@ -217,7 +213,7 @@ pub(in crate::rlv2) mod battle_finish {
             let b = p.battle;
             let mut rewards = Vec::new();
             if b.hunt && !b.hunt_boss {
-                battle_loot::tickets(p, &mut rewards)?;
+                battle::loot::tickets(p, &mut rewards)?;
                 return Ok(rewards);
             }
             let base = p.result.verdict.base_award.map_or(0, |(_, gold)| gold);
@@ -225,7 +221,7 @@ pub(in crate::rlv2) mod battle_finish {
             if gold > 0 {
                 rewards.push(json!({"index":0,"done":0,"items":[{"id":"rogue_6_gold","count":gold,"sub":0}]}));
             }
-            battle_loot::tickets(p, &mut rewards)?;
+            battle::loot::tickets(p, &mut rewards)?;
             let snapshot = b.snapshot;
             let hunt_mark = relics::HUNT_MARK;
             if snapshot["huntMark"].as_bool() == Some(true) && !crate::rlv2::has_relic(&p.current, hunt_mark) {
@@ -237,7 +233,7 @@ pub(in crate::rlv2) mod battle_finish {
                     snapshot["battleId"].str_or_empty(), &mut rewards,
                 );
             }
-            battle_loot::append(p, &mut rewards)?;
+            battle::loot::append(p, &mut rewards)?;
             Ok(rewards)
         }
     }

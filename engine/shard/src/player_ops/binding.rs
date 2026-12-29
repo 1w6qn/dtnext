@@ -1,7 +1,10 @@
 // 日志过滤与订阅依赖迁移前的 target，合并处理函数时保留原分类。
 macro_rules! operation_info {
-    (worker, $($fields:tt)+) => {
-        tracing::info!(target: concat!(module_path!(), "::worker"), $($fields)+)
+    (worker($domain:ident), $($fields:tt)+) => {
+        tracing::info!(
+            target: concat!("dtnext_shard::player_ops::", stringify!($domain), "::worker"),
+            $($fields)+
+        )
     };
     ($module:literal, $($fields:tt)+) => {
         tracing::info!(target: concat!("dtnext_shard::", $module), $($fields)+)

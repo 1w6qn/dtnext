@@ -434,7 +434,7 @@ pub mod progress {
                 }
             }
             if activities.kind == BattleStage::Act36Side {
-                crate::activities::missions::stage_records::record_clear(
+                crate::activities::missions::stage::records::record_clear(
                     state,
                     package,
                     started_at,

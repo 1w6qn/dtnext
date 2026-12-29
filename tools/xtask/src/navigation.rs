@@ -3,6 +3,7 @@ mod coupling;
 mod routes;
 mod source;
 
+pub(crate) use routes::handler_path;
 pub(crate) use source::{OPERATIONS, Operation, operations};
 
 use anyhow::{Result, ensure};

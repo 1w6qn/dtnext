@@ -315,7 +315,7 @@ pub mod favor {
     use crate::act20side::{self, battle as cart};
     use crate::multiplayer::interlock;
     use crate::act46side::battle as snow_mountain;
-    use crate::activities::shared::sidestory::SideStory;
+    use crate::activities::shared::side_story::SideStory;
     use crate::activity_checkin::year5;
     use dtnext_rules_core::squad::squad_inst_ids;
 

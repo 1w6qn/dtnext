@@ -1,9 +1,12 @@
 use crate::{PlayerState, PlayerWorker, RuleError, ShardError, ShardResult, random_battle_id, response};
 use serde_json::{Value, to_vec};
 
+mod april_fool;
+mod arcade;
 pub(crate) mod checkin;
-mod default_activity;
+mod halfidle;
 mod mission;
+mod shop;
 pub(crate) mod push;
 pub(crate) mod refresh;
 

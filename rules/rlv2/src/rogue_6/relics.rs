@@ -3,6 +3,8 @@ use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod archive;
+pub(in crate::rlv2) mod exchange;
 pub(in crate::rlv2) mod triggers;
 pub(in crate::rlv2) mod reward_pools;
 pub(in crate::rlv2) mod surprise {

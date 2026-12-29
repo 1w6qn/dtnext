@@ -4,7 +4,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use crate::activities::shared::window::ActivityPeriod;
-use crate::activities::shared::sidestory::{self, stage_cleared as passed};
+use crate::activities::shared::side_story::{self, stage_cleared as passed};
 use crate::PlayerEdit;
 
 pub(crate) const ID: &str = "act45side";
@@ -60,7 +60,7 @@ pub fn stage_belongs(stage: &str) -> bool {
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
-    active(package, now, false) && sidestory::stage_valid(package, stage, now)
+    active(package, now, false) && side_story::stage_valid(package, stage, now)
 }
 
 pub(crate) fn favor_bonus(package: &Package, now: i64, char_id: &str) -> bool {
@@ -104,7 +104,7 @@ pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> 
 }
 
 fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    sidestory::seed_static_entries(
+    side_story::seed_static_entries(
         state, package, ["act45side_st01", "act45side_ex01"], |id| stage_open(package, id, now),
     )
 }
@@ -299,14 +299,14 @@ pub(crate) mod mission_rules {
     ) -> RuleResult {
         if rank_passed(rank) && stage_belongs(stage) && active(pkg, started_at, false) && entered(state) {
             for meta in &unlocked_missions(state, pkg, ID) {
-                stage_records::update_cumulative(state, pkg, meta, Some((stage, runs)))?;
+                stage::records::update_cumulative(state, pkg, meta, Some((stage, runs)))?;
             }
         }
         Ok(())
     }
 
     pub(crate) fn update(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> RuleResult<bool> {
-        stage_records::update_cumulative(state, pkg, meta, None)
+        stage::records::update_cumulative(state, pkg, meta, None)
     }
 
     pub(crate) fn claim_open(

@@ -3,7 +3,8 @@ use dtnext_rules_core::character::AMIYA;
 use dtnext_rules_core::gamedata;
 use dtnext_state::WalletCurrency;
 use crate::{char_grant, home, user_profile};
-pub use crate::onboarding_phase::{mark_new, pending, started};
+mod phase;
+pub use phase::{mark_new, pending, started};
 
 // 旧档可能已完成引导却缺少展示数据，仅补默认值。
 pub(crate) fn recover_appearance(state: &mut PlayerState, package: &Package) -> RuleResult {
@@ -57,7 +58,7 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleR
         || state.get_str(&["status", "nickName"]).as_deref() != Some("Doctor")
         || !starter_roster(state)
     {
-        return crate::onboarding_phase::clear(state);
+        return phase::clear(state);
     }
     let levels = gamedata::player_levels(package);
     let Some(ap) = levels.as_ref().as_ref().and_then(|curve| curve.max_ap(1)) else { return Ok(()) };
@@ -118,5 +119,5 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleR
     home::initialize_starter_appearance(state, package, now)?;
     user_profile::initialize_default_avatars(state, package, now)?;
     crate::recruit::mark_initial_tags_pending(state)?;
-    crate::onboarding_phase::mark_started(state)
+    phase::mark_started(state)
 }

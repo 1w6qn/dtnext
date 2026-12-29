@@ -20,7 +20,7 @@ pub(crate) const FAVOR: [&str; 4] = [
     "char_4106_bryota",
 ];
 
-crate::activities::shared::sidestory::story_stages! {
+crate::activities::shared::side_story::story_stages! {
     "act27side_", RETRO;
     active: |pkg, now| edition(pkg, now, false),
 }
@@ -90,7 +90,7 @@ pub(crate) mod mission_rules {
         if event::edition(pkg, now, true) != Some(id) || !event::entered(state) {
             return Ok(());
         }
-        stage_records::refresh_rewarding(state, pkg, now, id, |state, meta| update(state, pkg, meta, None))
+        stage::records::refresh_rewarding(state, pkg, now, id, |state, meta| update(state, pkg, meta, None))
     }
 
     pub(crate) struct Act27sideBattle<'a> {
@@ -125,7 +125,7 @@ pub(crate) mod mission_rules {
         let saved = saved_value(state, meta);
         let value = if meta.template == "CompleteStageCondition" && param_at(meta, 0) == "8" {
             let reached = battle.is_some_and(|battle| {
-                stage_records::battle_threshold(meta, battle.stage, battle.rank, battle.extra_info, battle.enemy_stats)
+                stage::records::battle_threshold(meta, battle.stage, battle.rank, battle.extra_info, battle.enemy_stats)
             });
             saved.max(i64::from(reached))
         } else {

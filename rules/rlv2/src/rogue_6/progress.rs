@@ -251,7 +251,7 @@ pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) ->
         }
         state.set_value(&path, collect)?;
     }
-    if let Some(archive) = super::relic_archive::Archive::load(pkg, now) {
+    if let Some(archive) = super::relics::archive::Archive::load(pkg, now) {
         archive.sync_outer(state, &outer, &endings, now)?;
     }
     Ok(())

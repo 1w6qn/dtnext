@@ -14,7 +14,7 @@ use super::{
     manufacture_self_cost_elimination_fix_enabled, points_to_scale, read_building_ap,
     work_consumes, MoodOutcome, MoodProjection, MAX_AP, STANDARD_WORK_COST,
 };
-use crate::building_skills::{ActiveBuff, Operator, ACTIVITY_ROOM_EXCLUSION, BUILDING_TABLE};
+use crate::skills::{ActiveBuff, Operator, ACTIVITY_ROOM_EXCLUSION, BUILDING_TABLE};
 use crate::room::RoomSlot;
 use center::ControlMood;
 use work::WorkRoom;
@@ -198,7 +198,7 @@ impl<'a> MoodRates<'a> {
             self.package,
             control,
         )?;
-        crate::room_speed::write_from_active(
+        crate::room::speed::write_from_active(
             state,
             &roster.slots,
             &roster.active,
@@ -296,7 +296,7 @@ impl<'a> MoodRates<'a> {
         let Some(buffs) = self.roster.active.get(&inst) else {
             return 0;
         };
-        let cost = crate::room_speed::training_mood_cost(
+        let cost = crate::room::speed::training_mood_cost(
             state,
             self.package,
             &info.slot_id,

@@ -1,5 +1,5 @@
 pub(super) mod attendance {
-    pub mod activity_checkin;
+    pub mod checkin;
     pub mod backflow;
     pub mod open_server;
 }
@@ -12,8 +12,8 @@ pub(crate) mod shared {
     pub(crate) mod stages;
     pub(crate) mod favor;
     pub(crate) mod currency;
-    pub(crate) mod sidestory;
-    pub(crate) use sidestory::battle::SingleEditionCurrency;
+    pub(crate) mod side_story;
+    pub(crate) use side_story::battle::SingleEditionCurrency;
     pub(crate) use dtnext_rules_core::activity::tables;
     pub mod template_trap;
     pub(super) use dtnext_rules_core::activity::window;
@@ -25,7 +25,7 @@ pub(super) mod standalone {
     pub mod april_fool;
     pub mod arcade;
     pub mod arkodc;
-    pub mod default_activity;
+    pub mod default;
     pub mod halfidle;
 }
 

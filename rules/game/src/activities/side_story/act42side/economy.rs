@@ -32,7 +32,7 @@ crate::activities::shared::currency::edition_shops! {
     }
 }
 
-crate::activities::shared::sidestory::story_stages! {
+crate::activities::shared::side_story::story_stages! {
     STAGE_PREFIX, RETRO;
     active: |pkg, now| edition_at(pkg, now, false),
 }

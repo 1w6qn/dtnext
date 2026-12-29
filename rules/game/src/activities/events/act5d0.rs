@@ -12,7 +12,7 @@ pub(crate) const RETRO: &str = "permanent_sidestory_3_Code_Of_Brawl";
 const KIND: &str = "TYPE_ACT5D0";
 const MILESTONE: &str = "point_reward";
 
-crate::activities::shared::sidestory::story_stages! {
+crate::activities::shared::side_story::story_stages! {
     "act5d0_", RETRO;
     active: |pkg, now| edition_at(pkg, now, false),
     entries: ["act5d0_01", "act5d0_ex01"],
@@ -180,7 +180,7 @@ pub(crate) mod mission_rules {
         };
         match (meta.template.as_str(), param(0)) {
             ("CompleteAnyStage", "0") | ("CompleteStageAct", "1") => {
-                param(1) == stage_id && stage_clear::meets_rank(meta, rank)
+                param(1) == stage_id && stage::clear::meets_rank(meta, rank)
             }
             ("CompleteStageCondition", condition) if param(2) == stage_id && rank_at_least(1) => {
                 let Ok(required) = param(4).parse::<i64>() else {

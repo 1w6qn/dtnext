@@ -1,37 +1,8 @@
 use super::{
-    BTreeMap, BTreeSet, File, Report, Result, Token, Trace, action_arm, context, function, path,
-    source, statement, walk, word,
+    BTreeMap, BTreeSet, File, Report, Result, Token, Trace, action_arm, context, exports, function,
+    path, source, walk, word,
 };
 use anyhow::Context;
-
-fn exports(file: &File) -> Result<BTreeMap<String, String>> {
-    let mut names = BTreeMap::new();
-    let ts = file.tokens()?;
-    for (i, token) in ts.iter().enumerate() {
-        if token.word != "pub" || word(ts, i + 1) != "use" {
-            continue;
-        }
-        let item = statement(&ts[i + 2..]);
-        let (prefix, entries) = match item {
-            [prefix @ .., group] if group.word == "{" => (prefix, group.inner.as_slice()),
-            _ => (&[][..], item),
-        };
-        for entry in entries.split(|t| t.word == ",") {
-            let (target, name) = match entry {
-                [target @ .., keyword, alias] if keyword.word == "as" => (target, alias),
-                [.., name] if name.word != "*" => (entry, name),
-                _ => continue,
-            };
-            let path = prefix
-                .iter()
-                .chain(target)
-                .map(|t| t.word.as_str())
-                .collect();
-            names.insert(name.word.clone(), path);
-        }
-    }
-    Ok(names)
-}
 
 const RULES: &str = "rules/game/src";
 
@@ -40,7 +11,7 @@ fn rule_exports(files: &[File]) -> Result<BTreeMap<String, String>> {
         .iter()
         .find(|f| f.path == "rules/game/src/lib.rs")
         .context("找不到 dtnext-rules 的公开入口")?;
-    exports(root)
+    Ok(exports(root.tokens()?, false))
 }
 
 fn rule_file<'a>(
@@ -50,17 +21,7 @@ fn rule_file<'a>(
     action: &str,
 ) -> Result<Option<&'a File>> {
     let rules = files.iter().filter(|f| f.path.starts_with(RULES));
-    let mut target = exports_by_name
-        .get(domain)
-        .map_or(domain, String::as_str)
-        .to_owned();
-    let alias = format!(" as {domain}");
-    for file in rules.clone().filter(|f| f.text.contains(&alias)) {
-        if let Some(path) = exports(file)?.remove(domain) {
-            target = path;
-            break;
-        }
-    }
+    let target = exports_by_name.get(domain).map_or(domain, String::as_str);
     let find = |module: &str| {
         let module = module.trim_start_matches("crate::").replace("::", "/");
         let file = format!("/{module}.rs");
@@ -69,17 +30,34 @@ fn rule_file<'a>(
             .clone()
             .find(|f| f.path.ends_with(&file) || f.path.ends_with(&nested))
     };
-    let module = find(&target).or_else(|| {
-        let (parent, nested) = target.rsplit_once("::")?;
-        find(parent).filter(|f| f.text.contains(&format!("pub mod {nested} {{")))
-    });
+    let resolve = |path: &str| {
+        find(path).or_else(|| {
+            let (parent, nested) = path.rsplit_once("::")?;
+            find(parent).filter(|f| f.text.contains(&format!("pub mod {nested} {{")))
+        })
+    };
+    let mut module = resolve(target);
+    if module.is_none() {
+        let alias = format!(" as {domain}");
+        for file in rules.clone().filter(|f| f.text.contains(&alias)) {
+            if let Some(path) = exports(file.tokens()?, false).get(domain)
+                && let Some(source) = resolve(path)
+            {
+                module = Some(source);
+                break;
+            }
+        }
+    }
     // 一个域可以从相邻模块重导出动作，新动作仍落到域本身。
     if let Some(file) = module
         && file.text.contains(action)
         && !file.text.contains(&format!("pub fn {action}("))
-        && let Some(reexport) = exports(file)?.get(action)
+        && let Some(reexport) = exports(file.tokens()?, false).get(action)
         && let Some((owner, _)) = reexport.rsplit_once("::")
-        && let Some(source) = find(owner)
+        && let Some(source) = match owner {
+            "super" => target.rsplit_once("::").and_then(|(parent, _)| find(parent)),
+            _ => find(owner),
+        }
     {
         return Ok(Some(source));
     }

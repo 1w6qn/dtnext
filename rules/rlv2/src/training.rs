@@ -1,3 +1,5 @@
+pub(super) mod effects;
+
 use dtnext_rules_core::prelude::*;
 use super::*;
 use std::collections::BTreeSet;
@@ -288,7 +290,7 @@ pub(crate) fn settle(state: &mut PlayerState, current: &Value, brief: &Value, wo
     }
     let theme = current["game"]["theme"].str_or_empty();
     let id = some_or!(operator(theme), return Ok(()));
-    if !super::training_effects::owned_at_start(state, theme) {
+    if !effects::owned_at_start(state, theme) {
         return Ok(());
     }
     let mode = current["game"]["mode"].as_str().unwrap_or("NORMAL");

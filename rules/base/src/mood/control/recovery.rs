@@ -6,7 +6,7 @@ use super::{
     faction_matcher, matches_described_faction, parse_faction_term, ControlSkills,
     GroupMaxima, CONTROL_MOOD_COST_PREFIX,
 };
-use crate::building_skills::{buff_group_key, ActiveBuff};
+use crate::skills::{buff_group_key, ActiveBuff};
 use crate::mood::{
     keyword_text, parse_mood_cost_points, parse_vup_values, points_to_scale, read_building_ap,
     BUFFS_CONTAINER, BUILDING_TABLE, MAX_AP,

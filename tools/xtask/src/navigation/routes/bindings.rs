@@ -8,12 +8,12 @@ impl Trace {
     pub(super) fn handler(
         &mut self,
         file: &File,
+        own: bool,
         route: &Route<'_>,
         domain: &str,
         action: &str,
         report: &mut Report,
     ) -> Result<()> {
-        let own = file.path.ends_with(&format!("/{domain}.rs"));
         let tokens = file.tokens()?;
         let mut line = None;
         for (i, token) in tokens.iter().enumerate() {

@@ -176,7 +176,7 @@ impl Staffing<'_> {
         }
         let key = self.frozen_key();
         let base = cached_bound(&mut self.cache.fixed_control_bases, key, 64, |_| {
-            rules::room_speed::conditioned_manufacture_opening_base(
+            rules::room::speed::conditioned_manufacture_opening_base(
                 model.package,
                 self.state,
                 &room.id,

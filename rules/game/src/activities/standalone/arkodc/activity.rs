@@ -3,7 +3,7 @@ use crate::activities::shared::window::ActivityPeriod;
 pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
-use crate::activities::shared::sidestory::seed_static_entries;
+use crate::activities::shared::side_story::seed_static_entries;
 use super::{
     content::Activity, ACTIVITY_ID, ACTIVITY_TYPE, COIN_PATH, FIRST_BATTLE,
     SECOND_BATTLE, SHOP_ID,
@@ -35,7 +35,7 @@ pub(crate) fn standard_stage(stage: &str) -> bool {
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
-    crate::activities::shared::sidestory::stage_valid(package, stage, now)
+    crate::activities::shared::side_story::stage_valid(package, stage, now)
 }
 
 pub fn rewarding(package: &Package, now: i64) -> bool {

@@ -1,9 +1,12 @@
-pub mod backup;
-pub mod save_edit;
-pub mod save_overview;
 pub mod building;
+pub use building::room as building_room;
+pub mod save {
+    pub mod backup;
+    pub mod edit;
+    pub mod overview;
+}
+pub use save::{backup, edit as save_edit, overview as save_overview};
 pub mod squad;
-pub mod building_room;
 pub mod stronghold;
 pub mod capture;
 pub mod read_timing;
@@ -19,7 +22,7 @@ pub mod earned_progress;
 macro_rules! player_edits {
     ($emit:ident $($extra:tt)*) => {
         $emit! {
-            mod save_edit;
+            mod save;
             fn edit_save(now: i64, key: &str => String, edit: Option<$crate::save_edit::Edit>, request_id: &str => String)
                 -> $crate::save_edit::EditResult => EditSave, control_edit_save,
                 edit.as_ref().is_some_and(|edit| edit.apply);
@@ -29,14 +32,12 @@ macro_rules! player_edits {
             mod squad;
             fn edit_squad(now: i64, squad_id: i64, edit: $crate::squad::EditSquad)
                 -> $crate::squad::EditResult => EditSquad, control_edit_squad, true;
-            mod building_room;
+            mod building;
             fn edit_building_room(now: i64, edit: $crate::building_room::EditRoom)
                 -> $crate::building_room::EditResult => EditBuildingRoom, control_edit_building_room, true;
-            mod building;
             fn building_fast_forward(now: i64, edit: $crate::building::FastForward)
                 -> $crate::building::FastForwardResult => BuildingFastForward, control_building_fast_forward,
                 edit.expected_serial.is_some();
-            mod backup;
             fn operator_backup(now: i64, operation: $crate::backup::BackupOperation, request_id: &str => String)
                 -> $crate::backup::BackupResult => OperatorBackup, control_operator_backup,
                 !matches!(&operation, $crate::backup::BackupOperation::List

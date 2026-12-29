@@ -10,7 +10,7 @@ use dtnext_rules_core::mission::collection::{record_operator, OperatorEvent};
 use dtnext_rules_core::mission::{
     state_of, MISSION_STATE_CLAIMED, MISSION_TABLE, SPECIAL_OPERATOR_MISSION_TYPE,
 };
-use super::mission_progress::SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE;
+use super::mission::progress::SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE;
 
 // 电弧、机械师 PRTS 培训说明；经验阶梯从内容包读取。
 const EXPERIENCE_PER_SCORE: i64 = 27;
@@ -59,7 +59,7 @@ pub fn unlock_training_node(
     }
     let mission = node.nonempty_str("UnlockTaskId");
     if let Some(mission) = mission {
-        if !crate::mission_progress::special_training_completed(state, pkg, char_id, mission) {
+        if !crate::mission::progress::special_training_completed(state, pkg, char_id, mission) {
             return Err(RuleError::bad_request("尚未完成该节点的特勤培训任务"));
         }
     }
@@ -81,7 +81,7 @@ pub fn unlock_training_node(
                     .map_err(|_| RuleError::bad_request("干员实例编号无效"))?;
                 reconcile_skills(&mut candidate, pkg, inst, char_id)?;
                 reconcile_equips(&mut candidate, inst, char_id, &char_equips(pkg, char_id))?;
-                crate::mission_progress::on_evolve_char(&mut candidate, pkg, phase)?;
+                crate::mission::progress::on_evolve_char(&mut candidate, pkg, phase)?;
                 record_operator(&mut candidate, pkg, now, inst, OperatorEvent::Evolve { previous: current })?;
             }
         }
@@ -260,7 +260,7 @@ pub(crate) fn gain_exp(
     state.set_i64(&xp_path, if level >= cap { 0 } else { remaining })?;
     if level > level_before {
         if let Ok(inst) = inst.parse() {
-            crate::mission_progress::on_char_upgrade(state, pkg, inst)?;
+            crate::mission::progress::on_char_upgrade(state, pkg, inst)?;
             record_operator(state, pkg, now, inst, OperatorEvent::Level { previous: level_before })?;
         }
     }

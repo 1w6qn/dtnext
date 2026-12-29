@@ -1,7 +1,7 @@
 mod endpoint;
 mod plan;
 
-use crate::navigation::operations;
+use crate::navigation::{handler_path, operations};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use contract_gen::Contracts;
@@ -169,14 +169,8 @@ fn register_binding(
         Some(_) => "player_ops/activity",
         None => "player_ops",
     };
-    let net = [
-        "bindings", "server", "server/handlers", "server/activities",
-        "server/game_modes", "server/multiplayer",
-    ]
-    .iter()
-    .map(|dir| format!("engine/net/src/{dir}/{domain}.rs"))
-    .find(|path| Path::new(path).is_file())
-    .unwrap_or_else(|| format!("用 cargo xtask locate 定位 {domain} 的现有处理模块"));
+    let net = handler_path(domain)?
+        .unwrap_or_else(|| format!("用 cargo xtask locate 定位 {domain} 的现有处理模块"));
     let policy = format!("{}_UPDATE", operation.strip_prefix("OP_").unwrap_or(operation));
     let policy_file = format!("engine/shard/src/{shard}.rs");
     if !fs::read_to_string(&policy_file)?.contains(&format!("const {policy}:")) {

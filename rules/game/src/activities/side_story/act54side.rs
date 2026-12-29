@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use dtnext_rules_core::activity::MAIN_ENTRY;
 pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
-use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
+use crate::activities::shared::side_story::{self, stage_cleared as cleared};
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::StandardBattleStage;
@@ -58,7 +58,7 @@ pub fn stage_belongs(stage: &str) -> bool {
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
-    sidestory::stage_valid(package, stage, now)
+    side_story::stage_valid(package, stage, now)
 }
 
 pub(crate) fn rewarding(package: &Package, now: i64) -> bool {
@@ -66,7 +66,7 @@ pub(crate) fn rewarding(package: &Package, now: i64) -> bool {
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
-    sidestory::battle::stage_favor_bonus(&FAVOR, char_id, || {
+    side_story::battle::stage_favor_bonus(&FAVOR, char_id, || {
         stage_open(package, stage, started_at)
     })
 }
@@ -324,7 +324,7 @@ pub fn refresh_compiled(
     }
     let before = state.version();
     if cleared_stage.is_none() {
-        sidestory::seed_player_entries(state, package, now, [activity.entry.as_str(), "act54side_ex01"])?;
+        side_story::seed_player_entries(state, package, now, [activity.entry.as_str(), "act54side_ex01"])?;
     }
     let previous = state.get(&SAVE);
     let mut progress = load(previous.as_ref())?;

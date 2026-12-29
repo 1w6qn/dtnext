@@ -1,4 +1,3 @@
-mod base_plan_snapshot;
 mod earned_progress;
 mod journey;
 mod replay;
@@ -207,7 +206,7 @@ impl ShardWorker {
             let resources = self.resources.clone();
             let player = self.player_mut(uid)
                 .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
-            let bytes = base_plan_snapshot::read(&mut player.player, &resources)
+            let bytes = building::snapshot::read(&mut player.player, &resources)
                 .map_err(|err| ControlError::new(err.to_string()))?;
             return Ok(bytes);
         }
@@ -216,7 +215,7 @@ impl ShardWorker {
             .player_mut_timed(uid, database)
             .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
         if key == "gachaHistory" {
-            let history = advanced_gacha::read_history(&mut player.player)
+            let history = economy::gacha::read_history(&mut player.player)
                 .map_err(|error| ControlError::new(error.to_string()))?;
             let bytes = serde_json::to_vec(&history)
                 .map_err(|error| ControlError::new(error.to_string()))?;

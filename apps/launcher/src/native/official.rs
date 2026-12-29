@@ -1,4 +1,7 @@
 //! A one-shot official login is kept separate from the local server and its admin token.
+
+pub(crate) mod observation;
+
 use anyhow::{Context, Result, bail, ensure};
 use dtnext_ops::control::OfficialSource;
 use serde_json::Value;

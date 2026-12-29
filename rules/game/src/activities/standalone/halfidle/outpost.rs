@@ -65,7 +65,7 @@ pub(super) fn unlock_stages(
 }
 
 fn stage_open(state: &mut PlayerState, package: &Package, id: &str, now: i64) -> bool {
-    crate::activities::shared::sidestory::stage_valid(package, id, now)
+    crate::activities::shared::side_story::stage_valid(package, id, now)
         && resolve_stage_at(package, id, now).is_some_and(|stage| {
             stage_conditions_satisfied(state, &stage.unlock_conditions)
         })

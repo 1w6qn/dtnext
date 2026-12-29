@@ -1,3 +1,5 @@
+pub mod rhodes_channel;
+
 use dtnext_data::Package;
 use dtnext_rules_core::{
     ext::{ext_read, ext_write},

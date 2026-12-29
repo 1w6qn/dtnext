@@ -6,7 +6,6 @@ mod manage;
 pub(crate) use client::BridgeStatus;
 pub(crate) use manage::Session;
 pub(crate) mod official;
-pub(crate) mod official_observation;
 pub(crate) mod os;
 mod update;
 pub(crate) mod versions;

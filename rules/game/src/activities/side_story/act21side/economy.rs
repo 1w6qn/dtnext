@@ -2,7 +2,7 @@ use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::credit_shop_coin;
 use super::{ORIGINAL, RERUN, edition_at};
-use crate::activities::shared::sidestory::battle as side_battle;
+use crate::activities::shared::side_story::battle as side_battle;
 
 pub(crate) const ORIGINAL_COIN: &str = "act21side_token_permesso";
 pub(crate) const RERUN_COIN: &str = "act21side_token_permesso_rep_1";

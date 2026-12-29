@@ -1,0 +1,1024 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::tables::{BUILDING_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
+use crate::random::RandomSource;
+pub use crate::random::batch_seed as synthesis_seed;
+use dtnext_rules_core::prelude::*;
+use crate::construction::ITEM_TYPE_GOLD;
+use crate::skills::{buff_group_key, ActiveBuff};
+use crate::mood::{
+    BUILDING_AP_FIX, parse_percent_values, read_building_ap, MAX_AP, MOOD_AP_PER_POINT,
+};
+use crate::workshop::to_buff_type;
+
+const WORKSHOP_FORMULAS_FIELD: &str = "WorkshopFormulas";
+const FORMULA_TYPE_ENUM: &str = "enum__Torappu_BuildingData_FormulaItemType";
+pub(crate) const WORKSHOP_ROOM: &str = "WORKSHOP";
+const FIXED_WORKSHOP_AP_COST: &[&str] = &["building", "fixedWorkshopApCostSince"];
+const WORKSHOP_DORM_THRESHOLD_FIX: &[&str] = &["building", "workshopDormThresholdFixAt"];
+const FIXED_WORKSHOP_CHARGE: &[&str] = &["building", "fixedWorkshopChargeSince"];
+
+const WORKSHOP_BONUS_DECODED: &[&str] = &["building", "workshopBonusDecodedSince"];
+
+pub fn workshop_bonus_decode_enabled(state: &mut PlayerState) -> bool {
+    crate::skills::SKILL_DATA_FIXES.enabled(state)
+        || crate::ext::ext_get_i64(state, WORKSHOP_BONUS_DECODED).is_some()
+}
+
+pub fn enable_workshop_bonus_decode(state: &mut PlayerState, now: i64) -> RuleResult {
+    crate::ext::ext_set_i64(state, WORKSHOP_BONUS_DECODED, now)?;
+    Ok(())
+}
+
+activation_switch!(FIXED_WORKSHOP_AP_COST, fixed_workshop_ap_cost_enabled, enable_fixed_workshop_ap_cost);
+
+activation_switch!(FIXED_WORKSHOP_CHARGE, fixed_workshop_charge_enabled, enable_fixed_workshop_charge);
+
+activation_switch!(
+    WORKSHOP_DORM_THRESHOLD_FIX,
+    workshop_dorm_threshold_fix_enabled,
+    enable_workshop_dorm_threshold_fix,
+);
+
+/// 2.7.91 内容包：晶体元件、晶体电路、晶体电子单元；不是原始心情档位条件。
+pub(crate) fn crystal_workshop_skill(buff_id: &str) -> bool {
+    matches!(
+        buff_id,
+        "workshop_formula_cost5[000]" | "workshop_formula_device[070]"
+    )
+}
+
+pub(crate) fn iron_group_workshop_skill(buff_id: &str) -> bool {
+    matches!(
+        buff_id,
+        "workshop_formula_cost5[100]" | "workshop_formula_device[021]"
+    )
+}
+
+fn skill_matches_item(
+    buff: &ActiveBuff,
+    formula: &WorkshopFormula,
+    fixed: bool,
+) -> bool {
+    // 合成时对适用物品的限制独立于基建时钟。
+    (!fixed || !crystal_workshop_skill(&buff.buff_id)
+        || matches!(formula.item_id.as_str(), "31033" | "31034" | "30145"))
+        && (!iron_group_workshop_skill(&buff.buff_id) || formula.item_id == "30043")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormulaCost {
+    pub id: String,
+    pub ty: i64,
+    pub count: i64,
+}
+
+pub use crate::formula_unlock::{RoomRequirement as UnlockRoom, StageRequirement as UnlockStage};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtraOutcomeItem {
+    pub item_id: String,
+    pub item_count: i64,
+    pub weight: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkshopFormula {
+    pub formula_id: String,
+    pub item_id: String,
+    pub count: i64,
+    pub gold_cost: i64,
+    /// 每次合成的心情消耗（raw AP）。
+    pub ap_cost: i64,
+    pub buff_type: String,
+    pub formula_type: String,
+    pub costs: Vec<FormulaCost>,
+    pub require_rooms: Vec<UnlockRoom>,
+    pub require_stages: Vec<UnlockStage>,
+    pub extra_outcome_rate: f64,
+    pub extra_outcome_group: Vec<ExtraOutcomeItem>,
+}
+
+pub struct WorkshopCatalog {
+    pub formulas: HashMap<String, WorkshopFormula>,
+    pub(crate) bonus: HashMap<String, Vec<String>>,
+    items: ItemCatalog,
+    names: Arc<CharNameIndex>,
+}
+
+impl WorkshopCatalog {
+    pub fn load(package: &Package) -> Arc<Self> {
+        package.cached_projection(|| Self {
+            formulas: load_workshop_formulas(package),
+            bonus: load_workshop_bonus(package),
+            items: load_item_catalog(package),
+            names: load_char_names(package),
+        })
+    }
+}
+
+fn load_workshop_formulas(package: &Package) -> HashMap<String, WorkshopFormula> {
+    crate::formula::load(
+        package,
+        WORKSHOP_FORMULAS_FIELD,
+        "skip malformed workshop formula",
+        |id, ty, count| Some(FormulaCost { id, ty, count }),
+        |fields, row| Some(WorkshopFormula {
+            formula_id: fields.formula_id,
+            item_id: fields.item_id,
+            count: fields.count,
+            gold_cost: row.i64("GoldCost")?,
+            ap_cost: row.i64("ApCost")?,
+            buff_type: row.nonempty_str("BuffType")?.to_owned(),
+            formula_type: row.enum_name("FormulaType", FORMULA_TYPE_ENUM)?.to_owned(),
+            costs: fields.costs,
+            require_rooms: fields.require_rooms,
+            require_stages: fields.require_stages,
+            extra_outcome_rate: f64::from(row.f32("ExtraOutcomeRate")?),
+            extra_outcome_group: crate::formula::entries(row, "ExtraOutcomeGroup", |item| {
+                Some(ExtraOutcomeItem {
+                    item_id: item.nonempty_str("ItemId")?.to_owned(),
+                    item_count: item.i64("ItemCount").filter(|&n| n > 0)?,
+                    weight: item.i64("Weight").filter(|&n| n > 0)?,
+                })
+            })?,
+        }),
+    )
+}
+
+pub fn formula_unlocked(state: &mut PlayerState, formula: &WorkshopFormula) -> bool {
+    crate::formula_unlock::requirements_satisfied(
+        state,
+        &formula.require_rooms,
+        &formula.require_stages,
+    )
+}
+
+/// 1 点心情 = 360000 raw AP（`manpowerDisplayFactor`）。
+const AP_PER_POINT: i64 = MOOD_AP_PER_POINT;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CostRuleKind {
+    Absolute,
+    Delta,
+    Divide,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CostRule {
+    pub(crate) kind: CostRuleKind,
+    pub(crate) need: f64,
+    pub(crate) threshold: bool,
+    pub(crate) amount: f64,
+}
+
+fn clause_between<'a>(text: &'a str, anchor: &str) -> Option<&'a str> {
+    let start = text.find(anchor)? + anchor.len();
+    let rest = &text[start..];
+    let end = rest
+        .find("的配方")
+        .or_else(|| rest.find("全部"))
+        .unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
+pub(crate) fn parse_cost_rule(description: &str, buff_id: &str, fixed: bool) -> Option<CostRule> {
+    let (kind, need, threshold, anchor) = if description.contains("心情消耗恒定为") {
+        (CostRuleKind::Absolute, 0.0, false, "心情消耗恒定为")
+    } else if let Some(need) = first_tag_number_after(description, "心情消耗为") {
+        let threshold = clause_between(description, "心情消耗为")
+            .is_some_and(|clause| clause.contains("以上"));
+        if description.contains("全部除以") {
+            (CostRuleKind::Divide, need, threshold, "全部除以")
+        } else {
+            (CostRuleKind::Delta, need, threshold, "全部")
+        }
+    } else if fixed && matches!(buff_id, "workshop_formula_cost[010]" | "workshop_formula_cost5[000]") {
+        let anchor = if description.contains("全部心情消耗") { "全部心情消耗" } else { "相应配方全部" };
+        (CostRuleKind::Delta, 0.0, true, anchor)
+    } else {
+        return None;
+    };
+    Some(CostRule {
+        kind,
+        need,
+        threshold,
+        amount: first_tag_number_after(description, anchor)?,
+    })
+}
+
+/// 「宿舍内每有<@cc.kw>10</>名心情<@cc.vup>12</>以下的干员时」→ `(12 点门槛, 10 名步长)`。
+fn dorm_cost_condition(description: &str) -> Option<(i64, i64)> {
+    let at = description.find("宿舍内每有")?;
+    let rest = &description[at..];
+    let step = first_tag_number(rest)? as i64;
+    let mood_at = rest.find("名心情")? + "名心情".len();
+    let threshold = first_tag_number(&rest[mood_at..])? as i64;
+    Some((threshold, step))
+}
+
+fn cost_targets_match(buff: &ActiveBuff, formula: &WorkshopFormula) -> bool {
+    buff.targets.is_empty() || buff.targets.iter().any(|target| to_buff_type(target) == formula.buff_type)
+}
+
+fn collect_cost_rules(
+    buffs: &[ActiveBuff],
+    formula: &WorkshopFormula,
+    ctx: &WorkshopProbContext,
+    fixed: bool,
+) -> Vec<CostRule> {
+    let mut by_group: BTreeMap<&str, CostRule> = BTreeMap::new();
+    for buff in buffs {
+        if !skill_matches_item(buff, formula, fixed) || !cost_targets_match(buff, formula) {
+            continue;
+        }
+        if buff.description.contains("宿舍内每有") {
+            let (threshold, step) = some_or!(dorm_cost_condition(&buff.description), continue);
+            if ctx.dorm_low_mood(threshold) < step {
+                continue;
+            }
+        }
+        let rule = some_or!(parse_cost_rule(&buff.description, &buff.buff_id, fixed), continue);
+        let group = buff_group_key(&buff.buff_id);
+        let better = by_group.get(group).is_none_or(|prev| {
+            (rule.kind == CostRuleKind::Absolute, rule.need)
+                > (prev.kind == CostRuleKind::Absolute, prev.need)
+        });
+        if better {
+            by_group.insert(group, rule);
+        }
+    }
+    by_group.into_values().collect()
+}
+
+pub fn effective_ap_cost(buffs: &[ActiveBuff], formula: &WorkshopFormula) -> i64 {
+    effective_ap_cost_with(buffs, formula, &WorkshopProbContext::default())
+}
+
+pub fn effective_ap_cost_with(
+    buffs: &[ActiveBuff],
+    formula: &WorkshopFormula,
+    ctx: &WorkshopProbContext,
+) -> i64 {
+    effective_ap_cost_with_fix(buffs, formula, ctx, true)
+}
+
+fn effective_ap_cost_with_fix(
+    buffs: &[ActiveBuff],
+    formula: &WorkshopFormula,
+    ctx: &WorkshopProbContext,
+    fixed: bool,
+) -> i64 {
+    let base = formula.ap_cost.max(0);
+    let rules = collect_cost_rules(buffs, formula, ctx, fixed);
+    if rules.is_empty() {
+        return base;
+    }
+    let absolute: Vec<f64> = rules
+        .iter()
+        .filter(|rule| rule.kind == CostRuleKind::Absolute)
+        .map(|rule| rule.amount)
+        .collect();
+    if !absolute.is_empty() {
+        // 「心情消耗恒定为 N」：取最有利（最小）的固定值。
+        let points = absolute.iter().cloned().fold(f64::INFINITY, f64::min);
+        return ((points * AP_PER_POINT as f64).round() as i64).max(0);
+    }
+    let mut cost = base as f64 / AP_PER_POINT as f64;
+    for rule in &rules {
+        let meets = if rule.threshold {
+            cost >= rule.need
+        } else {
+            (cost - rule.need).abs() < 1e-9
+        };
+        if !meets {
+            continue;
+        }
+        match rule.kind {
+            CostRuleKind::Delta => cost += rule.amount,
+            CostRuleKind::Divide if rule.amount > 0.0 => cost /= rule.amount,
+            _ => {}
+        }
+    }
+    ((cost * AP_PER_POINT as f64).round() as i64).max(0)
+}
+
+pub fn effective_gold_cost(buffs: &[ActiveBuff], formula: &WorkshopFormula) -> i64 {
+    let waived = buffs.iter().any(|buff| {
+        buff.description.contains("减免龙门币消耗") && cost_targets_match(buff, formula)
+    });
+    if waived { 0 } else { formula.gold_cost.max(0) }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SynthesisOutcome {
+    /// 实际合成次数（0 = no-op，调用方回空 delta + `results: null`）。
+    pub applied: i64,
+    pub item_id: Option<String>,
+    /// 实际入库的主产物数量，不是合成次数。
+    pub gained: i64,
+    /// 实际入库的副产物，按计划首中顺序合并同 ID。
+    pub bonus: Vec<(String, i64)>,
+    pub ap_restore: i64,
+    pub ap_cost_per: i64,
+    pub gold_cost_per: i64,
+}
+
+const WORKSHOP_BONUS_FIELD: &str = "WorkshopBonus";
+
+fn load_workshop_bonus(package: &Package) -> HashMap<String, Vec<String>> {
+    let mut out = HashMap::new();
+    let root = some_or!(package.root(BUILDING_TABLE), return out);
+    let list = some_or!(root.list(WORKSHOP_BONUS_FIELD), return out);
+    for entry in list.records() {
+        let char_id = some_or!(entry.str("Key"), continue);
+        let ids: Vec<_> = dtnext_data::record::strings(entry.list("Value")).map(str::to_owned).collect();
+        if !ids.is_empty() {
+            out.insert(char_id.to_string(), ids);
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemInfo {
+    pub name: String,
+    pub rarity: i64,
+}
+
+/// 指定掉落按物品中文名替换，触发档位取 Items.Rarity。
+#[derive(Debug, Clone, Default)]
+pub struct ItemCatalog {
+    by_id: HashMap<String, ItemInfo>,
+    by_name: HashMap<String, String>,
+}
+
+impl ItemCatalog {
+    pub fn rarity(&self, item_id: &str) -> Option<i64> {
+        self.by_id.get(item_id).map(|info| info.rarity)
+    }
+
+    /// 物品中文名 → itemId；同名时取索引中先出现的一条。
+    pub fn id_by_name(&self, name: &str) -> Option<&str> {
+        self.by_name.get(name).map(String::as_str)
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_id.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_id.is_empty()
+    }
+}
+
+fn load_item_catalog(package: &Package) -> ItemCatalog {
+    let mut catalog = ItemCatalog::default();
+    for (item_id, record) in package.records(ITEM_TABLE, ITEMS_CONTAINER) {
+        let name = some_or!(record.str("Name"), continue);
+        let rarity = some_or!(record.enum_value("Rarity"), continue);
+        catalog.by_id.insert(
+            item_id.to_string(),
+            ItemInfo {
+                name: name.to_string(),
+                rarity,
+            },
+        );
+        catalog
+            .by_name
+            .entry(name.to_string())
+            .or_insert_with(|| item_id.to_string());
+    }
+    catalog
+}
+
+/// 具名条件只给出中文名，异格共用译名时取索引首条。
+#[derive(Debug, Clone, Default)]
+pub struct CharNameIndex {
+    by_name: HashMap<String, String>,
+    by_id: HashMap<String, String>,
+}
+
+impl CharNameIndex {
+    pub fn id_by_name(&self, name: &str) -> Option<&str> {
+        self.by_name.get(name).map(String::as_str)
+    }
+
+    pub fn name_of(&self, char_id: &str) -> Option<&str> {
+        self.by_id.get(char_id).map(String::as_str)
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_name.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_name.is_empty()
+    }
+}
+
+pub(crate) fn load_char_names(package: &Package) -> Arc<CharNameIndex> {
+    package.cached_projection(|| {
+        let mut catalog = CharNameIndex::default();
+        for (char_id, row) in package.records(CHARACTER_TABLE, CHARS_CONTAINER) {
+            let Some(name) = row.nonempty_str("Name") else { continue };
+            catalog.by_name.entry(name.to_owned()).or_insert_with(|| char_id.to_owned());
+            catalog.by_id.insert(char_id.to_owned(), name.to_owned());
+        }
+        catalog
+    })
+}
+
+/// `workshop_formula_drop` 规则：「产出 T{档} 品质的副产品时，副产品必定为 {物品名}」。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForcedDrop {
+    pub tier: i64,
+    pub item_name: String,
+}
+
+fn tag_text_after<'a>(text: &'a str, anchor: &str) -> Option<&'a str> {
+    let rest = &text[text.find(anchor)? + anchor.len()..];
+    let end = rest.find("</>")?;
+    Some(rest[..end].trim())
+}
+
+pub fn forced_drop_from_buffs(buffs: &[ActiveBuff], formula_type: &str) -> Option<ForcedDrop> {
+    for buff in buffs {
+        let desc = buff.description.as_str();
+        if !desc.contains("品质的副产品时") || !desc.contains("必定为") {
+            continue;
+        }
+        if !targets_match(buff, formula_type) {
+            continue;
+        }
+        let tier_tag = some_or!(tag_text_after(desc, "产出<@cc.kw>"), continue);
+        let tier = some_or!(tier_tag.strip_prefix('T').and_then(|digits| digits.parse::<i64>().ok()), continue);
+        let item_name = some_or!(tag_text_after(desc, "必定为<@cc.kw>"), continue);
+        if item_name.is_empty() {
+            continue;
+        }
+        return Some(ForcedDrop {
+            tier,
+            item_name: item_name.to_string(),
+        });
+    }
+    None
+}
+
+/// F_* 配方类型（由 BuffType 的 W_ 前缀推导，真实数据一一对应）。
+fn formula_type(formula: &WorkshopFormula) -> String {
+    match formula.buff_type.strip_prefix("W_") {
+        Some(rest) => format!("F_{rest}"),
+        None => formula.buff_type.clone(),
+    }
+}
+
+fn targets_match(buff: &ActiveBuff, formula_type: &str) -> bool {
+    buff.targets.is_empty()
+        || buff
+            .targets
+            .iter()
+            .any(|target| target.eq_ignore_ascii_case(formula_type))
+}
+
+pub fn ws_bonus_threshold(bonus_id: &str) -> i64 {
+    bonus_id
+        .rsplit(|c: char| !c.is_ascii_digit())
+        .next()
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(16)
+}
+
+pub(crate) struct ChargeSkill {
+    pub id: &'static str,
+    pub group: &'static str,
+    pub ap: std::ops::RangeInclusive<i64>,
+}
+
+const CHARGE_SKILLS: &[ChargeSkill] = &[
+    ChargeSkill {
+        id: "ws_bonus1_40", group: "workshop_formula_bonus1", ap: 1..=4 * AP_PER_POINT,
+    },
+    ChargeSkill {
+        id: "ws_bonus2_80", group: "workshop_formula_bonus2", ap: 8 * AP_PER_POINT..=8 * AP_PER_POINT,
+    },
+];
+
+pub(crate) fn charge_skill(id: &str) -> Option<&'static ChargeSkill> {
+    CHARGE_SKILLS.iter().find(|skill| skill.id == id)
+}
+
+fn first_tag_number(text: &str) -> Option<f64> {
+    crate::skill_text::skill_values(text, 0).next()?.raw.parse().ok()
+}
+
+fn first_tag_number_after(text: &str, anchor: &str) -> Option<f64> {
+    let start = text.find(anchor)? + anchor.len();
+    first_tag_number(&text[start..])
+}
+
+fn resource_tag_after(text: &str) -> Option<&str> {
+    crate::skill_text::cc_terms(text).next()
+}
+
+fn percent_after(text: &str, anchor: &str) -> Option<f64> {
+    let start = text.find(anchor)? + anchor.len();
+    parse_percent_values(&text[start..]).first().copied()
+}
+
+fn keyword_name(text: &str) -> Option<&str> {
+    let at = text.rfind("<@cc.kw>")?;
+    let rest = &text[at + "<@cc.kw>".len()..];
+    let end = rest.find("</>")?;
+    Some(rest[..end].trim())
+}
+
+fn dorm_mood_threshold(desc: &str) -> i64 {
+    let (_, rest) = some_or!(desc.split_once("宿舍内每有"), return 4);
+    let (_, rest) = some_or!(rest.split_once("心情"), return 4);
+    first_tag_number(rest)
+        .map(|value| value.round() as i64)
+        .filter(|value| *value > 0)
+        .unwrap_or(4)
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WorkshopProbContext {
+    pub dorm_aps: Vec<f64>,
+    pub dorm_names: HashSet<String>,
+    pub resource_points: HashMap<String, i64>,
+    pub dorm_mood_threshold_inclusive: bool,
+}
+
+impl WorkshopProbContext {
+    pub fn dorm_low_mood(&self, threshold_points: i64) -> i64 {
+        let threshold = threshold_points.saturating_mul(MOOD_AP_PER_POINT) as f64;
+        self.dorm_aps
+            .iter()
+            .filter(|ap| {
+                if self.dorm_mood_threshold_inclusive {
+                    **ap <= threshold
+                } else {
+                    **ap < threshold
+                }
+            })
+            .count() as i64
+    }
+
+    pub fn point(&self, id: &str) -> i64 {
+        self.resource_points.get(id).copied().unwrap_or(0)
+    }
+}
+
+pub fn workshop_prob_context(
+    state: &mut PlayerState,
+    names: &CharNameIndex,
+    package: Option<&Package>,
+) -> RuleResult<WorkshopProbContext> {
+    let mut ctx = WorkshopProbContext {
+        dorm_mood_threshold_inclusive: workshop_dorm_threshold_fix_enabled(state),
+        ..WorkshopProbContext::default()
+    };
+    for slot in crate::room::slot_ids(state, crate::room::DORMITORY_ROOM) {
+        for inst in crate::room::room_members(state, &slot) {
+            let key = inst.to_string();
+            ctx.dorm_aps.push(read_building_ap(state, &key).unwrap_or(MAX_AP as f64));
+            if let Some(name) = state.get_str(&["troop", "chars", &key, "charId"])
+                .and_then(|id| names.name_of(&id))
+            {
+                ctx.dorm_names.insert(name.to_owned());
+            }
+        }
+    }
+    // 资源点：优先用技能产出汇总（生产端 + 转化）；没有内容包时回退到官方存档存量。
+    if let Some(package) = package {
+        ctx.resource_points = crate::resource_points::resource_pool_from_state(state, package)?;
+    } else if let Some(room_types) = state.object_keys(&["building", "rooms"]) {
+        for room_type in room_types {
+            for slot in state.object_keys(&["building", "rooms", &room_type]).unwrap_or_default() {
+                let path = ["building", "rooms", &room_type, &slot, "buff", "point"];
+                if let Some(Value::Object(points)) = state.get(&path) {
+                    for (id, value) in points {
+                        if let Some(amount) = value.as_i64() {
+                            *ctx.resource_points.entry(id).or_insert(0) += amount;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(ctx)
+}
+
+fn resource_prob_extra(segment: &str, ctx: &WorkshopProbContext) -> Option<f64> {
+    let (_, rest) = segment.split_once('每')?;
+    if let Some(points) = crate::resource_points::resource_point_scaled_percent(segment, &ctx.resource_points) {
+        return Some(points / 100.0);
+    }
+    let step = first_tag_number(rest).filter(|step| *step > 0.0)?;
+    let points = ctx.point(resource_tag_after(rest)?).max(0) as f64;
+    Some((points / step).floor() * percent_after(rest, "额外提升")?)
+}
+
+fn conditional_prob_extras(desc: &str, ctx: &WorkshopProbContext) -> f64 {
+    let mut extra = 0.0;
+    for segment in desc.split(['；', ';']) {
+        if segment.contains("宿舍内每有") {
+            continue;
+        }
+        if let Some(rate) = resource_prob_extra(segment, ctx) {
+            extra += rate;
+        }
+        let Some((_, rest)) = segment.split_once("达到") else { continue };
+        let Some(need) = first_tag_number(rest) else { continue };
+        if resource_tag_after(segment).is_some_and(|point| ctx.point(point) >= need as i64) {
+            extra += percent_after(rest, "额外提升").unwrap_or_default();
+        }
+    }
+    if let Some((head, rest)) = desc.split_once("进驻在宿舍") {
+        if keyword_name(head).is_some_and(|name| ctx.dorm_names.contains(name)) {
+            extra += percent_after(rest, "额外提升").unwrap_or_default();
+        }
+    }
+    extra
+}
+
+/// 副产物倍率在同一技能组内取最高值，不同组之间相乘。
+pub fn extra_outcome_multiplier(
+    buffs: &[ActiveBuff],
+    formula: &WorkshopFormula,
+    ctx: &WorkshopProbContext,
+) -> f64 {
+    extra_outcome_multiplier_with_fix(buffs, formula, ctx, true)
+}
+
+fn extra_outcome_multiplier_with_fix(
+    buffs: &[ActiveBuff],
+    formula: &WorkshopFormula,
+    ctx: &WorkshopProbContext,
+    fixed: bool,
+) -> f64 {
+    let formula_type = formula_type(formula);
+    let mut best: BTreeMap<String, f64> = BTreeMap::new();
+    for buff in buffs {
+        if !skill_matches_item(buff, formula, fixed) || (fixed && !cost_targets_match(buff, formula)) {
+            continue;
+        }
+        let anchor = some_or!(buff.description.find("副产品的产出概率"), continue);
+        if !targets_match(buff, &formula_type) {
+            continue;
+        }
+        let desc = buff.description.as_str();
+        if desc.contains("原始心情消耗为") {
+            let need = some_or!(first_tag_number_after(desc, "原始心情消耗为"), continue);
+            if (need * AP_PER_POINT as f64).round() as i64 != formula.ap_cost {
+                continue;
+            }
+        }
+        let clause = &desc[anchor..];
+        let clause = match clause.find(|c: char| "，,；;。".contains(c)) {
+            Some(end) => &clause[..end],
+            None => clause,
+        };
+        let percent = some_or!(parse_percent_values(clause).first().copied(), continue);
+        let factor = if desc.contains("宿舍内每有") {
+            let low = ctx.dorm_low_mood(dorm_mood_threshold(desc));
+            if low <= 0 {
+                continue;
+            }
+            1.0 + percent * low as f64
+        } else {
+            1.0 + percent + conditional_prob_extras(desc, ctx)
+        };
+        if factor <= 1.0 {
+            continue;
+        }
+        let key = buff_group_key(&buff.buff_id).to_string();
+        let entry = best.entry(key).or_insert(0.0);
+        if factor > *entry {
+            *entry = factor;
+        }
+    }
+    best.values().fold(1.0, |acc, value| acc * value)
+}
+
+fn workshop_recovery_pace(buffs: &[ActiveBuff], formula_type: &str) -> Option<i64> {
+    for buff in buffs {
+        if !buff.description.contains("没有产出副产品")
+            || !buff.description.contains("恢复自身一次心情")
+        {
+            continue;
+        }
+        if !targets_match(buff, formula_type) {
+            continue;
+        }
+        let pace = first_tag_number_after(&buff.description, "每").unwrap_or(0.0) as i64;
+        if pace > 0 {
+            return Some(pace);
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SynthesisPlan {
+    pub formula_id: String,
+    pub item_id: String,
+    pub formula_type: String,
+    pub item_count: i64,
+    pub applied: i64,
+    pub ap_cost_per: i64,
+    pub gold_cost_per: i64,
+    pub costs: Vec<(i64, String, i64)>,
+    pub bonus: Vec<(String, i64)>,
+    pub ap_restore: i64,
+    pub workshop_char: Option<i64>,
+    pub workshop_slot: Option<String>,
+    pub bonus_active: i64,
+    pub bonus_state: Vec<(String, i64, i64)>,
+    pub update_bonus: bool,
+    pub no_addition: Option<i64>,
+}
+
+pub fn plan_workshop_synthesis(
+    state: &mut PlayerState,
+    package: &Package,
+    formula_id: &str,
+    times: i64,
+    rng: &mut impl RandomSource,
+) -> RuleResult<Option<SynthesisPlan>> {
+    if times <= 0 {
+        return Ok(None);
+    }
+    let catalog = WorkshopCatalog::load(package);
+    let formula = some_or!(catalog.formulas.get(formula_id), return Ok(None));
+    if !formula_unlocked(state, formula) {
+        return Ok(None);
+    }
+    let mut workshop_slot = None;
+    let workshop_char = crate::room::slot_ids(state, WORKSHOP_ROOM).into_iter().find_map(|slot| {
+        let operator = crate::workshop::workshop_operator(state, &slot)?;
+        workshop_slot = Some(slot);
+        Some(operator)
+    });
+    let working = workshop_char.as_ref().filter(|(_, _, ap)| *ap > 0.0);
+    let can_bonus = working.is_some();
+    let buffs = working.map_or_else(Vec::new, |(_, operator, _)| {
+        operator.buffs(package, WORKSHOP_ROOM, false)
+    });
+    let prob_ctx = if can_bonus {
+        workshop_prob_context(state, &catalog.names, Some(package))?
+    } else {
+        WorkshopProbContext::default()
+    };
+    let fixed_ap_cost = fixed_workshop_ap_cost_enabled(state);
+    let (ap_cost_per, gold_cost_per) = if can_bonus {
+        (
+            effective_ap_cost_with_fix(&buffs, formula, &prob_ctx, fixed_ap_cost),
+            effective_gold_cost(&buffs, formula),
+        )
+    } else {
+        (formula.ap_cost.max(0), formula.gold_cost.max(0))
+    };
+    // 手续费和配方中的龙门币共用余额，重复材料也按合计消耗计算。
+    let inputs = formula.costs.iter().map(|cost| {
+        (crate::item::Resource::material(&cost.id, cost.ty == ITEM_TYPE_GOLD), cost.count)
+    });
+    let fee = crate::item::Resource::Wallet(dtnext_state::WalletCurrency::Gold);
+    let per_batch = crate::item::Resource::totals(inputs.chain([(fee, gold_cost_per)]))
+        .or_bad_request("加工成本溢出")?;
+    let mut affordable = crate::formula::affordable_batches(state, times, per_batch);
+    if let Some((_, _, ap)) = &workshop_char {
+        if ap_cost_per > 0 {
+            // 单次消耗是整数 raw AP；仅计算可合成次数时舍去不足 1 raw AP 的部分。
+            affordable = affordable.min(ap.max(0.0) as i64 / ap_cost_per);
+        }
+    }
+    if affordable <= 0 {
+        return Ok(None);
+    }
+    let ftype = formula_type(formula);
+    let charge_skill_active = buffs.iter().any(|buff| {
+        CHARGE_SKILLS.iter().any(|skill| skill.group == buff_group_key(&buff.buff_id))
+    });
+    let bonus_ids: Vec<_> = working
+        .and_then(|(_, operator, _)| catalog.bonus.get(&operator.id))
+        .into_iter()
+        .flatten()
+        .filter(|id| !formula.extra_outcome_group.is_empty() && charge_skill(id).is_some_and(|skill| {
+            skill.ap.contains(&formula.ap_cost) && buffs.iter().any(|buff| {
+                buff_group_key(&buff.buff_id) == skill.group && targets_match(buff, &ftype)
+            })
+        }))
+        .cloned()
+        .collect();
+    let bonus_active = if charge_skill_active {
+        1
+    } else {
+        state.get_i64_or_zero(&["building", "status", "workshop", "bonusActive"])
+    };
+    let mut bonus_entries: HashMap<String, (i64, i64)> = HashMap::new();
+    if let Some(keys) = state.object_keys(&["building", "status", "workshop", "bonus"]) {
+        for key in keys {
+            let value = some_or!(state.get(&["building", "status", "workshop", "bonus", &key]), continue);
+            let items = some_or!(value.as_array(), continue);
+            let cur = items.first().and_then(|v| v.as_i64()).unwrap_or(0);
+            let total = items.get(1).and_then(|v| v.as_i64()).unwrap_or(1);
+            bonus_entries.insert(key, (cur, total));
+        }
+    }
+    let multiplier = if can_bonus {
+        extra_outcome_multiplier_with_fix(&buffs, formula, &prob_ctx, fixed_ap_cost)
+    } else {
+        1.0
+    };
+    let outcome_rate = (formula.extra_outcome_rate * multiplier).clamp(0.0, 1.0);
+    let recovery_pace = if can_bonus {
+        workshop_recovery_pace(&buffs, &ftype)
+    } else {
+        None
+    };
+    // 「产出 T{档} 品质的副产品时必定为 X」：只影响命中后的产物替换，不消耗随机数。
+    let forced_drop = if can_bonus {
+        forced_drop_from_buffs(&buffs, &ftype)
+    } else {
+        None
+    };
+    let mut bonus: Vec<(String, i64)> = Vec::new();
+    let mut no_bonus_crafts = 0i64;
+    let mut touched: Vec<String> = Vec::new();
+    for _ in 0..affordable {
+        let natural = can_bonus
+            && !formula.extra_outcome_group.is_empty()
+            && outcome_rate > 0.0
+            && rng.next_f64() < outcome_rate;
+        let mut guaranteed = false;
+        for bonus_id in &bonus_ids {
+            if !touched.iter().any(|id| id == bonus_id) {
+                touched.push(bonus_id.clone());
+            }
+            let total = ws_bonus_threshold(bonus_id);
+            let entry = bonus_entries.entry(bonus_id.clone()).or_insert((0, total));
+            if !natural {
+                let next = entry.0.clamp(0, total).saturating_add(ap_cost_per / AP_PER_POINT);
+                guaranteed |= next >= total;
+                *entry = (next % total, total);
+            }
+        }
+        let mut gained = false;
+        if guaranteed || natural {
+            if let Some(item) = crate::random::weighted_product(
+                &formula.extra_outcome_group, |item| item.weight, rng.next_f64(),
+            ) {
+                let item_id = forced_drop_item(&item.item_id, forced_drop.as_ref(), &catalog.items);
+                crate::item::merge_count(&mut bonus, &item_id, item.item_count);
+                gained = true;
+            }
+        }
+        if !gained {
+            no_bonus_crafts += 1;
+        }
+    }
+    let bonus_state: Vec<(String, i64, i64)> = touched
+        .iter()
+        .filter_map(|id| {
+            bonus_entries
+                .get(id)
+                .map(|(cur, total)| (id.clone(), *cur, *total))
+        })
+        .collect();
+    let mut no_addition = None;
+    let mut ap_restore = 0i64;
+    if let (Some(pace), Some(slot_id)) = (recovery_pace, workshop_slot.as_deref()) {
+        let before = state
+            .get_i64_or_zero(&[
+                "building",
+                "rooms",
+                WORKSHOP_ROOM,
+                slot_id,
+                "statistic",
+                "noAddition",
+            ]);
+        let total = before + no_bonus_crafts;
+        let triggers = total / pace;
+        let after = total % pace;
+        no_addition = Some(after);
+        ap_restore = triggers * ap_cost_per;
+    }
+    let costs = formula
+        .costs
+        .iter()
+        .map(|cost| (cost.ty, cost.id.clone(), cost.count.max(0) * affordable))
+        .collect();
+    Ok(Some(SynthesisPlan {
+        formula_id: formula.formula_id.clone(),
+        item_id: formula.item_id.clone(),
+        formula_type: formula.formula_type.clone(),
+        item_count: formula.count.max(0),
+        applied: affordable,
+        ap_cost_per,
+        gold_cost_per,
+        costs,
+        bonus,
+        ap_restore,
+        workshop_char: workshop_char.as_ref().map(|(inst, ..)| *inst),
+        workshop_slot,
+        bonus_active,
+        bonus_state,
+        update_bonus: charge_skill_active || !bonus_ids.is_empty(),
+        no_addition,
+    }))
+}
+
+pub fn forced_drop_item(item_id: &str, forced: Option<&ForcedDrop>, items: &ItemCatalog) -> String {
+    let forced = some_or!(forced, return item_id.to_string());
+    if items.rarity(item_id) != Some(forced.tier) {
+        return item_id.to_string();
+    }
+    match items.id_by_name(&forced.item_name) {
+        Some(forced_id) => forced_id.to_string(),
+        None => item_id.to_string(),
+    }
+}
+
+pub fn apply_workshop_synthesis(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    plan: &SynthesisPlan,
+) -> RuleResult<SynthesisOutcome> {
+    let fee = plan.gold_cost_per.checked_mul(plan.applied).or_bad_request("加工手续费溢出")?;
+    let costs = plan.costs.iter().map(|(ty, id, total)| (id.as_str(), *ty == ITEM_TYPE_GOLD, *total));
+    crate::item::pay_materials(state, Some((package, now)), costs.chain([("龙门币", true, fee)]))?;
+    if let Some(inst) = plan.workshop_char {
+        let cost = plan.ap_cost_per * plan.applied;
+        let key = inst.to_string();
+        let path = ["building", "chars", &key, "ap"];
+        if BUILDING_AP_FIX.enabled(state) {
+            if cost > 0 {
+                let ap = state.get_f64(&path).unwrap_or(0.0);
+                state.set_f64(&path, (ap - cost as f64).max(0.0))?;
+            }
+            if plan.ap_restore > 0 {
+                let ap = state.get_f64(&path).unwrap_or(0.0);
+                state.set_f64(&path, (ap + plan.ap_restore as f64).min(MAX_AP as f64))?;
+            }
+        } else {
+            if cost > 0 {
+                let ap = state.get_i64_or_zero(&path);
+                state.set_i64(&path, (ap - cost).max(0))?;
+            }
+            if plan.ap_restore > 0 {
+                let ap = state.get_i64_or_zero(&path);
+                state.set_i64(&path, (ap + plan.ap_restore).min(MAX_AP))?;
+            }
+        }
+    }
+    let gained = plan.item_count.checked_mul(plan.applied).or_bad_request("加工产出溢出")?;
+    let products = std::iter::once((&plan.item_id, gained))
+        .chain(plan.bonus.iter().map(|(id, count)| (id, *count)));
+    for (id, count) in products {
+        if count > 0 {
+            crate::item::Resource::Inventory(id).credit(state, count)?;
+        }
+    }
+    if plan.update_bonus {
+        for (bonus_id, cur, total) in &plan.bonus_state {
+            state.set_value(
+                &["building", "status", "workshop", "bonus", bonus_id],
+                serde_json::json!([cur, total]),
+            )?;
+        }
+        state.set_i64(
+            &["building", "status", "workshop", "bonusActive"],
+            plan.bonus_active,
+        )?;
+    }
+    if let (Some(after), Some(slot_id)) = (plan.no_addition, plan.workshop_slot.as_deref()) {
+        state.set_i64(
+            &[
+                "building",
+                "rooms",
+                WORKSHOP_ROOM,
+                slot_id,
+                "statistic",
+                "noAddition",
+            ],
+            after,
+        )?;
+    }
+    // 勋章按同族不同配方数计，批量和拆单均不重复。
+    if plan.applied > 0 {
+        crate::medal::record_workshop_group(state, &plan.formula_type, &plan.formula_id)?;
+    }
+    Ok(SynthesisOutcome {
+        applied: plan.applied,
+        item_id: Some(plan.item_id.clone()),
+        gained,
+        bonus: plan.bonus.clone(),
+        ap_restore: plan.ap_restore,
+        ap_cost_per: plan.ap_cost_per,
+        gold_cost_per: plan.gold_cost_per,
+    })
+}

@@ -437,7 +437,7 @@ mod fields {
         }
     }
 }
-mod json_editor;
+mod json;
 mod rogue;
 mod preview {
     use serde_json::Value;
@@ -516,7 +516,7 @@ mod preview {
 }
 
 use fields::Fields;
-use json_editor::JsonEditor;
+use json::JsonEditor;
 
 pub(super) fn rogue_overview(players: &Players, p: Palette, cx: &Context<Console>) -> Div {
     let value = &players.data["value"];

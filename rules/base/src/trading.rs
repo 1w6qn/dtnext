@@ -1,14 +1,14 @@
 //! 原生 TradingGainOrderSnapshot 用剩余工作量除以有效速度计算倒计时。
 //! 官服存档中交付 2、3、4 赤金对应的 maxPoint 分别为 8640、12600、16560 秒。
 
-use crate::building_timeline::{ActivationFlag, ProductionTables};
+use crate::timeline::{ActivationFlag, ProductionTables};
 use std::collections::{BTreeMap, HashMap};
 use dtnext_rules_core::character::GAME_DATA_TABLE;
 use super::skill_text::{first_signed_number, keyword_after, number_after, room_has_name};
-use crate::building_skills::{Operator, buff_group_key, ActiveBuff};
+use crate::skills::{Operator, buff_group_key, ActiveBuff};
 use dtnext_rules_core::prelude::*;
 use crate::room::RoomSlot;
-use crate::room_speed::{stable_points, work_ratio};
+use crate::room::speed::{stable_points, work_ratio};
 
 mod long_bound;
 pub use long_bound::{CrewOrderClock, CrewSeatCatalog, LongOrderBound};
@@ -1233,7 +1233,7 @@ impl DeliveryOutcome {
                 crate::mission::on_delivery_order(state, package, now, item, count)?;
             }
         }
-        crate::building_report::assist_report_add_trading(state, now, report_totals)
+        crate::report::assist_report_add_trading(state, now, report_totals)
     }
 }
 

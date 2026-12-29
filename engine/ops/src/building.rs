@@ -1,3 +1,5 @@
+pub mod room;
+
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FastForward {

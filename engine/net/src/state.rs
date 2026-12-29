@@ -53,7 +53,7 @@ pub struct ServerState {
     pub(crate) multiplay: crate::multiplay::Gateway,
     pub(crate) multiplay_policy: dtnext_config::MultiplayPolicy,
     pub(crate) multiplay_client_logs: Option<crate::multiplay::client_logs::Sink>,
-    pub(crate) multiplay_v3: crate::multiplay_v3::Gateway,
+    pub(crate) multiplay_v3: crate::multiplay::v3::Gateway,
 }
 
 impl ServerState {
@@ -89,7 +89,7 @@ impl ServerState {
             multiplay: crate::multiplay::Gateway::default(),
             multiplay_policy: Default::default(),
             multiplay_client_logs: None,
-            multiplay_v3: crate::multiplay_v3::Gateway::default(),
+            multiplay_v3: crate::multiplay::v3::Gateway::default(),
         }
     }
 

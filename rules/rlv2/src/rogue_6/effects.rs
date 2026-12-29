@@ -1,5 +1,6 @@
 //! 第五层真箱落点只写入 dnExt，不能随 current.module.weather 下发。
 
+pub(super) mod active;
 use crate::rlv2::push;
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;

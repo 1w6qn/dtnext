@@ -7,7 +7,7 @@ pub mod workshop;
 use crate::activities::missions::StageMissionActivity;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
-use crate::activities::shared::sidestory::stage_cleared as passed;
+use crate::activities::shared::side_story::stage_cleared as passed;
 
 pub use battle::stage_belongs;
 pub(in crate::activities) use battle::STAGES;

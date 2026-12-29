@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::story_collection;
 use dtnext_rules_core::stage::{self, StandardBattleStage};
-use super::sidestory::{SideStory, SideStoryStages};
+use super::side_story::{SideStory, SideStoryStages};
 use dtnext_rules_core::activity::retro;
 use crate::act27side::event as volcano;
 use crate::act32side::{self, battle as crystal_arrow};

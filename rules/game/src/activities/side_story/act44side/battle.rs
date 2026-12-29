@@ -1,7 +1,7 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
-use crate::activities::shared::sidestory::battle as side_battle;
-use crate::activities::shared::sidestory;
+use crate::activities::shared::side_story::battle as side_battle;
+use crate::activities::shared::side_story;
 use super::{
     FAVOR_CHARACTERS, RETRO, content, edition_at,
     shop_currency,
@@ -10,10 +10,10 @@ use super::{
 const PREFIX: &str = "act44side_";
 
 pub(super) fn archive_open(package: &Package, now: i64) -> bool {
-    sidestory::archive_open(package, RETRO, now)
+    side_story::archive_open(package, RETRO, now)
 }
 
-crate::activities::shared::sidestory::story_stages! {
+crate::activities::shared::side_story::story_stages! {
     PREFIX, RETRO;
     active: |pkg, now| edition_at(pkg, now, false),
     entries: ["act44side_st01", "act44side_ex01", "act44side_s01", "act44side_sp01"],

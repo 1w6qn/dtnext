@@ -8,7 +8,7 @@ mod swaps;
 use std::{collections::VecDeque, time::Instant};
 
 use anyhow::Result;
-use dtnext_rules_base::{self as rules, room_speed::ManufactureSpeedCeiling};
+use dtnext_rules_base::{self as rules, room::speed::ManufactureSpeedCeiling};
 use dtnext_state::PlayerState;
 
 use super::{expired, replay, Action, Frame, Model, Node, Room, Roster, Shift};

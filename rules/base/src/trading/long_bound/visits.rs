@@ -5,7 +5,7 @@ use super::{
     possible_warmup_headstart, stock_rate_prefix, PlayerState, VisitPlan, WARMUP_ALPHA_SECONDS,
     WARMUP_BETA_SECONDS,
 };
-use crate::room_speed::TradeRates;
+use crate::room::speed::TradeRates;
 
 pub(super) struct VisitBounds {
     pub(super) rates: Vec<i64>,

@@ -83,7 +83,7 @@ impl Settlement<'_, super::cost::Cost> {
     pub(super) fn record_ap_spent(&mut self, state: &mut PlayerState, ap_spent: i64) -> RuleResult {
         self.outcome.evidence.ap_spent = Some(ap_spent);
         let (package, now) = (self.package, self.now);
-        crate::mission_progress::on_cost_ap(state, package, ap_spent)?;
+        crate::mission::progress::on_cost_ap(state, package, ap_spent)?;
         crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_spent)?;
         mission::on_collection_battle(
             state,
@@ -121,7 +121,7 @@ impl Settlement<'_, super::cost::Cost> {
         mission::on_battle_finish_with_enemy_stats(state, package, now, mission_ctx, enemy_stats)?;
         // 本场消耗和战报结算后再开放特勤周任务，从下一场开始累计。
         if first_pass {
-            crate::mission_progress::on_special_board_stage_clear(
+            crate::mission::progress::on_special_board_stage_clear(
                 state,
                 package,
                 &stage.stage_id,

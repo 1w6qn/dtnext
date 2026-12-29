@@ -45,7 +45,7 @@ pub fn change_bgm(
         .and_then(|entry| entry.field_bool("unlock"))
         == Some(true);
     if !already_unlocked
-        && crate::base::building_push::music_unlock_eligible(state, &row, now) != Some(true)
+        && crate::base::push::music_unlock_eligible(state, &row, now) != Some(true)
     {
         return Ok(ChangeBgmOutcome {
             changed: false,

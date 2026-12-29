@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 use dtnext_rules_core::tables::BUILDING_TABLE;
 use anyhow::Result;
 use dtnext_rules_core::prelude::*;
-use crate::building_timeline::ProductionTables;
+use crate::timeline::ProductionTables;
 
 mod clock {
-    use crate::building_timeline::ActivationFlag;
+    use crate::timeline::ActivationFlag;
     use crate::ext::ext_get_i64;
     use dtnext_state::PlayerState;
 
@@ -31,7 +31,7 @@ pub use hire::refresh_hire_timeline;
 pub const MAX_CHAR_AP: f64 = crate::mood::MAX_AP as f64;
 
 pub(crate) fn production_boundary(last: i64, cursor: i64, points: f64, speed: f64) -> i64 {
-    let seconds = crate::room_speed::work_ratio(points, speed).ceil() as i64;
+    let seconds = crate::room::speed::work_ratio(points, speed).ceil() as i64;
     last.saturating_add(seconds).max(cursor.saturating_add(1))
 }
 
@@ -46,7 +46,7 @@ pub(crate) struct DroneCharge {
 
 impl DroneCharge {
     pub(crate) fn needed(work: f64, unit: i64) -> i64 {
-        crate::room_speed::work_ratio(work, unit.max(1) as f64).ceil().max(1.0) as i64
+        crate::room::speed::work_ratio(work, unit.max(1) as f64).ceil().max(1.0) as i64
     }
 
     /// 无人机按基础工时计费，干员效率只影响自然生产。余额不足时返回所需架数。
@@ -401,12 +401,12 @@ pub fn refresh_production(
     // 中枢和联动技能可能改变其他设施的速度，需要重算所有倒计时。
     let tables = ProductionTables::load(package);
     if crate::trading::PRODUCTION_IDLE.enabled(state) {
-        return crate::building_timeline::refresh_events(
+        return crate::timeline::refresh_events(
             state, &tables.formulas, tables.trading.as_ref(), now, Some(package),
         ).map_err(|error| RuleError::internal(error.to_string()));
     }
     for slot in slots {
-        if let Some((next, _)) = crate::building_timeline::tick_manufacture(state, &tables.formulas, slot, now)
+        if let Some((next, _)) = crate::timeline::tick_manufacture(state, &tables.formulas, slot, now)
             .map_err(|error| RuleError::internal(error.to_string()))?
         {
             state.set_i64(&["building", "rooms", "MANUFACTURE", slot, "completeWorkTime"], next)?;

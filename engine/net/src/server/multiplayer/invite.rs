@@ -5,7 +5,7 @@ use dtnext_shard::player_ops::activity::InviteSwitchAccept;
 use dtnext_shard::player_ops::team_quest::TeamQuestCommand;
 use serde_json::json;
 
-use super::{autochess, multiplay_v3, team_quest};
+use super::{autochess, multiplay::v3, team_quest};
 use crate::bindings::PlayerResponse;
 use crate::server::{PostContext, bad_request, json_ok};
 use crate::{ServerState, arkhub, state::valid_dev_uid};
@@ -54,7 +54,7 @@ pub(crate) async fn refresh(
         Mode::AutoChess(id) => autochess::invite(&ctx, &ctx.uid, id, "inviteRefresh", json!({})).await,
         Mode::TeamQuest(id) => team_quest::send(&ctx, id, TeamQuestCommand::RefreshInvites).await,
         Mode::ArkHub => arkhub::refresh_invites(&ctx).await,
-        Mode::MultiplayV3(id) => multiplay_v3::refresh_invites(&ctx, id).await,
+        Mode::MultiplayV3(id) => v3::refresh_invites(&ctx, id).await,
         Mode::Other => json_ok(response::invite_refresh_body(EMPTY_DELTA)),
     }
 }
@@ -89,7 +89,7 @@ pub(crate) async fn send(ctx: PostContext<'_>, req: request::InviteRequest) -> P
             return team_quest::send(&ctx, id, command).await;
         }
         Mode::ArkHub => arkhub::send_invite(&ctx, target).await,
-        Mode::MultiplayV3(id) => multiplay_v3::send_invite(&ctx, id, target).await,
+        Mode::MultiplayV3(id) => v3::send_invite(&ctx, id, target).await,
         Mode::AutoChess(_) | Mode::Other => Ok(3),
     };
     match result {
@@ -145,7 +145,7 @@ pub(crate) async fn process(
             team_quest::send(&ctx, id, command).await
         }
         Mode::ArkHub => arkhub::process_invite(&ctx, from, index, operate == 1).await,
-        Mode::MultiplayV3(id) => multiplay_v3::process_invite(&ctx, id, from, index, operate).await,
+        Mode::MultiplayV3(id) => v3::process_invite(&ctx, id, from, index, operate).await,
         Mode::Other => json_ok(response::invite_process_body(2, EMPTY_DELTA)),
     }
 }
@@ -166,7 +166,7 @@ pub(crate) async fn switch_accept(
             };
             team_quest::send(&ctx, id, TeamQuestCommand::SwitchInvite { operate }).await
         }
-        Mode::MultiplayV3(id) => multiplay_v3::switch_invite_accept(&ctx, id, req.operate).await,
+        Mode::MultiplayV3(id) => v3::switch_invite_accept(&ctx, id, req.operate).await,
         Mode::ArkHub => {
             let Some(operate @ (0 | 1)) = req.operate else {
                 return bad_request();

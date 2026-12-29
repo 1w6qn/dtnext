@@ -1,5 +1,5 @@
 use crate::{
-    CargoOptions, Workspace, artifacts, client_bridge, execute, gui, tool,
+    CargoOptions, Workspace, artifacts, client::bridge, execute, gui, tool,
     tool_catalog::{self, Tool},
     version_stamp,
 };
@@ -95,7 +95,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         options.compile(server_only)?;
     }
     if proxy {
-        client_bridge::build_proxy(&env::current_dir()?, options.cargo.plan)?;
+        bridge::build_proxy(&env::current_dir()?, options.cargo.plan)?;
     }
     Ok(())
 }

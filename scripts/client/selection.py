@@ -126,12 +126,38 @@ def _source_index(routes):
     return modules, symbols
 
 
+def _source_domains(parts):
+    # 路径组合优先于同名叶子，如 sandbox/v3/recruit 属于沙盒而非公开招募。
+    domains = {
+        "account/character": "operators",
+        "activities/battle": "activity_battle",
+        "activities/missions": "activity_missions",
+        "activities/shop": "default_activity",
+        "attendance/checkin": "checkin",
+        "autochess/economy": "autochess",
+        "character/rotation": "char_rotation",
+        "combat/fifth_anniv": "fifth_anniv",
+        "shop/template": "template_shop",
+        "standalone/default": "default_activity",
+        "story/collection": "story_collection_legacy",
+        "story/review": "story_review",
+    }
+    for i in range(len(parts) - 1, 0, -1):
+        parent, child = parts[i - 1], parts[i]
+        if parent in ("autochess", "multiplay", "sandbox"):
+            yield f"{parent}_{child}"
+        if domain := domains.get(f"{parent}/{child}"):
+            yield domain
+    aliases = {"base": "building", "activities": "activity"}
+    for part in reversed(parts):
+        yield aliases.get(part, part)
+
+
 def _source_hits(name, patch, routes, modules, symbols):
     layer, package, *parts = name.removesuffix(".rs").split("/")
     if layer == "rules" and package not in ("game", "core"):
         parts.append(package)
-    aliases = {"base": "building", "activity_checkin": "checkin", "activities": "activity"}
-    keys = (_key(aliases.get(part, part)) for part in reversed(parts))
+    keys = (_key(domain) for domain in _source_domains(parts))
     scope = next((modules[key] for key in keys if key in modules), set())
     # 每日签到规则与活动签到绑定同名，处理不同的请求。
     if name.endswith("/account/checkin.rs"):

@@ -13,7 +13,7 @@ player_operation! {
                 provider_is_friend,
                 is_replay,
             } => {
-                worker.quest_battle_start(uid, now, crate::quest_battle::StartEntry {
+                worker.quest_battle_start(uid, now, crate::combat::quest::StartEntry {
                     stage: &stage_id,
                     start_ts: None,
                     squad: &squad,

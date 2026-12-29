@@ -65,7 +65,7 @@ pub(crate) mod mission_rules {
         if !unlocked(state) {
             return Ok(());
         }
-        stage_clear::ClearRule::Ranked.apply(state, pkg, edition, None)
+        stage::clear::ClearRule::Ranked.apply(state, pkg, edition, None)
     }
 
     pub(crate) fn record_gunsmith_battle(
@@ -79,6 +79,6 @@ pub(crate) mod mission_rules {
         if !crate::act42side::stage_belongs(stage) || !matches!(rank, 2 | 3) || !unlocked(state) {
             return Ok(());
         }
-        stage_clear::ClearRule::Ranked.apply(state, pkg, edition, Some((stage, rank, runs)))
+        stage::clear::ClearRule::Ranked.apply(state, pkg, edition, Some((stage, rank, runs)))
     }
 }

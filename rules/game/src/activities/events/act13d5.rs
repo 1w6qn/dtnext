@@ -81,7 +81,7 @@ pub(crate) fn on_stage_clear(
     Ok(())
 }
 
-crate::activities::shared::sidestory::story_stages! {
+crate::activities::shared::side_story::story_stages! {
     "act13d5_", RETRO;
     active: |pkg, now| edition_at(pkg, now, false),
 }
@@ -141,7 +141,7 @@ pub(crate) mod mission_rules {
         }
         let saved = saved_value(state, meta);
         let value = if meta.template == "EnemyKill" && param_at(meta, 0) == "0" {
-            let matching = battle.filter(|ctx| stage_clear::stage_matches(meta, &ctx.stage_id));
+            let matching = battle.filter(|ctx| stage::clear::stage_matches(meta, &ctx.stage_id));
             saved.saturating_add(matching.map_or(0, |ctx| ctx.total_kills()))
         } else {
             let clear = battle.map(|ctx| (ctx.stage_id.as_str(), ctx.complete_state, ctx.runs()));

@@ -228,7 +228,7 @@ pub mod battle {
 pub mod drops {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::stage::COMPLETE_STATE;
-    use crate::activities::shared::sidestory::battle::FixedDrops;
+    use crate::activities::shared::side_story::battle::FixedDrops;
     use super::super::content;
 
     pub(in super::super) fn plan(

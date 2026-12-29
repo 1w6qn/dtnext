@@ -11,7 +11,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use crate::activities::missions::StageMissionActivity;
 use crate::PlayerEdit;
-use crate::activities::shared::sidestory::ActivityEntry;
+use crate::activities::shared::side_story::ActivityEntry;
 use crate::ext::{ext_get, ext_remove, ext_write};
 use content::{Activity, Stage, ACTIVITY_TYPE as TYPE};
 use game::{Game, RunState};

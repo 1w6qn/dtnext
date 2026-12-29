@@ -1,8 +1,9 @@
+pub mod rhodes_channel;
 use crate::*;
 use std::collections::BTreeSet;
 
 impl ShardWorker {
-    pub(super) fn require_local_save(&self, uid: &str) -> ShardResult<()> {
+    fn require_local_save(&self, uid: &str) -> ShardResult<()> {
         if !self.known_player(uid).map_err(anyhow_to_shard)? {
             return Err(ShardError {
                 status: 404,
@@ -35,6 +36,6 @@ player_operation! {
     GachaHistory {} [Skip -> Vec<serde_json::Value>] |worker, uid, _now| {
         worker.require_local_save(uid)?;
         let player = worker.player_mut(uid).map_err(anyhow_to_shard)?;
-        Ok(crate::advanced_gacha::read_history(&mut player.player)?)
+        Ok(crate::economy::gacha::read_history(&mut player.player)?)
     }
 }

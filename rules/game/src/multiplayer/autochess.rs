@@ -19,6 +19,7 @@ pub mod save_inspection;
 pub mod shop;
 use simulation::settlement::titles;
 mod training;
+pub mod verify1;
 
 pub use data::AutoChessData;
 pub(super) use economy::promotion_materials;

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use dtnext_rules_core::prelude::*;
 
 use super::{faction_matcher, parse_faction_term, parse_percent_values};
-use crate::building_skills::{buff_group_key, ActiveBuff};
+use crate::skills::{buff_group_key, ActiveBuff};
 use crate::mood::{parse_next_stat_tag, parse_vup_values};
 use crate::room::RoomSlot;
 

@@ -12,6 +12,8 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::SHOP_CLIENT_TABLE as SHOP_TABLE;
 
 pub(crate) mod availability;
+pub mod buy;
+pub mod template;
 mod catalog;
 pub(crate) mod history;
 pub(crate) use history::PurchaseHistory;

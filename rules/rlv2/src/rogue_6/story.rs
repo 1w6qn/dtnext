@@ -317,7 +317,7 @@ pub(in crate::rlv2) fn filter_options(
         .into_iter()
         .flat_map(|rows| rows.keys())
         .filter(|id| !show_choice(state, detail, current, id, now)
-            || !super::relic_exchange::show_scrap_exchange(state, pkg, current, id))
+            || !super::relics::exchange::show_scrap_exchange(state, pkg, current, id))
         .cloned()
         .collect();
     for id in hidden {

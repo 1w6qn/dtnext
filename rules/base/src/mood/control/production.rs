@@ -5,7 +5,7 @@ use dtnext_rules_core::character::GAME_DATA_TABLE;
 use super::{
     parse_percent_values, room_product_family, ControlSkills, GroupMaxima, CONTROL_MOOD_COST_PREFIX,
 };
-use crate::building_skills::{buff_group_key, ActiveBuff};
+use crate::skills::{buff_group_key, ActiveBuff};
 
 #[derive(Default)]
 pub(super) struct Production {
@@ -56,7 +56,7 @@ impl Production {
     }
 
     fn record_power(&mut self, skills: &ControlSkills<'_>, desc: &str) {
-        let extra = crate::room_speed::control_power_bonus(desc, |name| {
+        let extra = crate::room::speed::control_power_bonus(desc, |name| {
             skills.room_has_operator("POWER", name)
         });
         self.extra_power_facilities = self.extra_power_facilities.max(extra);

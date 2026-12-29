@@ -10,9 +10,11 @@ use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-mod editor_equips;
-mod editor_shop;
-mod editor_units;
+mod editor {
+    mod equips;
+    mod shop;
+    mod units;
+}
 
 mod board;
 mod bonds;

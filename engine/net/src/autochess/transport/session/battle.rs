@@ -3,7 +3,7 @@ use std::io;
 use serde_json::{json, Value};
 
 use crate::autochess::{
-    battle_protocol::{self, PreparationStatus, PurchaseResult},
+    protocol::battle::{self, PreparationStatus, PurchaseResult},
     codec::{message_id as wire, BattleRequest, Frame},
     projection::{number, string, BattleProjection as View},
 };
@@ -290,7 +290,7 @@ impl Session<'_> {
                 self.writer,
                 Frame {
                     message_id: wire::BATTLE_PLAYER_KICK_DN,
-                    body: vec![battle_protocol::SCENE_END_QUIT],
+                    body: vec![battle::SCENE_END_QUIT],
                 },
             )
             .await?;

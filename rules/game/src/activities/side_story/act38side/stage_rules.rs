@@ -13,7 +13,7 @@ pub mod battle {
         "char_4155_talr",
     ];
 
-    crate::activities::shared::sidestory::story_stages! {
+    crate::activities::shared::side_story::story_stages! {
         STAGE_PREFIX, RETRO;
         active: |pkg, now| edition_at(pkg, now, false),
         entries: ["act38side_st01", "act38side_ex01", "act38side_s01", "act38side_sp01"],

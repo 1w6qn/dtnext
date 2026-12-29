@@ -1,0 +1,19 @@
+pub mod boss_rush;
+pub mod crisis;
+mod progress;
+pub mod recal_rune;
+pub mod rlv2;
+pub mod rune;
+pub(super) mod sandbox;
+pub mod tower;
+pub mod training_ground;
+
+use dtnext_rules_core::prelude::{JsonValueExt, Value};
+
+fn json_i64(value: &Value, key: &str) -> i64 {
+    value[key].i64_or_zero()
+}
+
+fn json_str<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].str_or_empty()
+}

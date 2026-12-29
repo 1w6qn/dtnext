@@ -1,28 +1,23 @@
 use dtnext_rules_core::prelude::*;
 pub use dtnext_rules_arkhub as arkhub;
 pub mod autochess;
-pub mod autochess_verify1;
 pub mod enemy_duel;
 pub mod football;
 pub(crate) mod interlock;
 pub mod invite;
 pub mod multiplay;
-mod multiplay_battle;
-mod multiplay_squad;
-pub mod multiplay_v3;
-pub mod multiplay_verify2;
 pub mod team_quest;
 pub mod vec_break;
 
 pub(crate) fn requires_separate_entry(package: &Package, stage_id: &str) -> bool {
-    if multiplay_verify2::stage_belongs(package, stage_id) {
+    if multiplay::verify2::stage_belongs(package, stage_id) {
         return true;
     }
     let Some((id, _)) = stage_id.split_once('_') else { return false };
     // 盟约两期在新版活动表中已改为 DEFAULT，但战场仍只供卫戍模拟使用。
-    matches!(id, autochess_verify1::ID | autochess::data::ACTIVITY_ID)
+    matches!(id, autochess::verify1::ID | autochess::data::ACTIVITY_ID)
         || autochess::data::is_legacy_activity(id)
-        || (id.ends_with("multi") && multiplay_v3::is_activity(package, id))
+        || (id.ends_with("multi") && multiplay::v3::is_activity(package, id))
         || (id.ends_with("enemyduel") && enemy_duel::is_activity(package, id))
 }
 

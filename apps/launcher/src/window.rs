@@ -5,8 +5,10 @@ mod controls;
 mod dialogs;
 mod jobs;
 mod logs;
-mod official_import;
-mod official_observation;
+mod official {
+    pub(super) mod import;
+    pub(super) mod observation;
+}
 mod pages;
 mod tasks;
 
@@ -129,7 +131,7 @@ struct Desktop {
     service_refresh: Option<Task<()>>,
     backups: BackupView,
     logs: logs::Logs,
-    observation: official_observation::Observation,
+    observation: official::observation::Observation,
     official: bool,
     history: bool,
     dialog: DialogSlot,

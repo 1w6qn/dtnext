@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use dtnext_rules_core::prelude::*;
 use crate::item::Resource;
-use crate::room_speed::{stable_points, work_ratio};
+use crate::room::speed::{stable_points, work_ratio};
 
 mod reservation;
 
@@ -450,7 +450,7 @@ impl SettleOutcome {
         }
         for product in &self.products {
             if let Some(seconds) = product.seconds {
-                crate::building_report::assist_report_add_manufacture(
+                crate::report::assist_report_add_manufacture(
                     state,
                     now,
                     &product.item_id,

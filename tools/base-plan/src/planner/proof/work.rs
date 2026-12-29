@@ -46,7 +46,7 @@ struct StationOpening<'a> {
 }
 
 pub(super) struct Work {
-    pub(super) speed: rules::room_speed::ManufactureSpeedCeiling,
+    pub(super) speed: rules::room::speed::ManufactureSpeedCeiling,
     stations: Vec<Station>,
     gold: Batch,
     experience: Batch,
@@ -166,7 +166,7 @@ fn ceil_batches(output: i64, batch: Batch) -> Option<i64> {
 
 /// 被支配的产量组合在追加任意班次后仍被支配。
 fn product_work(
-    speed: &rules::room_speed::ManufactureSpeedCeiling,
+    speed: &rules::room::speed::ManufactureSpeedCeiling,
     shifts: &[Shift],
     rooms: usize,
 ) -> Vec<Option<Vec<(i64, i64)>>> {
@@ -508,7 +508,7 @@ impl Work {
             }
             stations.push(station);
         }
-        let speed = rules::room_speed::manufacture_speed_ceiling(
+        let speed = rules::room::speed::manufacture_speed_ceiling(
             model.package,
             state,
             stations.len(),

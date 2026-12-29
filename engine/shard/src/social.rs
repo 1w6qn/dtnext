@@ -235,7 +235,7 @@ impl ShardWorker {
                         let expire = rooms.public_battle_expire(uid, id, context.phase_now).ok()?;
                         return Some(dtnext_rules::social_sort::battle_presence(expire));
                     }
-                    crate::team_quest::public_view(state, &resources, id, uid, context.now)
+                    crate::multiplayer::team_quest::public_view(state, &resources, id, uid, context.now)
                 },
             );
         }

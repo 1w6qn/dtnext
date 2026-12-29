@@ -205,7 +205,7 @@ pub(crate) fn is_competition_stage(package: &Package, stage: &str) -> bool {
         .is_some_and(|rows| content::strings(rows).any(|id| id == stage))
 }
 
-crate::activities::shared::sidestory::story_stages! {
+crate::activities::shared::side_story::story_stages! {
     "act20side_", PERMANENT;
     active: active_id,
     entries: ["act20side_st01", "act20side_ex01", "act20side_s01", "act20side_mo01"],

@@ -3,7 +3,7 @@ use dtnext_rules_core::activity::{is_boss_rush, main_entry_cleared};
 use dtnext_rules_core::mission::{claim_status, ClaimGate, MissionStatus};
 use super::*;
 use crate::reward_claim::Selection;
-use crate::activities::missions::{act11d0, halfidle, stage_records};
+use crate::activities::missions::{act11d0, halfidle};
 use crate::medal_progress::settle_claim_medals;
 
 mod act11d0_claims {
@@ -409,8 +409,8 @@ fn confirm_loaded_activity_mission(
         return Ok(());
     }
     out.changed |= match id {
-        crate::act54side::ID | crate::act55side::ID => stage_records::refresh_capped(state, pkg, meta)?,
-        crate::act32side::ID | crate::act36side::ID => stage_records::update_cumulative(state, pkg, meta, None)?,
+        crate::act54side::ID | crate::act55side::ID => stage::records::refresh_capped(state, pkg, meta)?,
+        crate::act32side::ID | crate::act36side::ID => stage::records::update_cumulative(state, pkg, meta, None)?,
         crate::act45side::ID => act45side::update(state, pkg, meta)?,
         crate::arkodc::ACTIVITY_ID => match act53side::refresh_mission(state, pkg, meta)? {
             Some(changed) => changed,
@@ -423,7 +423,7 @@ fn confirm_loaded_activity_mission(
         _ if tuning => act29side::refresh_claim(state, pkg, now, meta, group)?,
         _ if act20side::is_edition(id) => act20side::refresh_claim(state, pkg, now, meta, group)?,
         _ if gunsmith || informant || StageMissionActivity::for_edition(id).is_some() => {
-            stage_clear::refresh_mission(state, pkg, meta)?
+            stage::clear::refresh_mission(state, pkg, meta)?
         }
         _ => false,
     };

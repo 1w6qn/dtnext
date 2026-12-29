@@ -278,7 +278,7 @@ fn create_file(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub(super) fn official_observation_pid(repo: &Path, pid: u32) -> Result<PathBuf> {
-    use super::official_observation::Block;
+    use super::official::observation::Block;
     let file = repo.join("run/native-gpui/client-switch/switch.state.json");
     if !os::plain(&file) {
         return Err(Block::LaunchOfficial.into());
@@ -299,7 +299,7 @@ pub(super) fn official_observation_pid(repo: &Path, pid: u32) -> Result<PathBuf>
 }
 
 pub(super) fn official_observation_target(repo: &Path) -> Result<(PathBuf, u32)> {
-    use super::official_observation::Block;
+    use super::official::observation::Block;
     // Static installation evidence is checked first. An old receipt cannot be
     // mistaken for an active producer, even if a game process is running.
     let receipt = bridge::record(&dtnext_client_bridge::default_state_path(repo));
@@ -324,7 +324,7 @@ pub(super) fn official_observation_target(repo: &Path) -> Result<(PathBuf, u32)>
 }
 
 pub(super) fn official_observation_output(cli: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    use super::official_observation::{Block, bridge_failure};
+    use super::official::observation::{Block, bridge_failure};
     use std::{
         io::Read,
         process::Stdio,

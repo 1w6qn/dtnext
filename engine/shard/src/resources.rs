@@ -16,8 +16,9 @@ mod autochess;
 mod building;
 pub(crate) use building::BuildingTables;
 mod commerce;
-mod config_import;
-pub use config_import::{import_startup_configs, load_standalone_content_configs};
+mod import;
+mod notice;
+pub use import::{import_startup_configs, load_standalone_content_configs};
 
 const LOG_TARGET: &str = module_path!();
 const SWITCH_RELEASES_KEY: &str = "activity/switch-releases.json";
@@ -147,7 +148,7 @@ fn load_mail_seed(store: Option<&ConfigStore>) -> anyhow::Result<Vec<MailTemplat
 
 fn open_arkhub_exchanges(
     options: &ShardOptions,
-) -> anyhow::Result<Option<Arc<super::arkhub::ExchangeJournal>>> {
+) -> anyhow::Result<Option<Arc<crate::multiplayer::arkhub::ExchangeJournal>>> {
     let Some(dir) = &options.log_dir else {
         return Ok(None);
     };
@@ -157,7 +158,7 @@ fn open_arkhub_exchanges(
         .and_then(dtnext_rules::arkhub::configuration)
         .is_some();
     Ok(
-        super::arkhub::ExchangeJournal::open(&dir.join("arkhub-exchanges.redb"), enabled)?
+        crate::multiplayer::arkhub::ExchangeJournal::open(&dir.join("arkhub-exchanges.redb"), enabled)?
             .map(Arc::new),
     )
 }
@@ -169,11 +170,11 @@ pub(super) struct ShardResources {
     pub(super) checkin_totals: CheckinTotals,
     pub(super) act54side: Option<dtnext_rules::act54side::Config>,
     pub(super) team_quest_contents: BTreeMap<String, dtnext_rules::team_quest::Content>,
-    pub(super) team_quest_journal: Option<super::team_quest::Journal>,
-    pub(super) arkhub_exchanges: Option<Arc<super::arkhub::ExchangeJournal>>,
+    pub(super) team_quest_journal: Option<crate::multiplayer::team_quest::Journal>,
+    pub(super) arkhub_exchanges: Option<Arc<crate::multiplayer::arkhub::ExchangeJournal>>,
     pub(super) autochess: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
     pub(super) autochess_season: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
-    pub(super) autochess_rooms: Option<Arc<super::autochess::rooms::RoomJournal>>,
+    pub(super) autochess_rooms: Option<Arc<crate::multiplayer::autochess::rooms::RoomJournal>>,
     pub(super) autochess_rooms_unavailable: bool,
     pub(super) autochess_edits: tokio::sync::broadcast::Sender<String>,
     pub(super) sandbox_v2: Option<dtnext_rules::sandbox_v2::Content>,
@@ -207,7 +208,7 @@ impl ShardResources {
     pub(super) fn begin_save_replace<'a>(
         &'a self,
         uid: &'a str,
-    ) -> Result<Option<super::arkhub::SaveReplacement<'a>>, &'static str> {
+    ) -> Result<Option<crate::multiplayer::arkhub::SaveReplacement<'a>>, &'static str> {
         self.check_room_commit_before_save_replace(uid)?;
         self.arkhub_exchanges
             .as_ref()
@@ -246,7 +247,7 @@ impl ShardResources {
         let log_dir = options.log_dir.as_deref();
         let team_quest_contents = activities::team_quests(package);
         let team_quest_journal = (!team_quest_contents.is_empty())
-            .then(|| super::team_quest::Journal::open(log_dir))
+            .then(|| crate::multiplayer::team_quest::Journal::open(log_dir))
             .transpose()?;
         let arkhub_exchanges = open_arkhub_exchanges(options)?;
         let (autochess_rooms, autochess_rooms_unavailable) = autochess.open_rooms(log_dir);
@@ -271,7 +272,7 @@ impl ShardResources {
             shop: shops.shop,
             template_shop: shops.template_shop,
             crisis,
-            server_notice: super::server_notice::load(config)?,
+            server_notice: notice::load(config)?,
             system_marquee,
             rune_archive,
             gacha,

@@ -4,7 +4,7 @@ mod query;
 
 use crate::commit::PlayerWrite;
 use crate::execution::Source;
-use crate::partition_wal::{AuxRows, PendingState};
+use crate::storage::partitions::{AuxRows, PendingState};
 use crate::{persist, ShardStore};
 use anyhow::{ensure, Context, Result};
 use dtnext_ops::control::timeline::{

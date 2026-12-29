@@ -8,7 +8,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
 use serde::Serialize;
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory;
+use crate::activities::shared::side_story;
 use crate::grant::grant_rewards_with_chars;
 
 pub(crate) const ID: &str = "act36side";
@@ -38,11 +38,11 @@ pub fn is_stage(stage: &str) -> bool {
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
-    playing(package, now) && sidestory::stage_valid(package, stage, now)
+    playing(package, now) && side_story::stage_valid(package, stage, now)
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
-    sidestory::battle::stage_favor_bonus(&FAVOR, char_id, || {
+    side_story::battle::stage_favor_bonus(&FAVOR, char_id, || {
         is_stage(stage) && stage_open(package, stage, started_at)
     })
 }
@@ -82,7 +82,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     initialize(state)?;
     Handbook::load(package)?.update_reward_state(state)?;
     if playing(package, now) {
-        sidestory::seed_static_entries(
+        side_story::seed_static_entries(
             state, package, ["act36side_01", "act36side_ex01"], |id| stage_open(package, id, now),
         )?;
     }

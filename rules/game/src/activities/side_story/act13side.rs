@@ -11,7 +11,7 @@ use crate::PlayerEdit;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::mission::{MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED};
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory::{stage_cleared, stage_state};
+use crate::activities::shared::side_story::{stage_cleared, stage_state};
 use crate::reset::game_day_key;
 use crate::grant::grant_rewards_with_chars;
 use self::content::Activity;
@@ -49,7 +49,7 @@ pub(crate) fn playing(package: &Package, now: i64) -> bool {
     playing_id(package, now).is_some()
 }
 
-crate::activities::shared::sidestory::story_stages! {
+crate::activities::shared::side_story::story_stages! {
     "act13side_", "permanent_sidestory_10_Near_Light";
     active: playing_id,
 }

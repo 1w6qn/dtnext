@@ -25,7 +25,7 @@ pub fn missions_available(package: &Package, now: i64) -> bool {
     edition_at(package, now, true).is_some()
 }
 
-crate::activities::shared::sidestory::story_stages! {
+crate::activities::shared::side_story::story_stages! {
     "act11d0_", RETRO;
     active: active_id,
     allowed: |state, stage, archived| archived || fog::stage_unlocked(state, stage),
@@ -170,11 +170,11 @@ pub(crate) mod mission_rules {
         let param_num = |index| param_at(meta, index).parse::<i64>().ok();
         match (meta.template.as_str(), param_at(meta, 0)) {
             ("CompleteAnyStage", "0") | ("CompleteStageAct", "1") => i64::from(
-                param_at(meta, 1) == battle.stage && stage_clear::meets_rank(meta, battle.rank),
+                param_at(meta, 1) == battle.stage && stage::clear::meets_rank(meta, battle.rank),
             ),
             ("CompleteStage", "0") => i64::from(param_at(meta, 1) == battle.stage && rank_passed(battle.rank)),
             ("EnemyKill", "0")
-                if meta.param.len() == 2 || stage_clear::stage_matches(meta, battle.stage) =>
+                if meta.param.len() == 2 || stage::clear::stage_matches(meta, battle.stage) =>
             {
                 battle.kills
             }

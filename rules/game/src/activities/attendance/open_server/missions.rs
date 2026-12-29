@@ -1,5 +1,5 @@
 use super::{active_schedule_id, DATA_MAP_FIELD, OPEN_SERVER_TABLE};
-use crate::mission_progress::evaluate_value;
+use crate::mission::progress::evaluate_value;
 use dtnext_rules_core::mission::{
     meta_from_record, saved_value, set_node, state_of, target_of, MissionDef,
     MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,

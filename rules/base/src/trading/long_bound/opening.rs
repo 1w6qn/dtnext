@@ -3,7 +3,7 @@ use super::{
     roll, scaled_work, stock_rate_prefix, stored_trading_remaining, BTreeMap, BTreeSet,
     Operator, Package, PlayerState, RoomSlot, TradeOrderTraits, VisitPlan,
 };
-use crate::room_speed::TradeRates;
+use crate::room::speed::TradeRates;
 
 pub(super) struct Roster {
     pub(super) holder: i64,

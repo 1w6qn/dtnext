@@ -109,7 +109,7 @@ pub struct TreasureRewards {
     pub items: Vec<Value>,
 }
 
-crate::activities::shared::sidestory::story_stages! {
+crate::activities::shared::side_story::story_stages! {
     "act17side_", RETRO;
     active: medal_group,
 }

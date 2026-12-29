@@ -8,7 +8,7 @@ use crate::activities::shared::window::{validated_play_times, ActivityPeriod};
 use std::collections::BTreeSet;
 pub(crate) use dtnext_rules_core::activity::{main_entry_cleared as entered, MAIN_ENTRY};
 use dtnext_rules_core::prelude::*;
-use crate::activities::shared::sidestory::{self, ActivityEntry, stage_cleared as passed};
+use crate::activities::shared::side_story::{self, ActivityEntry, stage_cleared as passed};
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use crate::grant::grant_rewards_with_chars;
 use content::{ACTIVITY_TYPE as TYPE, Activity, Paper};
@@ -102,11 +102,11 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
         package.stage_valid_info(stage.strip_suffix("#f#")?,
         )
     };
-    valid.or_else(base_valid).is_some_and(|row| sidestory::valid_at(row, now))
+    valid.or_else(base_valid).is_some_and(|row| side_story::valid_at(row, now))
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char: &str) -> bool {
-    sidestory::battle::stage_favor_bonus(&FAVOR, char, || {
+    side_story::battle::stage_favor_bonus(&FAVOR, char, || {
         stage_open(package, stage, started_at)
     })
 }
@@ -134,7 +134,7 @@ pub fn refresh(
 }
 
 fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    sidestory::seed_stage_entries(
+    side_story::seed_stage_entries(
         state,
         package,
         now,

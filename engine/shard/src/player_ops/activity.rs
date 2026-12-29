@@ -1,6 +1,8 @@
 mod act3d0;
 mod act42d0;
 mod act_dp;
+pub mod arcade;
+pub mod halfidle;
 
 pub use act42d0::Act42D0;
 
@@ -84,10 +86,10 @@ player_rules! { |now, player|
         => event_routes_activity_get_open_server_check_in_reward_body[reward];
     InviteSwitchAccept { invite_type: String, invite_id: String, operate: i64 } [commit_action OP_INVITE_SWITCH_ACCEPT]
         |_| changed = rules::switch_invite_accept(&invite_type, &invite_id, operate)
-        log(worker, invite_type, invite_id, operate, changed, "switchInviteAccept") => invite_switch_accept_body(0);
+        log(worker(activity), invite_type, invite_id, operate, changed, "switchInviteAccept") => invite_switch_accept_body(0);
     PerformanceStoryStart(req: PerformanceStoryRequest) [commit_action OP_PERFORMANCE_STORY_START]
         |package| changed = rules::start_story(package, &req.story_id)
-        log(worker, story_id = req.story_id, changed, "startPerformanceStory") => event_routes_performance_story_start_story_body;
+        log(worker(activity), story_id = req.story_id, changed, "startPerformanceStory") => event_routes_performance_story_start_story_body;
 }
 
 player_operation! { |uid, now|
@@ -192,7 +194,7 @@ impl ShardWorker {
                 response.extend_from_slice(part.as_bytes());
                 response.extend_from_slice(b"}}");
                 operation_info!(
-                    worker,
+                    worker(activity),
                     ?trap_domain_id,
                     applied = outcome.applied,
                     changed = outcome.changed,

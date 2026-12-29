@@ -4,7 +4,7 @@ pub(super) use bonuses::dorm_bonuses;
 pub(crate) use bonuses::lock_dorm_on_entry;
 
 use dtnext_rules_core::some_or;
-use crate::building_timeline::ActivationFlag;
+use crate::timeline::ActivationFlag;
 use super::*;
 
 pub const DORM_SCOPE_FIX: ActivationFlag = ActivationFlag(&["building", "dormSkillScopeFixAt"]);

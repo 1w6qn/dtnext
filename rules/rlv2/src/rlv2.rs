@@ -56,9 +56,9 @@ use rogue_6::{
     mechanics as rogue_6_mechanics,
     opening as rogue_6_opening,
     progress as rogue_6_progress,
-    relic_archive as rogue_6_relic_archive,
-    relic_exchange as rogue_6_relic_exchange,
-    relics as rogue_6_relics,
+    relics::{
+        self as rogue_6_relics, archive as rogue_6_relic_archive, exchange as rogue_6_relic_exchange,
+    },
     scrap,
     story as rogue_6_story,
 };
@@ -183,7 +183,7 @@ mod shop;
 pub use shop::repair_rogue_6_shop_prices;
 mod trader;
 pub(crate) mod training;
-pub(in crate::rlv2) mod training_effects;
+use training::effects as training_effects;
 pub use training::training_progress;
 
 use battle::battle_id_for;

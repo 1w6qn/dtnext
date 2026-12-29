@@ -10,6 +10,4 @@ pub mod recruit;
 
 pub mod shop;
 pub use shop::{credit_shop, limited_shop};
-pub mod shop_buy;
-pub(crate) use shop_buy::shop_items;
-pub mod template_shop;
+pub(crate) use shop::buy::shop_items;

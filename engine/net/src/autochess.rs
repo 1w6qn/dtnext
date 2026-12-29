@@ -1,6 +1,8 @@
-pub mod battle_protocol;
 pub mod codec;
-pub mod team_protocol;
+pub mod protocol {
+    pub mod battle;
+    pub mod team;
+}
 mod native_capture;
 mod transport;
 mod projection;

@@ -1,4 +1,5 @@
 mod building;
+mod gallery;
 mod progression;
 mod sync;
 

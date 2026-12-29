@@ -26,26 +26,36 @@ impl<'a> PlayerEdit<'a> {
     }
 }
 
-pub mod rlv2;
-pub mod save_edit;
-pub mod save_repair;
-pub mod rhodes_channel;
+mod save {
+    pub mod edit;
+    pub mod repair;
+    pub(crate) mod template;
+}
+pub use save::{edit as save_edit, repair as save_repair};
 pub mod web_portal;
+pub use web_portal::rhodes_channel;
 pub mod mail;
 pub mod social;
-pub mod social_events;
-mod version_test_save;
-pub mod earned_progress;
-pub mod sync_refresh;
+pub use social::{
+    building_events, credit as social_credit, events as social_events,
+    social_ops, social_profile, social_sort,
+};
+
+mod sync {
+    pub mod notices;
+    pub mod push;
+    pub mod refresh;
+}
+pub use sync::{notices as system_push, push as push_refresh, refresh as sync_refresh};
 pub use sync_refresh::{refresh_sync, SyncRefresh};
-pub mod system_push;
-pub mod push_refresh;
 
 mod activities;
 mod reward_claim;
 pub use progression::mission::collection;
-pub use progression::story_collection::legacy as story_collection_legacy;
-pub use activities::{attendance::*, events::*, shared::template_trap, side_story::*, standalone::*};
+pub use progression::story::collection::legacy as story_collection_legacy;
+pub use activities::{events::*, shared::template_trap, side_story::*};
+pub use activities::attendance::{backflow, checkin as activity_checkin, open_server};
+pub use activities::standalone::{april_fool, arcade, arkodc, default as default_activity, halfidle};
 pub use open_server::{
     chain_login_final_rewards, chain_login_reward, open_server_checkin_reward,
     CHAIN_LOGIN_CONTAINER, CHECKIN_CONTAINER, DATA_MAP_FIELD,
@@ -53,11 +63,9 @@ pub use open_server::{
 };
 pub use template_trap::{set_trap_squad, TrapSquadOutcome};
 
-mod game_modes;
-pub use game_modes::{
-    boss_rush, crisis, recal_rune, rune, sandbox_v2,
-    sandbox_v3, tower, training_ground,
-};
+mod modes;
+pub use modes::{boss_rush, crisis, recal_rune, rlv2, rune, tower, training_ground};
+pub use modes::sandbox::{v2 as sandbox_v2, v3 as sandbox_v3};
 pub use crisis::{
     CrisisEmptyOutcome, CrisisTables, CrisisV1Finish, CrisisV1Info,
 };
@@ -81,28 +89,23 @@ pub use training_ground::{
     TrainingGroundFinish, TrainingGroundStart, TrainingGroundTables,
 };
 
-mod onboarding_phase;
-pub mod journey_receipts;
-
-pub mod interlock;
 mod multiplayer;
 pub use multiplayer::{
-    arkhub, autochess, autochess_verify1, enemy_duel, football,
-    invite, multiplay, multiplay_v3, multiplay_verify2,
-    team_quest, vec_break,
+    arkhub, autochess, enemy_duel, football, invite, multiplay, team_quest, vec_break,
 };
+pub use multiplayer::autochess::verify1 as autochess_verify1;
+pub use multiplayer::interlock::actions as interlock;
+pub use multiplayer::multiplay::{v3 as multiplay_v3, verify2 as multiplay_verify2};
 pub use invite::switch_invite_accept;
 
 mod account;
-pub use account::{
-    birthday, building_events, business_card, char_grant, char_growth, char_ops,
-    char_rotation, checkin, equip, home, onboarding, settings,
-    share, social_credit, social_ops, social_profile,
-    social_sort, user_profile,
+pub use account::{birthday, business_card, checkin, home, onboarding, settings, share, user_profile};
+pub use account::character::{
+    equip, grant as char_grant, growth as char_growth, ops as char_ops, rotation as char_rotation,
 };
 pub use business_card::{edit_name_card, NameCardKind};
 pub use char_grant::{grant_char, seed_history_roster, CharGetOutcome, CharPotent};
-pub use version_test_save::{
+pub use save::template::{
     save_template, save_template_with_shop, save_template_with_shop_tables, SaveTemplate,
 };
 pub use char_growth::{
@@ -142,7 +145,7 @@ pub use user_profile::{
 mod base;
 pub use base::inspection as base_inspection;
 pub use base::{
-    accrue, building_push, building_report, building_skills, building_timeline, clue, construction,
+    accrue, push as building_push, building_report, building_skills, building_timeline, clue, construction,
     diy, formula_unlock, furniture, housing, intimacy,
     labor, manufacture, meeting_board, mood, preset,
     recycle, resource_points, room, room_speed, specialization,
@@ -264,8 +267,8 @@ mod economy;
 pub use economy::{
     credit_shop, depot, gacha, grant, item,
     limited_shop, pay, recruit, reslock, shop,
-    shop_buy, template_shop,
 };
+pub use economy::shop::{buy as shop_buy, template as template_shop};
 pub use depot::{
     char_info_json, detail_json, use_full_potential, voucher_info, voucher_seed,
     VoucherInfo, VoucherTable,
@@ -300,12 +303,14 @@ pub use template_shop::{
 };
 
 mod progression;
-pub(crate) use progression::mission_progress;
 pub use progression::{
-    cg_gallery, equipment_mission, gallery, mainline_bp, medal,
-    medal_progress, mission, performance_story, retro, retro_pass,
-    retro_refresh, sp_char, special_operator, story_collection, story_review,
+    cg_gallery, earned as earned_progress, equipment_mission, gallery, mainline_bp, medal,
+    mission, performance_story, receipts as journey_receipts, retro, retro_pass,
+    sp_char, special_operator,
 };
+pub use progression::story::{collection as story_collection, review as story_review};
+pub use progression::medal::progress as medal_progress;
+pub use progression::retro::refresh as retro_refresh;
 pub use cg_gallery::{add_cg_collection, cg_collection, remove_cg_collection};
 pub use equipment_mission::{
     EquipBattleInput, EquipMissionAdvance,

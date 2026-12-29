@@ -6,6 +6,26 @@ use crate::navigation::commit;
 
 const REFRESH: &str = "engine/shard/src/activities/refresh.rs";
 
+fn imported_rules(file: &File) -> BTreeSet<&str> {
+    let tokens = file.tokens().expect("处理链来自已分词的文件");
+    let mut modules = BTreeSet::new();
+    walk(tokens, "", &mut |ts, i, _| {
+        if word(ts, i) != "use" || !matches!(word(ts, i + 1), "dtnext_rules" | "rules") {
+            return;
+        }
+        if word(ts, i + 4) == "{" {
+            for entry in ts[i + 4].inner.split(|t| t.word == ",") {
+                if let Some(name) = entry.first() {
+                    modules.insert(name.word.as_str());
+                }
+            }
+        } else if let Some(name) = ts.get(i + 4) {
+            modules.insert(name.word.as_str());
+        }
+    });
+    modules
+}
+
 impl Trace {
     fn enum_command(&mut self, file: &File, ts: &[Token], i: usize, report: &mut Report) {
         let family = &ts[i].word;
@@ -281,6 +301,7 @@ impl Trace {
 
     fn inspect_body(&mut self, row: &[Token], file: &File, mut inputs: BTreeSet<String>) {
         let mut entries = BTreeSet::new();
+        let modules = imported_rules(file);
         let parts = self.dispatch(row).unwrap_or([row, &[], &[]]);
         let mut inspect = |ts: &[Token], i: usize, _: &str| {
             let name = &ts[i].word;
@@ -376,13 +397,7 @@ impl Trace {
                 let call = path(ts, i);
                 if (call.starts_with("rules::")
                     || call.starts_with("dtnext_rules::")
-                    || file
-                        .text
-                        .contains(&format!("use dtnext_rules::{};", word(ts, i - 3)))
-                    || file.text.contains(&format!("{}::{{self", word(ts, i - 3)))
-                    || file
-                        .text
-                        .contains(&format!("use dtnext_rules::{}::", word(ts, i - 3))))
+                    || modules.contains(word(ts, i - 3)))
                     && !self.rules.contains(&call)
                 {
                     self.rules.push(call);

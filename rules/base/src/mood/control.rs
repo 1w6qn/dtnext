@@ -1,3 +1,4 @@
+pub(super) mod ceiling;
 mod coefficient;
 mod production;
 mod recovery;
@@ -8,8 +9,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use dtnext_rules_core::prelude::*;
 
 use super::{points_to_scale, room_has_name};
-use crate::building_skills::ActiveBuff;
-use crate::building_timeline::ActivationFlag;
+use crate::skills::ActiveBuff;
+use crate::timeline::ActivationFlag;
 use crate::skill_text::{character_name, term_member_names};
 pub(super) use coefficient::{
     control_coefficient_value, control_target_room, resource_scaled_control_value,
@@ -67,7 +68,7 @@ pub fn enable_control_static_skill_scope(state: &mut PlayerState, now: i64) -> R
     if !control_static_skill_scope_enabled(state) {
         crate::ext::ext_set_i64(state, CONTROL_STATIC_SKILL_SCOPE, now)?;
     }
-    crate::building_skills::ACTIVITY_ROOM_EXCLUSION.activate(state, now)?;
+    crate::skills::ACTIVITY_ROOM_EXCLUSION.activate(state, now)?;
     Ok(())
 }
 

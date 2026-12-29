@@ -5,7 +5,7 @@ use dtnext_rules_core::battle_stats::char_counter;
 use dtnext_rules_core::character::{char_row, character_rarity, record_profession, ProfileRow};
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_state::ObjectRow;
-use super::mission_progress::operator_profiles;
+use super::mission::progress::operator_profiles;
 
 const MISSION_CONTAINER: &str = "MissionList";
 const POSITION_MELEE: i64 = 1;

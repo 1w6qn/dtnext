@@ -1,3 +1,7 @@
+mod lobby;
+pub(in crate::server) mod v3;
+pub(in crate::server) mod verify2;
+
 use dtnext_contract::request;
 use dtnext_rules::multiplay::Action;
 use dtnext_shard::player_ops::multiplay::Multiplay;

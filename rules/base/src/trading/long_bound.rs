@@ -15,7 +15,7 @@ fn stored_rate(bonus: f64) -> Option<i64> {
     bonus.is_finite().then(|| ((1.0 + bonus.max(0.0)) * SCALE as f64).ceil() as i64)
 }
 
-fn crew_rate(rates: &crate::room_speed::TradeRates, members: &[i64], base: i64) -> Option<i64> {
+fn crew_rate(rates: &crate::room::speed::TradeRates, members: &[i64], base: i64) -> Option<i64> {
     if members.len() > 3 { return None; }
     members.iter().copied().filter(|&id| id > 0).try_fold(base, |sum, id| {
         sum.checked_add(*rates.members.get(&id)?)
@@ -138,7 +138,7 @@ fn minimum_delivery_work(
 }
 
 /// 共享排班上界只约束使用它的站，其他站可各自沿用完整的历史速率。
-fn joint_trade_rate(speed: &crate::room_speed::TradeRates, historic: &[i64]) -> Option<i128> {
+fn joint_trade_rate(speed: &crate::room::speed::TradeRates, historic: &[i64]) -> Option<i128> {
     if historic.is_empty() || historic.len() > 8 || speed.base <= 0 { return None; }
     let mut gains: Vec<_> = speed.members.values().copied().collect();
     if gains.iter().any(|&g| g < 0) { return None; }
@@ -178,7 +178,7 @@ fn max_mints_with_premiums(
 
 /// 最多三座贸易站。每个站点子集的工时预算都必须能由互不重复的最终成员满足。
 fn boxed_visit_mint_cap(
-    speed: &crate::room_speed::TradeRates,
+    speed: &crate::room::speed::TradeRates,
     // (historic rate, remaining locked work in scaled units, free storage)
     boxes: &[(i64, i64, usize)], seconds: i64, shortest: i64, long: i64,
     premiums: i64, cap: usize,
@@ -338,7 +338,7 @@ pub struct LongOrderBound {
     total_trade_rooms: usize,
     widest_historical_rate: Option<i64>,
     pub max_orders: i64,
-    speed: crate::room_speed::TradeRates,
+    speed: crate::room::speed::TradeRates,
     traits: std::collections::BTreeMap<i64, TradeOrderTraits>,
     warmup_roles: std::collections::BTreeMap<i64, u8>,
     shortest: i64,
@@ -866,7 +866,7 @@ impl LongOrderBound {
             // Give full historical projections even for now unavailable
             // workers. Only the simultaneous fresh crews compete for the
             // identities left after mandatory center and factory seats.
-            let fresh = crate::room_speed::TradeRates {
+            let fresh = crate::room::speed::TradeRates {
                 curve: self.speed.curve.clone(),
                 base: control_base.unwrap_or(self.speed.base).min(self.speed.base),
                 members: self.speed.members.iter().filter(|&(&id, _)| can_use_fresh(id))
@@ -1237,7 +1237,7 @@ impl LongOrderBound {
         let slots = RoomSlot::registered(state);
         let mut opening = opening::Opening::read(state, uid, &slots, &roster, &plan)?;
         let speed =
-            crate::room_speed::long_order_rate_bound(package, state, &slots, roster.holder, limit)?;
+            crate::room::speed::long_order_rate_bound(package, state, &slots, roster.holder, limit)?;
         let shortest = ORDER_SECONDS
             .iter()
             .map(|p| p.1)

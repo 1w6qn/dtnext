@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use dtnext_rules_core::prelude::*;
 
 use super::{MoodRates, Roster};
-use crate::building_skills::{buff_group_key, ActiveBuff};
+use crate::skills::{buff_group_key, ActiveBuff};
 use crate::mood::{
     headcount_relief, keyword_text, matches_described_faction, parse_mood_cost_points,
     parse_mood_eliminate, parse_next_stat_tag, parse_room_wide_relief_points, points_to_scale,
@@ -101,7 +101,7 @@ fn trade_relief(buff: &ActiveBuff, points: f64) -> Option<f64> {
 
 impl MoodRates<'_> {
     pub(super) fn read_work_costs(&mut self, state: &mut PlayerState, scoped: bool) {
-        let exclude_activity = crate::building_skills::ACTIVITY_ROOM_EXCLUSION.enabled(state);
+        let exclude_activity = crate::skills::ACTIVITY_ROOM_EXCLUSION.enabled(state);
         for (index, info) in self.roster.slots.iter().enumerate() {
             let room = info.room_type.as_str();
             if !matches!(room, "MANUFACTURE" | "TRADING" | "HIRE" | "POWER" | "MEETING" | "RECYCLE") {
@@ -112,7 +112,7 @@ impl MoodRates<'_> {
             let formula = if room == "MANUFACTURE" {
                 state
                     .get_str(&["building", "rooms", room, &info.slot_id, "formulaId"])
-                    .and_then(|id| crate::room_speed::formula_buff_type(self.package, &id))
+                    .and_then(|id| crate::room::speed::formula_buff_type(self.package, &id))
             } else {
                 None
             };
@@ -126,7 +126,7 @@ impl MoodRates<'_> {
                         "hire_spd_cost&clue" if buff.description.contains("每个招募位") => {
                             self.extra_recruit_slots
                         }
-                        "manu_formula_spd&cost_bd" => crate::room_speed::capped_stationed_count(
+                        "manu_formula_spd&cost_bd" => crate::room::speed::capped_stationed_count(
                             &self.roster.slots,
                             &self.roster.char_ids,
                             self.package,
@@ -252,7 +252,7 @@ impl MoodRates<'_> {
         match (room, family) {
             ("MANUFACTURE", _) => {
                 !cost.self_cost_eliminate
-                    && crate::room_speed::buff_targets_match(&buff.targets, formula)
+                    && crate::room::speed::buff_targets_match(&buff.targets, formula)
             }
             ("TRADING", "trade_cost" | "trade_cost&bd2" | "trade_ord_vodfox") => false,
             ("TRADING", "trade_ord_long") => cost.long_order_cost,

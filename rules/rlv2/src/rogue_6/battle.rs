@@ -1,4 +1,6 @@
 //! 投影理想域战斗效果；禁出战名单以本场编队与战报的交集结算。
+
+pub(super) mod loot;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::{runes::Runes, runtime::pending::PendingQueue};
 use super::super::*;

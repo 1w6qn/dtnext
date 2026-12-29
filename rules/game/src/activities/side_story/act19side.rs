@@ -7,7 +7,7 @@ use crate::activities::shared::window::ActivityPeriod;
 pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory;
+use crate::activities::shared::side_story;
 
 pub(crate) const ORIGINAL: &str = "act19side";
 pub(crate) const RERUN: &str = "act19sre";
@@ -39,7 +39,7 @@ pub fn has_activity(package: &Package, now: i64) -> bool {
     edition_at(package, now, true).is_some()
 }
 
-crate::activities::shared::sidestory::story_stages! {
+crate::activities::shared::side_story::story_stages! {
     "act19side_", RETRO;
     active: |pkg, now| edition_at(pkg, now, false),
     allowed: |state, stage, _| hidden::unlocked(state, stage),
@@ -75,7 +75,7 @@ pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now
         {
             continue;
         }
-        sidestory::seed_resolved_stage(state, id, |state| {
+        side_story::seed_resolved_stage(state, id, |state| {
             crate::activities::shared::stages::resolve_player_stage_at(state, package, id, now).map(|(stage, _)| stage)
         })?;
     }

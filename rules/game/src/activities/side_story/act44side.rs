@@ -9,7 +9,7 @@ use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::ShopCoin;
 use crate::reward_claim::{self, Medals, Request};
-use crate::activities::shared::sidestory::ActivityEntry;
+use crate::activities::shared::side_story::ActivityEntry;
 use crate::activities::shared::window::ActivityPeriod;
 use crate::ext::{ext_get, ext_set};
 
@@ -376,7 +376,7 @@ pub(crate) mod mission_rules {
         if !entry_unlocked(state) {
             return Ok(());
         }
-        stage_clear::ClearRule::Informant.apply(state, pkg, edition, None)
+        stage::clear::ClearRule::Informant.apply(state, pkg, edition, None)
     }
 
     pub(crate) fn record_informant_battle(
@@ -391,7 +391,7 @@ pub(crate) mod mission_rules {
             return Ok(());
         }
         let edition = some_or!(crate::act44side::edition_at(pkg, started_at, false), return Ok(()));
-        stage_clear::ClearRule::Informant.apply(state, pkg, edition, Some((stage_id, rank, runs)))
+        stage::clear::ClearRule::Informant.apply(state, pkg, edition, Some((stage_id, rank, runs)))
     }
 
     pub(crate) fn claim_open(

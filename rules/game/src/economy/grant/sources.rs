@@ -3,7 +3,7 @@ pub(super) mod activity {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::activity::story_collection;
     use dtnext_rules_core::mission::collection;
-    use crate::activities::shared::sidestory::SideStory;
+    use crate::activities::shared::side_story::SideStory;
 
     #[track_caller]
     pub(in super::super) fn try_grant_points(

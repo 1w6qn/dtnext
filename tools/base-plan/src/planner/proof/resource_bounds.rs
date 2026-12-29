@@ -427,7 +427,7 @@ mod gold_requirement {
     }
 
     fn crew_profiles(
-        bound: &rules::room_speed::GoldCrewBound,
+        bound: &rules::room::speed::GoldCrewBound,
         pool: &[i64],
         first_rate: i64,
     ) -> Option<(GoldRequirement, Vec<(i64, bool)>)> {
@@ -484,7 +484,7 @@ mod gold_requirement {
     }
 
     pub(super) fn necessary(
-        bound: &rules::room_speed::GoldCrewBound,
+        bound: &rules::room::speed::GoldCrewBound,
         pool: &[i64],
         rate: i64,
     ) -> Option<GoldRequirement> {
@@ -519,7 +519,7 @@ mod gold_requirement {
     /// whole-room assignment then cannot create an unrecorded temporary hunt
     /// crew while the eventual ordinary-only block is taking effect.
     pub(super) fn necessary_from_joint_batches(
-        bound: &rules::room_speed::GoldCrewBound,
+        bound: &rules::room::speed::GoldCrewBound,
         pool: &[i64],
         rate: i64,
         production: GoldBatchNeed,

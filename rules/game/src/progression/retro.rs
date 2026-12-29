@@ -1,3 +1,5 @@
+pub mod refresh;
+
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{main_entry_cleared, stage_state};
 use dtnext_rules_core::activity::retro::{archive_open, block_open, edition_playing, flag};

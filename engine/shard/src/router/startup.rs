@@ -55,7 +55,7 @@ impl<'a> StorePlan<'a> {
         self.backend.validate_directory(dir, &check)?;
         dtnext_store::wal::validate_directory_records(dir, |record| {
             check(record.uid)?;
-            crate::partition_wal::validate_record(record)
+            crate::storage::partitions::validate_record(record)
         })?;
         for name in ["snapshot.bin", "cold.log"] {
             let path = dir.join(name);

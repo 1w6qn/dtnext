@@ -187,7 +187,7 @@ mod rogue_6 {
     use super::*;
     use crate::rlv2::{
         development::{self, effects::{self as native_growth, Effect as Growth}},
-        rogue_6::{opening, progress, relic_archive, story},
+        rogue_6::{opening, progress, relics::archive, story},
         trader,
     };
 
@@ -208,7 +208,7 @@ mod rogue_6 {
             Ok(())
         }
         fn archive(&self, p: RecordPhase<'_, '_, '_>) -> RuleResult {
-            relic_archive::settle(p.state, p.pkg, p.outer, p.current, p.brief, p.record, p.success, p.now)
+            archive::settle(p.state, p.pkg, p.outer, p.current, p.brief, p.record, p.success, p.now)
         }
         fn growth_bonus(&self, state: &mut PlayerState, pkg: &Package, outer: &mut Value, detail: &Record<'_>) -> RuleResult {
             let bonus = native_growth::run(state, pkg, "rogue_6", Growth::EndingInvestment);

@@ -23,12 +23,16 @@ mod bindings {
     };
     pub(super) use crate::bindings::*;
     pub(super) use crate::server::activities::{
-        activity_battle, arcade, exhibition, halfidle, missions as activity_missions,
+        arcade, battle as activity_battle, exhibition, halfidle, missions as activity_missions,
     };
-    pub(super) use crate::server::game_modes::{boss_rush, rlv2, sandbox_v2, sandbox_v3};
+    pub(super) use crate::server::modes::{boss_rush, rlv2};
+    pub(super) use crate::server::modes::sandbox::{v2 as sandbox_v2, v3 as sandbox_v3};
     pub(super) use crate::server::multiplayer::{
-        autochess, autochess_verify1, enemy_duel, football, interlock, invite, multiplay,
-        multiplay_v3, multiplay_verify2, team_quest,
+        autochess, enemy_duel, football, interlock, invite, multiplay, team_quest,
+    };
+    pub(super) use crate::server::multiplayer::autochess::verify1 as autochess_verify1;
+    pub(super) use crate::server::multiplayer::multiplay::{
+        v3 as multiplay_v3, verify2 as multiplay_verify2,
     };
     pub(super) use crate::server::{building, social};
     pub(super) use crate::{arkhub::http as arkhub, gallery};

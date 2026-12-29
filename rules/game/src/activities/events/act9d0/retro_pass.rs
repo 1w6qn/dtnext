@@ -159,7 +159,7 @@ pub(crate) mod mission_rules {
             return Ok(false);
         };
         let saved = known.unwrap_or_else(|| saved_value(state, meta).max(0));
-        let matching_battle = battle.filter(|ctx| stage_clear::stage_matches(meta, &ctx.stage_id));
+        let matching_battle = battle.filter(|ctx| stage::clear::stage_matches(meta, &ctx.stage_id));
         let number = |index| param_at(meta, index).parse::<i64>().ok();
         let (target, value) = match (meta.template.as_str(), param_at(meta, 0)) {
             ("CompleteAnyStage", "0") => {
@@ -168,7 +168,7 @@ pub(crate) mod mission_rules {
                     return Ok(false);
                 }
                 let cleared = if battle.is_some() {
-                    matching_battle.is_some_and(|ctx| stage_clear::meets_rank(meta, ctx.complete_state))
+                    matching_battle.is_some_and(|ctx| stage::clear::meets_rank(meta, ctx.complete_state))
                 } else {
                     playing && stage_progress(state, meta) > 0
                 };
@@ -182,7 +182,7 @@ pub(crate) mod mission_rules {
             ),
             ("CompleteStageAct", "1") => {
                 // 复刻继承关卡存档，但这些任务要求本期重新通关。
-                let cleared = matching_battle.is_some_and(|ctx| stage_clear::meets_rank(meta, ctx.complete_state));
+                let cleared = matching_battle.is_some_and(|ctx| stage::clear::meets_rank(meta, ctx.complete_state));
                 (number(2), saved.saturating_add(i64::from(cleared)))
             }
             ("EnemyKill", "0") => (

@@ -4,7 +4,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::AMIYA;
 
 use super::{MoodRates, Roster};
-use crate::building_skills::ActiveBuff;
+use crate::skills::ActiveBuff;
 use crate::mood::control::{
     char_in_faction, control_aegir_personal_rate, control_projection_from_active,
     control_room_mood_penalty, control_room_products, control_static_skill_scope_enabled,

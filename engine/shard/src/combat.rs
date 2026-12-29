@@ -3,6 +3,8 @@ use crate::activities::push;
 use crate::commit::{PlayerRequest, ReplyNotices};
 use crate::timeline::Trace;
 
+mod fog;
+pub(crate) mod quest;
 mod reply;
 pub(super) use reply::FinishFields;
 
@@ -66,7 +68,7 @@ impl ShardWorker {
             let settled = pending["settled"].as_i64() == Some(1);
             let same = pending["campaignStart"]["key"] == key;
             if same && !settled {
-                return quest_battle::battle_receipt(player, pending["campaignStart"].take());
+                return quest::battle_receipt(player, pending["campaignStart"].take());
             }
             // 无时间戳的请求只能在未结算时去重，结算后新一局可以沿用原编队。
             if !settled || (same && start_ts.is_some()) {
@@ -140,7 +142,7 @@ impl ShardWorker {
         if let Some(receipt) = dtnext_rules::ext::ext_get(
             &mut player.player, &["battle", "pendingBattle", "campaignFinish"],
         ).filter(|receipt| receipt["key"].as_str() == Some(key.as_str())) {
-            return quest_battle::battle_receipt(player, receipt);
+            return quest::battle_receipt(player, receipt);
         }
         let store_available = self.store.is_some();
         self.request(uid, now, OP_CAMPAIGN_V2_BATTLE_FINISH).commit_reply(ReplyNotices::EventsAndRewards, |_, player, package| {

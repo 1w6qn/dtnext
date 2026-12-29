@@ -318,7 +318,7 @@ pub mod mission {
     use super::super::content;
     use dtnext_rules_core::mission::{advance_auto_activity_mission, complete_rewardless_activity_group};
     use dtnext_rules_core::battle_stats::enemy_total;
-    use crate::activities::missions::stage_records;
+    use crate::activities::missions::stage;
 
     const ORIGINAL_POINTS: &str = "act12side_point_cmemomedal";
     const RERUN_POINTS: &str = "act12side_point_cmemomedal_rep_1";
@@ -377,7 +377,7 @@ pub mod mission {
             )),
             ("CompleteStageCondition", _) => {
                 let stats = battle.stats?;
-                let reached = stage_records::battle_threshold(
+                let reached = stage::records::battle_threshold(
                     meta, battle.stage_id, battle.complete_state, &stats["extraBattleInfo"], &stats["enemyStats"],
                 );
                 Some((1, i64::from(reached)))

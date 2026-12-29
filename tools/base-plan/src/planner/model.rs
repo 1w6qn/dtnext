@@ -2,7 +2,7 @@ use std::{borrow::Cow, collections::BTreeMap};
 
 use anyhow::{ensure, Context, Result};
 use dtnext_rules_base::{
-    self as rules, building_skills::{active_buffs, ActiveBuff},
+    self as rules, skills::{active_buffs, ActiveBuff},
 };
 use dtnext_state::{ObjectRow, PlayerState};
 

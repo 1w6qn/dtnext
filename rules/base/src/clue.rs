@@ -1,14 +1,14 @@
 //! 上板线索仍在库存中，以 inUse 标记。定时搜集受技能影响，每日线索均匀抽取。
 
-use crate::building_timeline::ActivationFlag;
+use crate::timeline::ActivationFlag;
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
-use crate::building_skills::{buff_group_key, ActiveBuff, Operator};
+use crate::skills::{buff_group_key, ActiveBuff, Operator};
 use crate::room::room_members;
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
-use crate::workshop_synth::load_char_names;
+use crate::workshop::synthesis::load_char_names;
 
 pub(crate) mod tendency;
 pub use tendency::{enable as enable_tendency, enabled as tendency_enabled, TENDENCY_SCOPE};
@@ -386,7 +386,7 @@ fn skill_speed_bonus(
         let per_slot = base.contains("每个招募位");
         let ramped = warmup
             .filter(|_| buff.buff_id.starts_with("meet_spd_hast"))
-            .and_then(|seconds| crate::room_speed::ramp_speed_value(description, seconds));
+            .and_then(|seconds| crate::room::speed::ramp_speed_value(description, seconds));
         let mut value = match (ramped.or_else(|| clue_speed_percent(base, per_slot)), named) {
             (Some(base), _) => base,
             (None, Some(_)) => 0.0,
@@ -1035,7 +1035,7 @@ fn meeting_speed_at(
     if members.is_empty() {
         return Ok(None);
     }
-    let basic = crate::room_speed::basic_speed_buff(package, "MEETING")
+    let basic = crate::room::speed::basic_speed_buff(package, "MEETING")
         .or_internal("会客室缺少进驻效率加成")?;
     let speed = gathering_speed(package, level).or_internal("缺少当前会客室等级的线索搜集速度")?;
     let clock = crate::accrue::building_clock(state);

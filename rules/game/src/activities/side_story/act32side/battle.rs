@@ -1,17 +1,17 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use super::{playing, stage_belongs, unlocked, TrapUnlock, COIN, ID, TYPE};
-use crate::activities::shared::sidestory;
+use crate::activities::shared::side_story;
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
-    stage_belongs(stage) && playing(package, now) && sidestory::stage_valid(package, stage, now)
+    stage_belongs(stage) && playing(package, now) && side_story::stage_valid(package, stage, now)
 }
 
 pub(super) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !playing(package, now) || !unlocked(state) {
         return Ok(());
     }
-    sidestory::seed_stage_entries(
+    side_story::seed_stage_entries(
         state,
         package,
         now,
@@ -29,7 +29,7 @@ pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
     if !stage_belongs(stage) {
         return;
     }
-    sidestory::battle::clear_currency(&mut drops.first, &mut drops.normal, |item| item == COIN);
+    side_story::battle::clear_currency(&mut drops.first, &mut drops.normal, |item| item == COIN);
     if stage_open(round.package, stage, round.started_at) {
         drops.append_coin_drops(round, ID, COIN, "ACTIVITY_ITEM");
     }
@@ -71,6 +71,6 @@ pub(crate) fn record_clear(
     if !stage_open(package, stage, started_at) {
         return Ok(Vec::new());
     }
-    crate::activities::missions::stage_records::record_clear(state, package, started_at, stage, rank, runs)?;
+    crate::activities::missions::stage::records::record_clear(state, package, started_at, stage, rank, runs)?;
     super::refresh_traps(state, package, started_at)
 }

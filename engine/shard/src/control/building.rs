@@ -1,3 +1,6 @@
+mod room;
+pub(super) mod snapshot;
+
 use crate::{persist, ShardError, ShardWorker};
 use dtnext_ops::building::{
     FastForward, FastForwardError as Error, FastForwardResult, MAX_DELTA_TIME,

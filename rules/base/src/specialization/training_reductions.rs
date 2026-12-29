@@ -1,9 +1,9 @@
 //! Training reduction variants share eligibility but keep their own receipts and storage.
 
 pub(super) mod assistance {
-    use crate::building_timeline::ActivationFlag;
+    use crate::timeline::ActivationFlag;
     use super::super::{is_dispersed, room_chars, trainee_inst, trainer_inst, TRAINING_ROOM_TYPE};
-    use crate::building_skills::Operator;
+    use crate::skills::Operator;
     use dtnext_rules_core::character::{char_key, char_profession, char_row, ProfileRow};
     use crate::ext::{ext_read, ext_remove, ext_write};
     use dtnext_rules_core::prelude::*;

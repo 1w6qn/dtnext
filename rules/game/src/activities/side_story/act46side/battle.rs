@@ -25,7 +25,7 @@ pub(super) fn archive(package: &Package, now: i64) -> Option<Record<'_>> {
         })
 }
 
-crate::activities::shared::sidestory::story_stages! {
+crate::activities::shared::side_story::story_stages! {
     STAGE_PREFIX, RETRO;
     active: |pkg, now| edition_at(pkg, now, false),
     entries: ["act46side_st01", "act46side_ex01", "act46side_s01"],

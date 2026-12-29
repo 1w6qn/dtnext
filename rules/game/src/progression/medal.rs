@@ -1,3 +1,5 @@
+pub mod progress;
+
 // 客户端可能将布局二次序列化，写回前须还原对象，否则 C# 模型无法读取。
 
 use std::collections::HashSet;

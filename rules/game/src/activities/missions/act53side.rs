@@ -42,7 +42,7 @@ pub(crate) fn refresh_mission(
     let (target, value) = if meta.template == REWARD_TEMPLATE && param_at(meta, 0) == "0" {
         some_or!(reward_progress(state, meta), return Ok(None))
     } else {
-        let value = some_or!(stage_records::cleared_progress(state, meta), return Ok(None));
+        let value = some_or!(stage::records::cleared_progress(state, meta), return Ok(None));
         (target_of(meta), value)
     };
     set_node(state, meta, MISSION_STATE_ACTIVE, target, value).map(Some)

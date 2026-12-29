@@ -9,7 +9,7 @@ use super::{
     DORM_LOCK_ENABLED, DORM_MEASURE_SCOPE, DORM_SCOPE_FIX, DORM_SELF_COUNT_FIX,
     DORM_SINGLE_TEAM_GROUP,
 };
-use crate::building_skills::{buff_group_key, ActiveBuff, Operator};
+use crate::skills::{buff_group_key, ActiveBuff, Operator};
 use crate::mood::{parse_vup_values, read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::room::RoomSlot;
 use crate::skill_text::character_name;
@@ -214,7 +214,7 @@ impl DormRecovery<'_> {
             DormConditionKind::PerUnfull { per } => *per * unfull,
             DormConditionKind::RoomCount { room, per } => {
                 let count = if *room == "POWER" {
-                    crate::room_speed::power_room_count(
+                    crate::room::speed::power_room_count(
                         census.slots, census.active, census.char_ids, self.package,
                     )
                 } else {

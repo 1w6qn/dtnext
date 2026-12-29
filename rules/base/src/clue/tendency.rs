@@ -1,8 +1,8 @@
 //! 定时线索的倾向。技能作用域和触发取内容包；权重换算是本服策略，不是官服概率表。
 
-use crate::building_timeline::ActivationFlag;
+use crate::timeline::ActivationFlag;
 use super::{roll, ClueConstants, CLUE_BASE_SECONDS, CLUE_TABLE};
-use crate::building_skills::{ActiveBuff, Operator};
+use crate::skills::{ActiveBuff, Operator};
 use crate::room::{seats, RoomSlot};
 use crate::ext::{ext_get_i64, ext_get_str, ext_read, ext_remove, ext_set, ext_set_i64, ext_write};
 use dtnext_rules_core::prelude::*;

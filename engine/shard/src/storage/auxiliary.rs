@@ -5,7 +5,7 @@ use dtnext_store::wal::{self, PendingRecord};
 use dtnext_store::PlayerStore as PlayerDb;
 
 use super::ShardStore;
-use crate::partition_wal::{self, AuxRows, AUX_NEXT, OP_APPLIED_AUX, OP_AUX_ONLY};
+use super::partitions::{self, AuxRows, AUX_NEXT, OP_APPLIED_AUX, OP_AUX_ONLY};
 
 // WAL 已提交的辅助行在数据库写入成功前仍是分片读取的权威版本。
 pub(super) struct AuxProjection {
@@ -31,7 +31,7 @@ impl AuxProjection {
             let with_aux = |op| matches!(op, OP_APPLIED_AUX | OP_AUX_ONLY);
             wal::visit_pending(uid, records, base, with_aux, |record| {
                 // 多个玩家可能更新同一个索引，以 WAL 序号决定最终值。
-                for (key, value) in partition_wal::auxiliary(&record)? {
+                for (key, value) in partitions::auxiliary(&record)? {
                     if latest.get(&key).is_none_or(|(seq, _)| *seq < record.seq) {
                         latest.insert(key, (record.seq, value));
                     }

@@ -1,9 +1,12 @@
 //! 加工站 buff 只供显示，条件技能在合成时求值。客户端以 raw AP 比较成本门槛，投影时每点换算为 360000。
 //! 官服存档的 rate 为倍率，activeBonus 只提供配置。PC 未使用 fFix，保留其中性形状。
-use crate::building_timeline::ActivationFlag;
+
+pub mod synthesis;
+
+use crate::timeline::ActivationFlag;
 use dtnext_rules_core::prelude::*;
-use crate::building_skills::{buff_group_key, Operator};
-use crate::workshop_synth::{
+use crate::skills::{buff_group_key, Operator};
+use synthesis::{
     charge_skill, crystal_workshop_skill, effective_ap_cost, extra_outcome_multiplier,
     fixed_workshop_ap_cost_enabled, fixed_workshop_charge_enabled, iron_group_workshop_skill,
     parse_cost_rule, ws_bonus_threshold, CostRule, CostRuleKind, WorkshopCatalog, WorkshopProbContext,
@@ -295,7 +298,7 @@ pub fn apply_workshop_projection(state: &mut PlayerState, package: &Package) -> 
         .object_keys(&["building", "rooms", WORKSHOP_ROOM])
         .unwrap_or_default();
     let fixed_ap_cost = fixed_workshop_ap_cost_enabled(state);
-    let decode_bonus = crate::workshop_synth::workshop_bonus_decode_enabled(state);
+    let decode_bonus = crate::workshop::synthesis::workshop_bonus_decode_enabled(state);
     let charge_projection = fixed_workshop_charge_enabled(state) || decode_bonus;
     let formula_wire = FORMULA_WIRE.enabled(state);
     let mut any_charge_skill = false;

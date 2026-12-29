@@ -1,0 +1,276 @@
+use crate::char_growth::{reconcile_equips, reconcile_skills};
+use crate::equip::catalog::char_equips;
+use dtnext_rules_core::character::{char_key, char_row, set_char_value};
+use dtnext_rules_core::item::{item_type_name, Resource};
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::reward::merge_item;
+pub use dtnext_rules_core::reward::{CharGetOutcome, CharPotent};
+
+const HGG_VOUCHER_ID: &str = "4004";
+const HGG_VOUCHER_TYPE: &str = "HGG_SHD";
+const LGG_VOUCHER_ID: &str = "4005";
+const LGG_VOUCHER_TYPE: &str = "LGG_SHD";
+const CLASSIC_TICKET_ID: &str = "classic_normal_ticket";
+const CLASSIC_TICKET_TYPE: &str = "CLASSIC_SHD";
+
+// 首次获取按渠道分别计算，只有标准渠道的五星和六星在第七次起提高凭证数量。
+fn recruitment_certificate(classic: bool, rarity: i64, copies: i64) -> (&'static str, i64, &'static str) {
+    if classic {
+        let count = match rarity {
+            _ if copies == 1 => 10,
+            5 => 100,
+            4 => 50,
+            3 => 5,
+            2 => 1,
+            _ => 0,
+        };
+        return (CLASSIC_TICKET_ID, count, CLASSIC_TICKET_TYPE);
+    }
+    match rarity {
+        _ if copies == 1 => (HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE),
+        5 => (HGG_VOUCHER_ID, if copies > 6 { 15 } else { 10 }, HGG_VOUCHER_TYPE),
+        4 => (HGG_VOUCHER_ID, if copies > 6 { 8 } else { 5 }, HGG_VOUCHER_TYPE),
+        3 => (LGG_VOUCHER_ID, 30, LGG_VOUCHER_TYPE),
+        2 => (LGG_VOUCHER_ID, 5, LGG_VOUCHER_TYPE),
+        _ => (LGG_VOUCHER_ID, 1, LGG_VOUCHER_TYPE),
+    }
+}
+
+/// 入职补偿只包含信物和凭证，直接写入背包或钱包，避免再次分派干员奖励。
+fn credit_compensation(
+    state: &mut PlayerState,
+    items: &mut Vec<RewardBundle>,
+    id: &str,
+    count: i64,
+    item_type: &str,
+) -> RuleResult {
+    if count <= 0 || id.is_empty() {
+        return Ok(());
+    }
+    Resource::of(item_type, id, None).credit(state, count)?;
+    state.record_grant(id, item_type, count);
+    merge_item(
+        items,
+        RewardBundle::new(id, count, item_type),
+    );
+    Ok(())
+}
+
+/// 逐字段建档，避免整对象成为 Raw 叶子后无法按子路径更新。
+fn create_char(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    char_inst_id: i64,
+    char_id: &str,
+) -> RuleResult<bool> {
+    let key = char_key(char_inst_id);
+    let preferred = state.get_str(&["status", "globalVoiceLan"]);
+    let voice = crate::home::initial_voice_language(package, char_id, preferred.as_deref())?;
+    let mut changed = false;
+    changed |= state.set_i64(&["troop", "chars", key.as_str(), "instId"], char_inst_id)?;
+    changed |= set_char_value(
+        state,
+        char_inst_id,
+        "charId",
+        Value::String(char_id.to_string()),
+    )?;
+    for (name, value) in [
+        ("favorPoint", 0),
+        ("potentialRank", 0),
+        ("mainSkillLvl", 1),
+        ("level", 1),
+        ("exp", 0),
+        ("evolvePhase", 0),
+        ("defaultSkillIndex", -1),
+        ("gainTime", now),
+    ] {
+        changed |= set_char_value(state, char_inst_id, name, json!(value))?;
+    }
+    changed |= set_char_value(
+        state,
+        char_inst_id,
+        "skin",
+        Value::String(format!("{char_id}#1")),
+    )?;
+    changed |= set_char_value(state, char_inst_id, "voiceLan", Value::String(voice))?;
+    changed |= set_char_value(state, char_inst_id, "skills", Value::Array(Vec::new()))?;
+    changed |= set_char_value(state, char_inst_id, "currentEquip", Value::Null)?;
+    changed |= reconcile_skills(state, package, char_inst_id, char_id)?;
+    changed |= reconcile_equips(state, char_inst_id, char_id, &char_equips(package, char_id))?;
+    dtnext_rules_core::favor::seed_acquired(state, package, &key, char_id)?;
+    Ok(changed)
+}
+
+fn resolve_inst_id(state: &mut PlayerState, char_id: &str, dex_inst: i64) -> RuleResult<i64> {
+    let matches = |state: &mut PlayerState, inst| {
+        char_row(state, inst).and_then(|row| row.get_str("charId")).as_deref() == Some(char_id)
+    };
+    if matches(state, dex_inst) {
+        return Ok(dex_inst);
+    }
+    let keys = some_or!(state.object_keys(&["troop", "chars"]), return Ok(dex_inst));
+    for raw_key in keys {
+        let Ok(inst) = raw_key.parse::<i64>() else {
+            continue;
+        };
+        if matches(state, inst) {
+            state.set_i64(&["dexNav", "character", char_id, "charInstId"], inst)?;
+            return Ok(inst);
+        }
+    }
+    Ok(dex_inst)
+}
+
+pub fn seed_history_roster<'a>(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    ids: impl Iterator<Item = &'a str>,
+) -> RuleResult<usize> {
+    let mut inst = 1;
+    for id in ids {
+        if package
+            .character(id)
+            .is_none()
+        {
+            continue;
+        }
+        seed_owned_char(state, package, now, inst, id)?;
+        inst += 1;
+    }
+    state.set_i64(&["troop", "curCharInstId"], inst)?;
+    Ok((inst - 1) as usize)
+}
+
+fn seed_owned_char(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    inst: i64,
+    id: &str,
+) -> RuleResult {
+    create_char(state, package, now, inst, id)?;
+    state.set_i64(&["dexNav", "character", id, "charInstId"], inst)?;
+    state.set_i64(&["dexNav", "character", id, "count"], 1)?;
+    Ok(())
+}
+
+pub(crate) fn seed_starting_roster(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    ids: &[&str],
+) -> RuleResult {
+    let mut next = state
+        .get_i64(&["troop", "curCharInstId"])
+        .unwrap_or(1)
+        .max(1);
+    for &id in ids {
+        if let Some(inst) = state.get_i64(&["dexNav", "character", id, "charInstId"]) {
+            RuleError::internal_if(
+                inst <= 0
+                    || state
+                        .get_str(&["troop", "chars", &inst.to_string(), "charId"])
+                        .as_deref()
+                        != Some(id),
+                "开局干员与图鉴实例不一致",
+            )?;
+            next = next.max(inst.checked_add(1).or_internal("开局干员实例编号已耗尽")?);
+            continue;
+        }
+        RuleError::internal_if(
+            state.contains(&["troop", "chars", &next.to_string()]),
+            "开局干员实例已占用",
+        )?;
+        seed_owned_char(state, package, now, next, id)?;
+        next = next.checked_add(1).or_internal("开局干员实例编号已耗尽")?;
+    }
+    state.set_i64(&["troop", "curCharInstId"], next)?;
+    Ok(())
+}
+
+#[track_caller]
+pub fn grant_char(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    char_id: &str,
+    from: &str,
+) -> RuleResult<CharGetOutcome> {
+    grant_char_by_pool(state, package, now, char_id, from == "CLASSIC")
+}
+
+#[track_caller]
+pub(crate) fn grant_char_by_pool(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    char_id: &str,
+    classic: bool,
+) -> RuleResult<CharGetOutcome> {
+    let Some(record) = package.character(char_id) else {
+        return Err(RuleError::bad_request(format!("未知干员: {char_id}")));
+    };
+    let rarity = dtnext_rules_core::character::character_rarity(&record)
+        .or_internal("干员稀有度无效")?;
+    let dex_inst = state.get_i64_or_zero(&["dexNav", "character", char_id, "charInstId"]);
+    let is_new = !state.contains(&["dexNav", "character", char_id]);
+    let mut items: Vec<RewardBundle> = Vec::new();
+
+    let (char_inst_id, copies) = if is_new {
+        let inst_id = state
+            .get_i64(&["troop", "curCharInstId"])
+            .unwrap_or(1)
+            .max(1);
+        state.set_i64(&["dexNav", "character", char_id, "charInstId"], inst_id)?;
+        state.set_i64(&["dexNav", "character", char_id, "count"], 1)?;
+        if classic {
+            state.set_i64(&["dexNav", "character", char_id, "classicCount"], 1)?;
+        }
+        create_char(state, package, now, inst_id, char_id)?;
+        crate::progression::account::char_created(state, package, now, char_id)?;
+        state.set_i64(&["troop", "curCharInstId"], inst_id + 1)?;
+        (inst_id, 1)
+    } else {
+        let inst_id = resolve_inst_id(state, char_id, dex_inst)?;
+        let count = state.get_i64_or_zero(&["dexNav", "character", char_id, "count"]) + 1;
+        state.set_i64(&["dexNav", "character", char_id, "count"], count)?;
+        let mut classic_count = state.get_i64_or_zero(&["dexNav", "character", char_id, "classicCount"]);
+        if classic {
+            classic_count += 1;
+            state.set_i64(
+                &["dexNav", "character", char_id, "classicCount"],
+                classic_count,
+            )?;
+        }
+        // 重复获得时发放对应渠道的信物，升潜另行消耗信物。
+        let token_field = if classic {
+            "ClassicPotentialItemId"
+        } else {
+            "PotentialItemId"
+        };
+        if let Some(potent_item) = record.nonempty_str(token_field) {
+            let ty = item_type_name(package, potent_item).or_internal("干员信物类型无效")?;
+            credit_compensation(state, &mut items, potent_item, 1, &ty)?;
+        }
+        let copies = if classic { classic_count } else { count.saturating_sub(classic_count) };
+        (inst_id, copies)
+    };
+
+    let (id, count, ty) = recruitment_certificate(classic, rarity, copies);
+    credit_compensation(state, &mut items, id, count, ty)?;
+    if is_new {
+        crate::mission::progress::on_gain_team_char(state, package)?;
+    }
+    state.record_rule(if is_new { "首次获得干员并建立档案" } else { "重复获得干员，按来源结算补偿" });
+    state.record_grant(char_id, "CHAR", 1);
+
+    Ok(CharGetOutcome {
+        char_inst_id,
+        char_id: char_id.to_string(),
+        is_new,
+        potent: None,
+        items,
+    })
+}

@@ -460,7 +460,7 @@ pub(crate) mod mission_rules {
         if !is_edition(id) || !crate::act24side::entered(state) {
             return Ok(());
         }
-        stage_records::refresh_rewarding(state, pkg, now, id, |state, meta| update_mission(state, pkg, meta, None))
+        stage::records::refresh_rewarding(state, pkg, now, id, |state, meta| update_mission(state, pkg, meta, None))
     }
 
     pub(crate) fn record_act24side_battle(
@@ -500,7 +500,7 @@ pub(crate) mod mission_rules {
             }
             ("CompleteStageCondition", "8") => {
                 let reached = battle.is_some_and(|battle| {
-                    stage_records::battle_threshold(meta, battle.stage, battle.rank, battle.extra_info, battle.enemy_stats)
+                    stage::records::battle_threshold(meta, battle.stage, battle.rank, battle.extra_info, battle.enemy_stats)
                 });
                 (1, saved.max(i64::from(reached)))
             }
@@ -598,7 +598,7 @@ pub(crate) mod mission_rules {
         per_run: impl FnOnce(&MissionBattle<'_>) -> i64,
     ) -> i64 {
         battle
-            .filter(|battle| rank_passed(battle.rank) && stage_clear::stage_matches(meta, battle.stage))
+            .filter(|battle| rank_passed(battle.rank) && stage::clear::stage_matches(meta, battle.stage))
             .map_or(0, |battle| per_run(battle).saturating_mul(battle.runs))
     }
 }

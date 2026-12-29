@@ -1,6 +1,10 @@
+mod battle;
 mod content;
 mod missions;
+mod roster;
 mod squad;
+pub mod v3;
+pub mod verify2;
 
 use dtnext_rules_core::prelude::*;
 use serde::Deserialize;

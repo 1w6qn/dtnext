@@ -1,0 +1,138 @@
+use crate::player_ops::interlock::InterlockCommand;
+use dtnext_rules::{interlock, StandardBattleFinishOutcome};
+use serde_json::to_vec;
+use crate::activities::push;
+use crate::commit::ReplyNotices;
+use crate::timeline::Trace;
+
+use crate::{persist, random_battle_id, response};
+use crate::{PlayerWorker, ShardError, ShardReply, ShardResult, ShardWorker};
+
+impl ShardWorker {
+    pub(crate) fn interlock_command(
+        &mut self,
+        uid: &str,
+        now: i64,
+        activity_id: &str,
+        command: InterlockCommand,
+    ) -> ShardResult {
+        let notices = if matches!(command, InterlockCommand::Start { .. }) {
+            // 替换连续代理凭证时转入队列的通知属于旧战斗，由账号同步取回。
+            ReplyNotices::Rewards
+        } else {
+            ReplyNotices::EventsAndRewards
+        };
+        let apply = |player: &mut PlayerWorker, package: Option<&dtnext_data::Package>| {
+            let package = package.ok_or_else(|| ShardError::unavailable("联锁竞赛内容包不可用"))?;
+            let state = &mut player.player;
+            let mut trace = None;
+            let bytes = match command {
+                InterlockCommand::Claim { milestone_id } => {
+                    let result = interlock::claim(
+                        state,
+                        package,
+                        now,
+                        activity_id,
+                        milestone_id.as_deref(),
+                    )?;
+                    let items = to_vec(&result.reward_items)?;
+                    let encode = if milestone_id.is_some() {
+                        response::interlock_milestone_body
+                    } else {
+                        response::interlock_milestone_batch_body
+                    };
+                    encode(&items, None, player.take_delta_part().as_bytes())
+                }
+                InterlockCommand::RefreshSquad { stage_id } => {
+                    let trimmed =
+                        interlock::refresh_squad(state, package, now, activity_id, &stage_id)?;
+                    response::interlock_refresh_squad_body(
+                        trimmed,
+                        player.take_delta_part().as_bytes(),
+                    )
+                }
+                InterlockCommand::SetSquad { stage_id, squad } => {
+                    interlock::set_squad(state, package, now, activity_id, &stage_id, &squad)?;
+                    response::interlock_set_squad_body(player.take_delta_part().as_bytes())
+                }
+                InterlockCommand::SetDefend {
+                    stage_id,
+                    is_defend,
+                } => {
+                    interlock::set_defend(state, package, now, activity_id, &stage_id, is_defend)?;
+                    response::interlock_set_defend_body(player.take_delta_part().as_bytes())
+                }
+                InterlockCommand::Start {
+                    stage_id,
+                    use_special,
+                    practice,
+                    replay,
+                    final_trial,
+                } => {
+                    let outcome = interlock::start(
+                        state,
+                        package,
+                        now,
+                        activity_id,
+                        interlock::Start {
+                            stage_id: &stage_id,
+                            battle_id: &random_battle_id(),
+                            use_special,
+                            practice,
+                            replay,
+                            final_trial,
+                        },
+                    )?;
+                    trace = (outcome.result == 0).then(|| Trace::start(&outcome, None));
+                    let battle_id = to_vec(&outcome.battle_id)?;
+                    let encode = if final_trial {
+                        response::interlock_final_battle_start_body
+                    } else {
+                        response::interlock_battle_start_body
+                    };
+                    encode(
+                        outcome.result,
+                        &battle_id,
+                        outcome.is_ap_protect != 0,
+                        outcome.ap_fail_return,
+                        outcome.notify_power_score_not_enough_if_failed,
+                        outcome.in_ap_protect_period,
+                        player.take_delta_part().as_bytes(),
+                    )
+                }
+                InterlockCommand::Finish {
+                    data,
+                    battle_data,
+                    final_trial,
+                } => {
+                    let result = interlock::finish(
+                        state,
+                        package,
+                        now,
+                        activity_id,
+                        &data,
+                        battle_data.as_ref(),
+                        final_trial,
+                    )?;
+                    trace = result.applied.then(|| Trace::finish(&result));
+                    finish_reply(player, result, final_trial)?
+                }
+            };
+            Ok((ShardReply::plain(bytes), trace))
+        };
+        self.request(uid, now, persist::OP_INTERLOCK).commit_reply(notices, |_, player, package| apply(player, package))
+    }
+}
+
+fn finish_reply(
+    player: &mut PlayerWorker,
+    outcome: StandardBattleFinishOutcome,
+    final_trial: bool,
+) -> Result<Vec<u8>, ShardError> {
+    let fields = crate::combat::FinishFields::encode(&outcome)?;
+    let push = push::encode(push::equipment_mission(&outcome.equip_missions))?;
+    let delta = player.take_delta_part();
+    let stages = final_trial.then(|| to_vec(&outcome.interlock.stages)).transpose()?;
+    let trial = stages.as_deref().map(|drops| (outcome.interlock.basic, drops));
+    Ok(fields.interlock_body(trial, push.as_deref(), delta.as_bytes()))
+}

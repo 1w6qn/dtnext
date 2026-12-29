@@ -1,16 +1,17 @@
+pub(crate) mod progress;
 mod special_missions;
 pub use special_missions::{main_buff, mission_only};
 
 mod coop_claims;
 use coop_claims::{interlock, multiplay, multiplay_v3};
 
-use super::mission_progress::{
+use progress::{
     self as common, MissionRules, evaluate_value, power_ids_of, special_operator_mission,
 };
-pub(crate) use super::mission_progress::{
+pub(crate) use progress::{
     CheckedMissions, owned_special_operators, special_training_completed,
 };
-pub use super::mission_progress::{
+pub use progress::{
     mission_period_due, on_char_upgrade, on_cost_ap, on_diy_comfort, on_evolve_char,
     on_gain_team_char, on_set_assist_char_list, refresh_mission_period, sync_sub_missions,
 };
@@ -41,11 +42,11 @@ use dtnext_rules_core::str_list;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::activities::missions::stage_clear::StageMissionActivity;
+use crate::activities::missions::stage::clear::StageMissionActivity;
 use crate::activities::missions::{
     act3d0_daily, act9d0, act19side, act20side, act24side, act25side, act27side,
     act29side, act42side, act44side, act45side, act53side, activity_reward_window_open,
-    mainss, refresh_act24side_missions, stage_clear, update_act13d5_mission,
+    mainss, refresh_act24side_missions, stage, update_act13d5_mission,
     update_act13d5_missions,
 };
 pub use crate::activities::missions::{

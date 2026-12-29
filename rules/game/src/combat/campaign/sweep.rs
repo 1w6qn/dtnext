@@ -142,10 +142,10 @@ pub fn battle_sweep(
         if !dtnext_rules_core::item::debit_ap(state, Some(package), now, spent)? {
             return Ok(reject_sweep(before));
         }
-        crate::mission_progress::on_cost_ap(state, package, spent)?;
+        crate::mission::progress::on_cost_ap(state, package, spent)?;
     }
     card.apply(state)?;
-    crate::mission_progress::on_campaign_sweep(state, package, kills)?;
+    crate::mission::progress::on_campaign_sweep(state, package, kills)?;
     crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
         stage_id,
         started_at: now,

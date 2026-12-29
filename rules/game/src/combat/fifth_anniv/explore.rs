@@ -1,0 +1,1038 @@
+use dtnext_rules_core::str_list;
+use dtnext_rules_core::prelude::*;
+use std::collections::{BTreeMap, BTreeSet};
+use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
+use serde::{Deserialize, Serialize};
+use crate::{
+    activity_checkin::year5, fifth_anniv::{check_open, Rewards}, grant::grant_rewards,
+    random::next_u64, RewardBundle, PlayerEdit, RuleError,
+};
+
+const PATH: &[&str] = &["mainline", "explore"];
+const FIRST_STAGE: &str = "stage_0";
+const READY: i64 = 2;
+const CLAIMED: i64 = 3;
+const HERITAGE_MAX: i64 = 50;
+const ABILITY_MAX: i64 = 999;
+const ABILITIES: [&str; 3] = ["TEAMVALUE_1", "TEAMVALUE_2", "TEAMVALUE_3"];
+
+type AbilityValues = BTreeMap<String, i64>;
+
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+struct Explore {
+    game: Option<Game>,
+    outer: Outer,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+struct Outer {
+    is_open: bool,
+    last_game_result: Option<GameResult>,
+    history_paths: Vec<HistoryPath>,
+    mission: BTreeMap<String, Mission>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct GameResult {
+    group_id: String,
+    group_code: String,
+    heritage_abilities: AbilityValues,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+struct HistoryPath {
+    success: bool,
+    path: DisplayMap,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+struct Mission {
+    state: i64,
+    progress: [i64; 2],
+}
+
+impl Mission {
+    fn complete(&self) -> bool {
+        self.progress[1] > 0 && self.progress[0] >= self.progress[1]
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+struct Game {
+    state: RunState,
+    map: RunMap,
+    log: RunLog,
+    node: Node,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct RunState {
+    abilities: AbilityValues,
+    group_id: String,
+    group_code: String,
+    state: Phase,
+    targets: Vec<String>,
+    stage_id: String,
+    next_stage_id: Option<String>,
+    stage_node_index: usize,
+    #[serde(alias = "broadCast")]
+    broadcast: Vec<String>,
+    block_stage_id: Option<String>,
+    start_ts: i64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum Phase {
+    None,
+    Win,
+    FinishNode,
+    Blocking,
+    WaitConfirm,
+    Fail,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+struct RunMap {
+    display: DisplayMap,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct DisplayMap {
+    node_seed: u32,
+    path_seed: u32,
+    control_points: Vec<ControlPoint>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct ControlPoint {
+    stage_id: String,
+    pos: Position,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+struct Position {
+    x: f64,
+    y: f64,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct RunLog {
+    pass_events: Vec<String>,
+    pass_targets: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+struct Node {
+    #[serde(rename = "type")]
+    kind: NodeKind,
+    event: Option<EventNode>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum NodeKind {
+    None,
+    Check,
+    Event,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+struct EventNode {
+    events: Vec<String>,
+    choices: Vec<Choice>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Choice {
+    event_id: String,
+    choice_id: String,
+    abilities_delta: AbilityValues,
+    abilities_condition: AbilityValues,
+    success_rate: f64,
+}
+
+struct Content<'a> {
+    groups: BTreeMap<String, Record<'a>>,
+    stages: BTreeMap<String, Record<'a>>,
+    targets: BTreeMap<String, Record<'a>>,
+    events: BTreeMap<String, Record<'a>>,
+    choices: BTreeMap<String, Record<'a>>,
+    broadcasts: BTreeMap<String, Record<'a>>,
+    missions: BTreeMap<String, Record<'a>>,
+    history_limit: usize,
+}
+
+impl<'a> Content<'a> {
+    fn read(package: &'a Package) -> Option<Self> {
+        let row = package
+            .root(ACTIVITY_TABLE)?
+            .table("FifthAnnivExploreData")?;
+        Some(Self {
+            groups: records(&row, "ExploreGroupData")?,
+            stages: records(&row, "ExploreStageData")?,
+            targets: records(&row, "ExploreTargetData")?,
+            events: records(&row, "ExploreEventData")?,
+            choices: records(&row, "ExploreChoiceData")?,
+            broadcasts: records(&row, "BroadcastData")?,
+            missions: records(&row, "MissionData")?,
+            history_limit: row
+                .table("ExploreConst")?
+                .i64("PrevRecordNum")?
+                .try_into()
+                .ok()?,
+        })
+    }
+}
+
+fn records<'a>(row: &Record<'a>, name: &str) -> Option<BTreeMap<String, Record<'a>>> {
+    let rows = row.list(name)?;
+    (0..rows.len())
+        .map(|index| {
+            let row = rows.table(index)?;
+            Some((row.str("Key")?.to_owned(), row.table("Value")?))
+        })
+        .collect()
+}
+
+fn values(row: &Record<'_>, name: &str) -> RuleResult<AbilityValues> {
+    let rows = row.list(name).or_internal("隐秘战线能力表缺失")?;
+    let mut result = AbilityValues::new();
+    for index in 0..rows.len() {
+        let entry = rows.table(index).or_internal("隐秘战线能力条目无效")?;
+        result.insert(entry.require_str("Key")?.to_owned(), entry.require_i64("Value")?);
+    }
+    Ok(result)
+}
+
+fn load(state: &mut PlayerState) -> RuleResult<Explore> {
+    let data = some_or!(state.get(PATH).filter(|data| !data.is_null()), return Ok(Explore::default()));
+    serde_json::from_value(data)
+        .map_err(|err| RuleError::internal(format!("隐秘战线存档无效：{err}")))
+}
+
+fn store(state: &mut PlayerState, explore: Explore) -> RuleResult {
+    let value = serde_json::to_value(explore)
+        .map_err(|err| RuleError::internal(format!("隐秘战线写档失败：{err}")))?;
+    state.set_value(PATH, value)?;
+    Ok(())
+}
+
+fn passed(state: &mut PlayerState, stage_id: &str) -> bool {
+    if let Some(suffix) = stage_id.strip_prefix("easy_14-") {
+        return ["easy_14-", "main_14-", "tough_14-"]
+            .into_iter()
+            .any(|prefix| stage_cleared(state, &format!("{prefix}{suffix}")));
+    }
+    stage_cleared(state, stage_id)
+}
+
+fn refresh_explore(
+    explore: &mut Explore,
+    state: &mut PlayerState,
+    content: &Content<'_>,
+    chapter_ready: bool,
+) -> RuleResult<bool> {
+    let mut changed = false;
+    if chapter_ready && passed(state, "easy_14-04") && !explore.outer.is_open {
+        explore.outer.is_open = true;
+        crate::system_push::enqueue(state, "exploreUnlock", json!({}))?;
+        changed = true;
+    }
+    for (id, row) in &content.missions {
+        if !explore.outer.mission.contains_key(id) {
+            let goal = row
+                .i64("ProgressUpLimit").filter(|goal| *goal > 0).or_internal("战线任务配置缺少进度上限")?;
+            explore.outer.mission.insert(
+                id.clone(),
+                Mission {
+                    state: READY,
+                    progress: [0, goal],
+                },
+            );
+            changed = true;
+        }
+    }
+    if let Some(game) = explore.game.as_mut().filter(|game| {
+        chapter_ready
+            && game.state.state == Phase::Blocking
+            && game
+                .state
+                .block_stage_id
+                .as_deref()
+                .is_some_and(|id| passed(state, id))
+    }) {
+        let mut seed = u64::from(game.map.display.node_seed);
+        next_stage(game, state, content, &mut seed)?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
+    let content = some_or!(Content::read(package), return Ok(()));
+    let chapter_ready = year5::chapter_ready(state, package, now);
+    let mut explore = load(state)?;
+    if refresh_explore(&mut explore, state, &content, chapter_ready)? {
+        store(state, explore)?;
+    }
+    Ok(())
+}
+
+pub fn completed_missions(state: &mut PlayerState, package: &Package) -> usize {
+    let content = some_or!(Content::read(package), return 0);
+    let Ok(explore) = load(state) else { return 0 };
+    content
+        .missions
+        .keys()
+        .filter(|id| {
+            explore
+                .outer
+                .mission
+                .get(*id)
+                .is_some_and(Mission::complete)
+        })
+        .count()
+}
+
+fn ability_map(values: [i64; 3]) -> AbilityValues {
+    ABILITIES
+        .into_iter()
+        .map(str::to_owned)
+        .zip(values)
+        .collect()
+}
+
+fn meets(abilities: &AbilityValues, required: &AbilityValues) -> bool {
+    required
+        .iter()
+        .all(|(key, need)| abilities.get(key).copied().unwrap_or(0) >= *need)
+}
+
+fn target_available(content: &Content<'_>, game: &Game, id: &str) -> bool {
+    content.targets.get(id).is_some_and(|target| {
+        values(target, "TargetValues").is_ok_and(|need| meets(&game.state.abilities, &need))
+            && target.nonempty_str("RequireEventId")
+                .is_none_or(|event| game.log.pass_events.iter().any(|id| id == event))
+    })
+}
+
+fn targets(content: &Content<'_>, next: Option<&str>, previous: Option<&str>) -> Vec<String> {
+    content
+        .targets
+        .iter()
+        .filter(|(id, row)| {
+            row.str("LinkStageId") == next
+                && match previous {
+                    Some("target_3_1") => {
+                        matches!(id.as_str(), "target_4_1" | "target_4_2" | "target_4_3")
+                    }
+                    Some("target_3_2") => {
+                        matches!(id.as_str(), "target_4_2" | "target_4_3" | "target_4_4")
+                    }
+                    Some("target_3_3") => {
+                        matches!(id.as_str(), "target_4_3" | "target_4_4" | "target_4_5")
+                    }
+                    _ => true,
+                }
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+fn update_broadcasts(game: &mut Game, content: &Content<'_>, rng: &mut u64) {
+    let matching = content
+        .broadcasts
+        .iter()
+        .filter(|(_, row)| {
+            row.str("StageId") == Some(game.state.stage_id.as_str())
+                && row.i64("EventCount") == Some(game.state.stage_node_index as i64)
+        })
+        .map(|(id, _)| id)
+        .collect::<Vec<_>>();
+    if !matching.is_empty() {
+        game.state
+            .broadcast
+            .push(matching[crate::random::index(rng, matching.len())].clone());
+    }
+}
+
+fn start_game(
+    outer: &Outer,
+    content: &Content<'_>,
+    group_id: &str,
+    heritage: bool,
+    now: i64,
+    rng: &mut u64,
+) -> RuleResult<Game> {
+    let group = content
+        .groups
+        .get(group_id).or_bad_request("隐秘战线小队不存在")?;
+    let mut abilities = values(group, "InitialValues")?;
+    if let Some(last) = outer.last_game_result.as_ref().filter(|_| heritage) {
+        let specialty = group.enum_value("HeritageValueType").or_internal("隐秘战线专长类型无效")? as usize;
+        let key = ABILITIES.get(specialty).or_internal("隐秘战线专长配置无效")?;
+        let inherited = last
+            .heritage_abilities
+            .get(*key)
+            .copied()
+            .unwrap_or(0)
+            .clamp(0, HERITAGE_MAX);
+        *abilities.entry((*key).to_owned()).or_default() += inherited;
+    }
+    let stage = content
+        .stages
+        .get(FIRST_STAGE).or_internal("隐秘战线起始阶段缺失")?;
+    let next = stage.str("NextStageId").map(str::to_owned);
+    let group_code = format!(
+        "{}-{:03X}",
+        group.str("Code").unwrap_or_default(),
+        next_u64(rng) % 4096
+    );
+    let points = content
+        .stages
+        .keys()
+        .enumerate()
+        .map(|(index, stage_id)| {
+            let center = 48.0 + index as f64 * 74.0;
+            let jitter = |rng: &mut u64| (next_u64(rng) % 6001) as f64 / 100.0 - 30.0;
+            ControlPoint {
+                stage_id: stage_id.clone(),
+                pos: Position {
+                    x: center + jitter(rng),
+                    y: center + jitter(rng),
+                },
+            }
+        })
+        .collect();
+    let mut game = Game {
+        state: RunState {
+            abilities,
+            group_id: group_id.to_owned(),
+            group_code,
+            state: Phase::FinishNode,
+            targets: targets(content, next.as_deref(), None),
+            stage_id: FIRST_STAGE.to_owned(),
+            next_stage_id: next,
+            stage_node_index: 0,
+            broadcast: Vec::new(),
+            block_stage_id: None,
+            start_ts: now,
+        },
+        map: RunMap {
+            display: DisplayMap {
+                node_seed: (next_u64(rng) & i32::MAX as u64) as u32,
+                path_seed: (now.max(0) as u64 & i32::MAX as u64) as u32,
+                control_points: points,
+            },
+        },
+        log: RunLog::default(),
+        node: Node {
+            kind: NodeKind::None,
+            event: None,
+        },
+    };
+    update_broadcasts(&mut game, content, rng);
+    game.node = event_node(content, &game, rng)?;
+    Ok(game)
+}
+
+// 官表只有选项文案；首节点实测之外的属性变化按各阶段危机阈值拟合。
+fn choice_values(id: &str, event_id: &str, stage: usize) -> (AbilityValues, AbilityValues) {
+    let rank = stage.min(3);
+    if event_id == "eventSerial_1_1" {
+        return (ability_map([2; 3]), ability_map([10; 3]));
+    }
+    if rank == 0 {
+        let observed = match id {
+            "eventChoice_1_1_3" => Some(([11, 1, 6], [6, 5, 5])),
+            "eventChoice_1_1_21" => Some(([3, 11, 2], [7, 3, 2])),
+            "eventChoice_1_1_1" => Some(([1, 2, 8], [3, 3, 4])),
+            "eventChoice_0_4_1" => Some(([8, 3, 1], [3, 4, 4])),
+            "eventChoice_0_4_21" => Some(([2, 11, 2], [7, 2, 3])),
+            "eventChoice_0_4_3" => Some(([2, 5, 11], [5, 3, 6])),
+            _ => None,
+        };
+        if let Some((delta, condition)) = observed {
+            return (ability_map(delta), ability_map(condition));
+        }
+    }
+    let gains = [10, 15, 32, 57];
+    let requirements = [6, 25, 60, 140];
+    let option = id.rsplit('_').next().unwrap_or_default();
+    let (reward, requirement) = match option {
+        "1" => (gains[rank] * 9 / 10, requirements[rank] * 4 / 5),
+        "3" => (gains[rank] * 5 / 4, requirements[rank] * 5 / 4),
+        _ => (gains[rank], requirements[rank]),
+    };
+    let primary = match option {
+        "1" => 0,
+        "2" | "21" | "22" | "23" => 1,
+        _ => 2,
+    };
+    let mut delta = [reward / 3; 3];
+    delta[primary] = reward;
+    delta[(primary + 1) % 3] = reward / 2;
+    if event_id.starts_with("eventSerial_") {
+        delta[primary] = reward * 3 / 2;
+        // 各系列的首个事件写明了最终任务主要提升的能力。
+        let specialty = match event_id {
+            "eventSerial_1_3" => 0,
+            "eventSerial_2_4" => 1,
+            "eventSerial_3_5" => 2,
+            _ => primary,
+        };
+        delta.swap(primary, specialty);
+    }
+    let mut condition = [requirement / 2; 3];
+    condition[primary] = requirement;
+    (ability_map(delta), ability_map(condition))
+}
+
+fn chance(abilities: &AbilityValues, condition: &AbilityValues) -> f64 {
+    if meets(abilities, condition) {
+        return 1.0;
+    }
+    // 首节点样本 [62, 9, 8] 对需求 [10, 10, 10] 给出 70%。
+    let shortage = condition
+        .iter()
+        .filter(|(_, required)| **required > 0)
+        .map(|(key, required)| {
+            let current = abilities.get(key).copied().unwrap_or(0).max(0);
+            required.saturating_sub(current).max(0) as f64 / *required as f64
+        })
+        .sum::<f64>();
+    ((1.0 - shortage) * 10.0).round().clamp(1.0, 9.0) / 10.0
+}
+
+fn event_node(content: &Content<'_>, game: &Game, rng: &mut u64) -> RuleResult<Node> {
+    let stage = content
+        .stages
+        .get(&game.state.stage_id).or_internal("隐秘战线阶段不存在")?;
+    let stage_num = stage.require_i64("StageNum")?.max(0) as usize;
+    let mut candidates = content
+        .events
+        .keys()
+        .filter(|id| id.starts_with("event_"))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut events = Vec::new();
+    let chains = [(1, 3), (2, 4), (3, 5)];
+    for (chain, length) in chains {
+        if stage_num + 1 < chain {
+            continue;
+        }
+        let next = (1..=length)
+            .map(|part| format!("eventSerial_{chain}_{part}"))
+            .find(|id| !game.log.pass_events.contains(id));
+        if let Some(id) = next.filter(|id| content.events.contains_key(id)) {
+            let started = game
+                .log
+                .pass_events
+                .contains(&format!("eventSerial_{chain}_1"));
+            if started || (chain == (stage_num + 1).min(3) && game.state.stage_node_index == 0) {
+                events.push(id);
+            } else {
+                candidates.push(id);
+            }
+        }
+    }
+    while events.len() < 3 && !candidates.is_empty() {
+        let index = crate::random::index(rng, candidates.len());
+        events.push(candidates.swap_remove(index));
+    }
+    let mut choices = Vec::new();
+    for event_id in &events {
+        let event = content
+            .events
+            .get(event_id).or_internal("隐秘战线事件配置缺失")?;
+        let mut options = str_list(event, "ChoiceIds");
+        let flexible = options
+            .iter()
+            .filter(|id| {
+                id.starts_with("eventChoice_")
+                    && id
+                        .rsplit_once('_')
+                        .is_some_and(|(_, suffix)| matches!(suffix, "21" | "22" | "23"))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if !flexible.is_empty() {
+            options.retain(|id| !flexible.contains(id));
+            options.insert(
+                1,
+                flexible[crate::random::index(rng, flexible.len())].clone(),
+            );
+        }
+        let mut event_choices = Vec::new();
+        for choice_id in options {
+            if content
+                .choices
+                .get(&choice_id)
+                .and_then(|row| row.str("EventId"))
+                != Some(event_id.as_str())
+            {
+                return Err(RuleError::internal("隐秘战线事件选项配置无效"));
+            }
+            let (abilities_delta, abilities_condition) =
+                choice_values(&choice_id, event_id, stage_num);
+            let success_rate = chance(&game.state.abilities, &abilities_condition);
+            event_choices.push(Choice {
+                event_id: event_id.clone(),
+                choice_id,
+                abilities_delta,
+                abilities_condition,
+                success_rate,
+            });
+        }
+        event_choices.sort_by_key(|choice| {
+            ABILITIES
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, key)| choice.abilities_delta.get(**key).copied().unwrap_or(0))
+                .map_or(0, |(index, _)| index)
+        });
+        choices.extend(event_choices);
+    }
+    RuleError::internal_if(choices.is_empty(), "隐秘战线事件池为空")?;
+    Ok(Node {
+        kind: NodeKind::Event,
+        event: Some(EventNode { events, choices }),
+    })
+}
+
+enum Progress<'a> {
+    Event(Option<&'a str>),
+    Target(&'a str, &'a str),
+    FinishedGame,
+    Abilities(&'a AbilityValues),
+}
+
+fn advance_missions(outer: &mut Outer, content: &Content<'_>, update: Progress<'_>) {
+    for (id, mission) in &mut outer.mission {
+        if mission.complete() || mission.state == CLAIMED {
+            continue;
+        }
+        let row = some_or!(content.missions.get(id), continue);
+        let args = || str_list(row, "Param");
+        let increment = match (row.str("Template"), &update) {
+            (Some("FinishEventNTimes"), Progress::Event(_))
+            | (Some("FinishGameNTimes"), Progress::FinishedGame) => true,
+            (Some("FinishEventX"), Progress::Event(Some(event))) => {
+                args().first().is_some_and(|value| value == event)
+            }
+            (Some("PassTargetX"), Progress::Target(target, _)) => {
+                args().first().is_some_and(|value| value == target)
+            }
+            (Some("PassStageX"), Progress::Target(_, stage)) => {
+                args().first().is_some_and(|value| value == stage)
+            }
+            (Some("ReachAbility"), Progress::Abilities(abilities)) => {
+                let args = args();
+                args.len() == 6
+                    && args[..3].iter().zip(&args[3..]).all(|(key, required)| {
+                        required
+                            .parse::<i64>()
+                            .ok()
+                            .is_some_and(|need| abilities.get(key).copied().unwrap_or(0) >= need)
+                    })
+            }
+            _ => false,
+        };
+        if increment {
+            mission.progress[0] = mission.progress[0]
+                .saturating_add(1)
+                .min(mission.progress[1]);
+        }
+    }
+}
+
+pub struct EventResult {
+    pub success: bool,
+    pub abilities_delta: AbilityValues,
+    pub choice_chose: String,
+}
+
+fn select_event(
+    explore: &mut Explore,
+    content: &Content<'_>,
+    index: usize,
+    rng: &mut u64,
+) -> RuleResult<EventResult> {
+    let game = explore
+        .game
+        .as_mut().or_bad_request("隐秘战线尚未开始")?;
+    RuleError::reject_if(game.state.state != Phase::FinishNode || game.node.kind != NodeKind::Event, "当前不是隐秘战线事件决策")?;
+    let choice = game
+        .node
+        .event
+        .as_ref().and_then(|event| event.choices.get(index)).or_bad_request("隐秘战线选项不存在")?;
+    let success = (next_u64(rng) % 10_000) as f64 / 10_000.0 < choice.success_rate;
+    let mut delta = AbilityValues::new();
+    let event_id = choice.event_id.clone();
+    let choice_id = choice.choice_id.clone();
+    if success {
+        for (key, change) in &choice.abilities_delta {
+            let value = game.state.abilities.entry(key.clone()).or_default();
+            let new = value.saturating_add(*change).clamp(0, ABILITY_MAX);
+            delta.insert(key.clone(), new - *value);
+            *value = new;
+        }
+        if !game.log.pass_events.contains(&event_id) {
+            game.log.pass_events.push(event_id.clone());
+        }
+    }
+    advance_missions(
+        &mut explore.outer,
+        content,
+        Progress::Event(success.then_some(&event_id)),
+    );
+    advance_missions(
+        &mut explore.outer,
+        content,
+        Progress::Abilities(&game.state.abilities),
+    );
+    game.state.stage_node_index += 1;
+    update_broadcasts(game, content, rng);
+    let total = content
+        .stages
+        .get(&game.state.stage_id)
+        .and_then(|row| row.i64("EventCount")).or_internal("隐秘战线阶段决策数缺失")?;
+    if game.state.stage_node_index as i64 >= total {
+        game.node = Node {
+            kind: NodeKind::Check,
+            event: None,
+        };
+        if !game
+            .state
+            .targets
+            .iter()
+            .any(|id| target_available(content, game, id))
+        {
+            game.state.state = Phase::Fail;
+        }
+    } else {
+        game.node = event_node(content, game, rng)?;
+    }
+    Ok(EventResult {
+        success,
+        abilities_delta: delta,
+        choice_chose: choice_id,
+    })
+}
+
+fn select_target(
+    explore: &mut Explore,
+    player: &mut PlayerState,
+    content: &Content<'_>,
+    index: usize,
+) -> RuleResult {
+    let game = explore
+        .game
+        .as_mut().or_bad_request("隐秘战线尚未开始")?;
+    RuleError::reject_if(game.state.state != Phase::FinishNode || game.node.kind != NodeKind::Check, "当前不是隐秘战线危机决策")?;
+    let target_id = game
+        .state
+        .targets
+        .get(index)
+        .filter(|id| target_available(content, game, id)).or_bad_request("未满足隐秘战线危机条件")?
+        .clone();
+    let target = &content.targets[&target_id];
+    let stage = target.str("LinkStageId").or_internal("隐秘战线危机未指定阶段")?;
+    advance_missions(
+        &mut explore.outer,
+        content,
+        Progress::Target(&target_id, stage),
+    );
+    game.log.pass_targets.push(target_id);
+    game.state.block_stage_id = target
+        .str("LockedLevelId")
+        .filter(|gate| !gate.is_empty() && !passed(player, gate))
+        .map(str::to_owned);
+    game.state.state = if target.require_bool("IsEnd")? {
+        Phase::Win
+    } else {
+        Phase::WaitConfirm
+    };
+    Ok(())
+}
+
+fn next_stage(
+    game: &mut Game,
+    player: &mut PlayerState,
+    content: &Content<'_>,
+    rng: &mut u64,
+) -> RuleResult {
+    let id = game
+        .log
+        .pass_targets
+        .last().or_bad_request("尚未选择隐秘战线危机方案")?;
+    let target = content
+        .targets
+        .get(id).or_internal("隐秘战线危机不存在")?;
+    if let Some(gate) = target
+        .str("LockedLevelId")
+        .filter(|gate| !gate.is_empty() && !passed(player, gate))
+    {
+        game.state.block_stage_id = Some(gate.to_owned());
+        game.state.state = Phase::Blocking;
+        return Ok(());
+    }
+    let stage_id = target.str("LinkStageId").or_internal("隐秘战线危机未指定阶段")?;
+    let stage = content
+        .stages
+        .get(stage_id).or_internal("隐秘战线阶段不存在")?;
+    game.state.block_stage_id = None;
+    if game.state.stage_id != stage_id {
+        crate::system_push::enqueue(player, "exploreUnlockNewStage", json!({"stageId":stage_id}))?;
+    }
+    game.state.stage_id = stage_id.to_owned();
+    game.state.next_stage_id = stage.str("NextStageId").map(str::to_owned);
+    game.state.targets = targets(content, game.state.next_stage_id.as_deref(), Some(id));
+    game.state.stage_node_index = 0;
+    game.state.state = Phase::FinishNode;
+    update_broadcasts(game, content, rng);
+    game.node = event_node(content, game, rng)?;
+    Ok(())
+}
+
+fn settle(explore: &mut Explore, content: &Content<'_>) -> RuleResult {
+    let game = some_or!(explore.game.take(), return Ok(()));
+    let success = match game.state.state {
+        Phase::Win => true,
+        Phase::Fail => false,
+        _ => return Err(RuleError::bad_request("隐秘战线行动尚未结束")),
+    };
+    let reached = game
+        .state
+        .next_stage_id
+        .as_deref()
+        .unwrap_or(&game.state.stage_id);
+    let mut path = game.map.display;
+    if let Some(index) = path
+        .control_points
+        .iter()
+        .position(|point| point.stage_id == reached)
+    {
+        path.control_points.truncate(index + 1);
+    }
+    explore
+        .outer
+        .history_paths
+        .push(HistoryPath { success, path });
+    let extra = explore
+        .outer
+        .history_paths
+        .len()
+        .saturating_sub(content.history_limit);
+    explore.outer.history_paths.drain(..extra);
+    explore.outer.last_game_result = Some(GameResult {
+        group_id: game.state.group_id,
+        group_code: game.state.group_code,
+        heritage_abilities: game
+            .state
+            .abilities
+            .into_iter()
+            .map(|(key, value)| (key, value.clamp(0, HERITAGE_MAX)))
+            .collect(),
+    });
+    if success {
+        advance_missions(&mut explore.outer, content, Progress::FinishedGame);
+    }
+    Ok(())
+}
+
+fn claim(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    outer: &mut Outer,
+    content: &Content<'_>,
+    ids: &[String],
+) -> RuleResult<Vec<RewardBundle>> {
+    let mut rewards = Vec::new();
+    let mut claimed = BTreeSet::new();
+    for id in ids {
+        let id = id.as_str();
+        let row = content
+            .missions
+            .get(id).or_bad_request("战线任务不存在")?;
+        let mission = some_or!(outer.mission.get(id), continue);
+        if mission.state == CLAIMED || !mission.complete() || !claimed.insert(id) {
+            continue;
+        }
+        let items = row.list("Rewards").or_internal("战线任务奖励缺失")?;
+        rewards.extend(RewardBundle::try_from_list(package, items)
+            .map_err(|_| RuleError::internal("战线任务奖励无效"))?);
+    }
+    let reward = grant_rewards(state, Some(package), now, &rewards)?;
+    for id in claimed {
+        if let Some(mission) = outer.mission.get_mut(id) {
+            mission.state = CLAIMED;
+        }
+    }
+    Ok(reward)
+}
+
+fn update_explore<T>(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    claiming: bool,
+    action: impl FnOnce(&mut Explore, &mut PlayerState, &Content<'_>) -> RuleResult<T>,
+) -> RuleResult<T> {
+    let state = player.state;
+    let chapter_ready = check_open(state, package, now, claiming)?;
+    let content = Content::read(package).or_internal("隐秘战线配置缺失")?;
+    let mut draft = state.fork();
+    let mut explore = load(&mut draft)?;
+    refresh_explore(&mut explore, &mut draft, &content, chapter_ready)?;
+    RuleError::reject_if(!explore.outer.is_open, "隐秘战线尚未开放")?;
+    let outcome = action(&mut explore, &mut draft, &content)?;
+    store(&mut draft, explore)?;
+    *state = draft;
+    super::archive::refresh(state, package, now)?;
+    Ok(outcome)
+}
+
+pub struct ExploreInit {
+    pub group_id: String,
+    pub heritage: bool,
+}
+
+pub fn explore_init(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ExploreInit,
+    mut seed: u64,
+) -> RuleResult {
+    update_explore(player, package, now, false, |explore, _, content| {
+        RuleError::reject_if(explore.game.is_some(), "请先结束当前隐秘战线行动")?;
+        explore.game = Some(start_game(
+            &explore.outer,
+            content,
+            &command.group_id,
+            command.heritage,
+            now,
+            &mut seed,
+        )?);
+        Ok(())
+    })
+}
+
+pub struct ExploreEvent {
+    pub index: i64,
+}
+
+pub fn explore_event(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ExploreEvent,
+    mut seed: u64,
+) -> RuleResult<EventResult> {
+    update_explore(player, package, now, false, |explore, _, content| {
+        select_event(explore, content, command.index as usize, &mut seed)
+    })
+}
+
+pub struct ExploreTarget {
+    pub index: i64,
+}
+
+pub fn explore_target(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ExploreTarget,
+) -> RuleResult {
+    update_explore(player, package, now, false, |explore, state, content| {
+        select_target(explore, state, content, command.index as usize)
+    })
+}
+
+pub struct ExplorePass {}
+
+pub fn explore_pass(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    _: ExplorePass,
+    mut seed: u64,
+) -> RuleResult {
+    update_explore(player, package, now, false, |explore, state, content| {
+        let game = explore.game.as_mut().or_bad_request("隐秘战线尚未开始")?;
+        if game.state.state == Phase::WaitConfirm {
+            next_stage(game, state, content, &mut seed)?;
+        }
+        Ok(())
+    })
+}
+
+pub struct ExploreSettle {}
+
+pub fn explore_settle(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    _: ExploreSettle,
+) -> RuleResult {
+    update_explore(player, package, now, false, |explore, _, content| settle(explore, content))
+}
+
+pub struct ExploreGiveUp {}
+
+pub fn explore_give_up(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    _: ExploreGiveUp,
+) -> RuleResult {
+    update_explore(player, package, now, false, |explore, _, _| {
+        explore.game = None;
+        Ok(())
+    })
+}
+
+pub struct ExploreSingle {
+    pub id: String,
+}
+
+pub fn explore_single(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ExploreSingle,
+) -> RuleResult<Rewards<RewardBundle>> {
+    update_explore(player, package, now, true, |explore, state, content| {
+        let reward = claim(state, package, now, &mut explore.outer, content, &[command.id])?;
+        Ok(Rewards { reward })
+    })
+}
+
+pub struct ExploreAll {
+    pub id_list: Vec<String>,
+}
+
+pub fn explore_all(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ExploreAll,
+) -> RuleResult<Rewards<RewardBundle>> {
+    update_explore(player, package, now, true, |explore, state, content| {
+        RuleError::reject_if(command.id_list.len() > content.missions.len(), "战线任务 ID 列表无效")?;
+        let reward = claim(state, package, now, &mut explore.outer, content, &command.id_list)?;
+        Ok(Rewards { reward })
+    })
+}

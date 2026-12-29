@@ -5,7 +5,7 @@ pub mod battle {
     use dtnext_data::Package;
     use dtnext_state::PlayerState;
 
-    use crate::activities::shared::sidestory::battle as side_battle;
+    use crate::activities::shared::side_story::battle as side_battle;
 
     use super::super::{active_id, coin, content, installed, ORIGINAL, RERUN};
 
@@ -112,7 +112,7 @@ pub mod content {
     }
 
     pub(in super::super) fn retro_open(package: &Package, now: i64) -> bool {
-        crate::activities::shared::sidestory::archive_open(package, PERMANENT, now)
+        crate::activities::shared::side_story::archive_open(package, PERMANENT, now)
     }
 
     pub(in super::super) fn residents<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
@@ -307,7 +307,7 @@ pub(crate) mod mission_rules {
         let minimum_stars = |index| int_or(param_at(meta, index), i64::MAX);
         match (meta.template.as_str(), param_at(meta, 0)) {
             ("CompleteAnyStage" | "CompleteStageAct", _)
-                if stage_clear::matches_clear(meta, battle.stage_id, battle.stars) =>
+                if stage::clear::matches_clear(meta, battle.stage_id, battle.stars) =>
             {
                 Some(if meta.template == "CompleteAnyStage" {
                     Advance::Best(1)
@@ -316,7 +316,7 @@ pub(crate) mod mission_rules {
                 })
             }
             ("StageWithEnemyKill", "6")
-                if stage_clear::stage_matches(meta, battle.stage_id) && battle.stars >= minimum_stars(3) =>
+                if stage::clear::stage_matches(meta, battle.stage_id) && battle.stars >= minimum_stars(3) =>
             {
                 Some(Advance::Best(battle.kills))
             }
@@ -326,7 +326,7 @@ pub(crate) mod mission_rules {
                 Some(Advance::Best(1))
             }
             ("CompleteStageSimpleAtLeastId" | "CompleteStageSimpleAtMostId", "0") => {
-                stage_records::battle_threshold(
+                stage::records::battle_threshold(
                     meta, battle.stage_id, battle.stars, battle.extra_info, &Value::Null,
                 ).then_some(Advance::Best(1))
             }

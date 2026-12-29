@@ -153,20 +153,20 @@ fn trace(
         trace.operations.insert(op.name.clone());
         trace.rules.push(format!("{domain}::{action}"));
     } else {
-        let net = source::files(
-            &[
-                "engine/net/src/server",
-                "engine/net/src/bindings",
-            ],
-            &[],
-        )?;
-        for file in net.iter().filter(|f| {
-            f.path.ends_with(&format!("/{domain}.rs"))
-                || (f.text.contains(domain)
-                    && f.text.contains(action)
-                    && (f.text.contains("commands!") || f.text.contains("bind_update!")))
-        }) {
-            trace.handler(file, route, domain, action, report)?;
+        let handler = handler_path(domain)?;
+        let mut roots = vec!["engine/net/src/server", "engine/net/src/bindings"];
+        if let Some(path) = handler.as_deref() {
+            roots.push(path);
+        }
+        let net = source::files(&roots, &[])?;
+        for file in &net {
+            let own = handler.as_deref() == Some(&file.path);
+            if own || (file.text.contains(domain)
+                && file.text.contains(action)
+                && (file.text.contains("commands!") || file.text.contains("bind_update!")))
+            {
+                trace.handler(file, own, route, domain, action, report)?;
+            }
         }
         trace.update_policies(&net, report)?;
     }
@@ -229,6 +229,61 @@ struct Trace {
     refreshes: BTreeSet<String>,
     write_inputs: BTreeMap<String, BTreeSet<String>>,
     updates: BTreeSet<String>,
+}
+
+fn exports(ts: &[Token], include_restricted: bool) -> BTreeMap<String, String> {
+    let mut names = BTreeMap::new();
+    for (i, token) in ts.iter().enumerate() {
+        if token.word != "pub" {
+            continue;
+        }
+        let keyword = match word(ts, i + 1) {
+            "(" if !include_restricted => continue,
+            "(" => i + 2,
+            _ => i + 1,
+        };
+        if word(ts, keyword) != "use" {
+            continue;
+        }
+        let item = statement(&ts[keyword + 1..]);
+        let (prefix, entries) = match item {
+            [prefix @ .., group] if group.word == "{" => (prefix, group.inner.as_slice()),
+            _ => (&[][..], item),
+        };
+        for entry in entries.split(|t| t.word == ",") {
+            let (target, name) = match entry {
+                [target @ .., keyword, alias] if keyword.word == "as" => (target, alias),
+                [.., name] if name.word != "*" => (entry, name),
+                _ => continue,
+            };
+            let path = prefix
+                .iter()
+                .chain(target)
+                .map(|t| t.word.as_str())
+                .collect();
+            names.insert(name.word.clone(), path);
+        }
+    }
+    names
+}
+
+pub(crate) fn handler_path(domain: &str) -> Result<Option<String>> {
+    let path = "engine/net/src/server/handlers.rs";
+    let handlers = File::new(path, fs::read_to_string(path)?);
+    let bindings = handlers
+        .tokens()?
+        .windows(3)
+        .find(|ts| word(ts, 0) == "mod" && word(ts, 1) == "bindings" && word(ts, 2) == "{")
+        .context("找不到网络层的 bindings 模块")?;
+    let target = exports(&bindings[2].inner, true)
+        .remove(domain)
+        .unwrap_or_else(|| format!("crate::bindings::{domain}"));
+    let module = target
+        .replacen("super::", "server::handlers::", 1)
+        .trim_start_matches("crate::")
+        .replace("::", "/");
+    let file = format!("engine/net/src/{module}.rs");
+    Ok(Path::new(&file).is_file().then_some(file))
 }
 
 fn statement(ts: &[Token]) -> &[Token] {

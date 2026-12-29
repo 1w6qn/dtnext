@@ -8,7 +8,7 @@ pub(super) fn changed_partitions(
     staged: &mut PlayerState,
 ) -> Result<ChangedPartitions, crate::ShardError> {
     staged
-        .changed_partitions(current, crate::partition_wal::PARTITION_DEPTH)
+        .changed_partitions(current, crate::storage::partitions::PARTITION_DEPTH)
         .map_err(crate::anyhow_to_shard)
 }
 

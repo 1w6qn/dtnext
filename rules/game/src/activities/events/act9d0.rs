@@ -11,7 +11,7 @@ use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory::{self, battle::FixedDrops, stage_cleared};
+use crate::activities::shared::side_story::{self, battle::FixedDrops, stage_cleared};
 use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::tables::{detail_list, dictionary};
 use dtnext_rules_core::stage::{COMPLETE_STATE, stage_conditions_satisfied};
@@ -243,7 +243,7 @@ fn linked_edition_open(package: &Package, retro_id: &str, stage: &str, now: i64)
             ActivityPeriod::Play.is_open_with_positive_start(package, id, now)
                 && package
                     .zone_valid_info(&format!("{id}_{suffix}"))
-                    .is_some_and(|zone| sidestory::valid_at(zone, now))
+                    .is_some_and(|zone| side_story::valid_at(zone, now))
         })
 }
 
@@ -523,7 +523,7 @@ fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
 }
 
 fn seed_stage(state: &mut PlayerState, package: &Package, id: &str, now: i64) -> RuleResult {
-    sidestory::seed_resolved_stage(state, id, |state| {
+    side_story::seed_resolved_stage(state, id, |state| {
         resolve_player_stage_at(state, package, id, now).map(|(stage, _)| stage)
     })
 }
@@ -582,7 +582,7 @@ pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
     let native_coin = some_or!(config.str("TokenItemId"), return);
     let active = edition_for_stage(package, &stage.stage_id, now)
         .and_then(|id| Some((id, token(package, id)?)));
-    sidestory::battle::clear_currency(&mut drops.first, &mut drops.normal, |item| {
+    side_story::battle::clear_currency(&mut drops.first, &mut drops.normal, |item| {
         item == native_coin || active.is_some_and(|(_, coin)| item == coin)
     });
     let Some((id, coin)) = active else { return };
@@ -618,7 +618,7 @@ pub(crate) fn coin_display(package: &Package, id: &str, stage: &str) -> Option<(
         return None;
     }
     let native = native.nonempty_str("TokenItemId")?;
-    let info = sidestory::battle::stage_rewards(package, stage)?;
+    let info = side_story::battle::stage_rewards(package, stage)?;
     let list = info.list("DisplayDetailRewards")?;
     let (mut first, mut normal) = (false, false);
     for i in 0..list.len() {

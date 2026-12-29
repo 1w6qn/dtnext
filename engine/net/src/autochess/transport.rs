@@ -19,14 +19,14 @@ use tokio::{
 use crate::{listeners::GameListener, ServerState};
 
 use super::{
-    battle_protocol::{self, BattleStep},
+    protocol::battle::{self, BattleStep},
     codec::{
         self, message_id as wire, BattleRequest, BattleStepAction, BattleStepOperation,
         heartbeat_reply, ChessPosition, Frame, JoinRequest,
     },
     native_capture::Capture,
     projection::{self, list, number, string, BattleProjection as View},
-    team_protocol::{self as team, connection_state, TeamRequest},
+    protocol::team::{self, connection_state, TeamRequest},
 };
 
 mod session;
@@ -332,13 +332,13 @@ impl Ticket<'_> {
     }
 
     fn preparation_pick(&self, special: &Value, player_index: u8, choice: &Value) -> Frame {
-        let pick = battle_protocol::PreparationPick {
+        let pick = battle::PreparationPick {
             player_index,
             choice: number(choice, "choice") as i8,
         };
         Frame {
             message_id: wire::BATTLE_SPECIAL_PREPARATION_PICK_DN,
-            body: battle_protocol::encode_special_preparation_pick(
+            body: battle::encode_special_preparation_pick(
                 &pick,
                 number(special, "finTs"),
                 number(special, "currQueueIndex") as i8,
@@ -500,7 +500,7 @@ async fn send_history(
             writer,
             Frame {
                 message_id: wire::BATTLE_BOSS_HISTORY_DN,
-                body: battle_protocol::encode_battle_history(&steps)?,
+                body: battle::encode_battle_history(&steps)?,
             },
         )
         .await?;
@@ -643,7 +643,7 @@ fn scene_notice_frame(snapshot: &Value, event: &Value, legacy: bool) -> Option<i
         _ => return None,
     };
     Some(
-        battle_protocol::encode_table_scene_notice(seat, code, &ints).map(|body| Frame {
+        battle::encode_table_scene_notice(seat, code, &ints).map(|body| Frame {
             message_id: wire::BATTLE_SCENE_BROADCAST_DN,
             body,
         }),
@@ -685,7 +685,7 @@ fn golden_char_frame(event: &Value) -> io::Result<Option<Frame>> {
     };
     Ok(Some(Frame {
         message_id: wire::BATTLE_SCENE_BROADCAST_DN,
-        body: battle_protocol::encode_golden_char(seat, code, chess_identifier, &positions)?,
+        body: battle::encode_golden_char(seat, code, chess_identifier, &positions)?,
     }))
 }
 
@@ -725,7 +725,7 @@ async fn send_beacon_gifts(
             writer,
             Frame {
                 message_id: wire::BATTLE_SCENE_BROADCAST_DN,
-                body: battle_protocol::encode_beacon_gift(
+                body: battle::encode_beacon_gift(
                     seat as u8,
                     code,
                     string(gift, "chessId"),
@@ -903,13 +903,13 @@ fn battle_command(request: BattleRequest<'_>, legacy_season: bool) -> (&'static 
         } => {
             let project_enemy = |enemy: codec::HelpBattleEnemy<'_>| {
                 json!({
-                    "ownerIndex": battle_protocol::room_seat(enemy.owner_index, legacy_season), "enemyId": enemy.enemy_id,
+                    "ownerIndex": battle::room_seat(enemy.owner_index, legacy_season), "enemyId": enemy.enemy_id,
                     "instanceId": enemy.instance_id, "token": enemy.token,
                 })
             };
             let escaped: Vec<_> = escaped.into_iter().map(project_enemy).collect();
             let kills: Vec<_> = killed.into_iter().map(|kill| json!({
-                "killerIndex": battle_protocol::room_seat(kill.killer_index, legacy_season), "enemy": project_enemy(kill.enemy),
+                "killerIndex": battle::room_seat(kill.killer_index, legacy_season), "enemy": project_enemy(kill.enemy),
                 "attackerInstanceId": kill.attacker_instance_id, "damageSource": kill.damage_source,
             })).collect();
             (
@@ -920,7 +920,7 @@ fn battle_command(request: BattleRequest<'_>, legacy_season: bool) -> (&'static 
         }
         BattleRequest::Observe { player_index } => (
             "observe",
-            json!({"index":battle_protocol::room_seat(player_index, legacy_season)}),
+            json!({"index":battle::room_seat(player_index, legacy_season)}),
             Reply::Phase,
         ),
         BattleRequest::CancelObserve => ("cancelObserve", json!({}), Reply::Phase),
@@ -1030,7 +1030,7 @@ fn battle_command(request: BattleRequest<'_>, legacy_season: bool) -> (&'static 
             actions,
         } => (
             "bossActions",
-            json!({"sequence": sequence, "playerIndex": battle_protocol::room_seat(player_index, legacy_season), "actions": actions}),
+            json!({"sequence": sequence, "playerIndex": battle::room_seat(player_index, legacy_season), "actions": actions}),
             Reply::BossActions,
         ),
         BattleRequest::BossHistory { .. } => unreachable!("history is a socket projection"),

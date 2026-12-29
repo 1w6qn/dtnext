@@ -194,7 +194,7 @@ mod roster_sample {
             let inst = troop.len() + 1;
             let mut has_skill = false;
             for facility in &facilities {
-                for buff in rules::building_skills::active_buffs(
+                for buff in rules::skills::active_buffs(
                     package,
                     &key,
                     level,
@@ -222,7 +222,7 @@ mod roster_sample {
             "no possessable phased operators in this package"
         );
         let have = troop.len();
-        let production = rules::building_timeline::ProductionTables::load(package);
+        let production = rules::timeline::ProductionTables::load(package);
         let trading = production.trading.context("缺少贸易站订单参数")?;
         let experience_value = |item: &str| {
             package

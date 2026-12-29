@@ -1,4 +1,4 @@
-use super::sidestory::SideStory;
+use super::side_story::SideStory;
 use dtnext_rules_core::prelude::*;
 use serde::{de::DeserializeOwned, Serialize};
 use crate::ext::{ext_read, ext_remove, ext_write};

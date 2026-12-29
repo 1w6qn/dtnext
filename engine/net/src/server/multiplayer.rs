@@ -1,14 +1,10 @@
 pub(super) mod autochess;
-pub(super) mod autochess_verify1;
 pub(super) mod enemy_duel;
 pub(super) mod football;
 pub(super) mod interlock;
 pub(super) mod team_quest;
 pub(super) mod invite;
 pub(super) mod multiplay;
-pub(super) mod multiplay_v3;
-pub(super) mod multiplay_verify2;
-mod lobby;
 
 fn decode_reply<T: serde::de::DeserializeOwned + 'static>(
     result: Option<dtnext_shard::ShardResult>,

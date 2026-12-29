@@ -6,9 +6,9 @@ use super::{
     matches_described_faction, parse_faction_term, parse_percent_values, ControlSkills,
     RoomOccupancy,
 };
-use crate::building_skills::ActiveBuff;
+use crate::skills::ActiveBuff;
 use crate::mood::{keyword_text, parse_vup_values};
-use crate::room_speed::room_name_to_type;
+use crate::room::speed::room_name_to_type;
 
 pub(in super::super) fn control_target_room(buff_id: &str) -> Option<&'static str> {
     const TABLE: &[(&str, &'static str)] = &[

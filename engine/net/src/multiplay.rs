@@ -2,6 +2,7 @@ mod checkpoint;
 pub(crate) mod client_logs;
 mod room;
 mod scene;
+pub(crate) mod v3;
 mod wire;
 
 use std::collections::BTreeMap;
