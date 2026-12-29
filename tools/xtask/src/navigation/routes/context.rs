@@ -218,22 +218,35 @@ pub(super) fn rule_state(
     files: &[File],
     report: &mut Report,
 ) -> Result<()> {
-    let prefix = match file.path.strip_suffix("lib.rs") {
+    let parent = if tokens.windows(6).any(|ts| {
+        ts.iter()
+            .map(|t| t.word.as_str())
+            .eq(["use", "super", ":", ":", "*", ";"])
+    }) {
+        super::rules::module_file(files, file, "super")
+    } else {
+        None
+    };
+    let scope = parent.unwrap_or(file);
+    let prefix = match scope.path.strip_suffix("lib.rs") {
         Some(dir) => dir.to_owned(),
-        None => format!("{}/", file.path.trim_end_matches(".rs")),
+        None => format!("{}/", scope.path.trim_end_matches(".rs")),
     };
     let calls = calls_in(body, true);
     let definitions: Vec<_> = calls.iter().map(|name| format!("fn {name}(")).collect();
     let mut module = Module::default();
-    module.index(file, tokens);
+    if let Some(parent) = parent {
+        module.index(parent, parent.tokens()?);
+    }
     for child in files
         .iter()
-        .filter(|f| f.path != file.path && f.path.starts_with(&prefix))
+        .filter(|f| f.path != file.path && f.path != scope.path && f.path.starts_with(&prefix))
     {
         if definitions.iter().any(|needle| child.text.contains(needle)) {
             module.index(child, child.tokens()?);
         }
     }
+    module.index(file, tokens);
     module.accesses(file, body, name, report);
     let mut pending = VecDeque::from(calls);
     let mut visited = BTreeSet::from([name]);

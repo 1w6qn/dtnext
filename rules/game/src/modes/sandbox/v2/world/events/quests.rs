@@ -1,0 +1,225 @@
+use super::*;
+
+pub(in super::super) fn spawn_npc(
+    ctx: &mut Context<'_>,
+    node: &str,
+    id: &str,
+    source: i64,
+    quest: &str,
+) -> Result<()> {
+    let config = &ctx.data["npcData"][id];
+    let badge = quest_badge(ctx, quest)?;
+    let dialog = config["dialogIds"]
+        .as_object()
+        .context("sandbox NPC dialogue is missing")?;
+    let dialog: serde_json::Map<_, _> = dialog.keys().map(|id| (id.clone(), json!({}))).collect();
+    let map = &mut ctx.save["main"]["npc"]["node"];
+    let next = map.object_entries()
+        .flat_map(|(_, npcs)| list(npcs))
+        .map(|npc| number(&npc["instId"]))
+        .max()
+        .unwrap_or_default()
+        .saturating_add(1);
+    let npcs = array_mut(&mut map[node]);
+    if !npcs.iter().any(|npc| npc["id"].as_str() == Some(id)) {
+        let day = if id == "npc_market_tfalco" { 1 } else { -1 };
+        npcs.push(json!({"id":id,"instId":next,"type":i64::from(source == 2),"enable":true,"day":day,"dialog":dialog,"badge":badge,"src":{"type":source,"id":quest}}));
+    }
+    Ok(())
+}
+
+pub(in super::super) fn quest_badge(ctx: &Context<'_>, quest: &str) -> Result<i64> {
+    if quest.is_empty() {
+        return Ok(0);
+    }
+    let line = text(&ctx.data["questData"][quest], "questLine")?;
+    ctx.data["questLineData"][line].config_i64("questLineBadgeType")
+}
+
+pub(super) fn refresh_events(ctx: &mut Context<'_>, from_day: i64) -> Result<()> {
+    if from_day >= 3 {
+        for (node, event, quest) in [
+            ("n0446", "mission_wood_m2", "mine_expedition_1a"),
+            ("n9B77", "mission_stone_m2", "mine_expedition_2a"),
+            ("n42D8", "mission_wood_stone_m2", "mine_expedition_3a"),
+            ("nCF3F", "mission_iron_m2", "mine_expedition_4a"),
+        ] {
+            if number(&ctx.save["main"]["map"]["node"][node]["state"]) >= 2 {
+                spawn(
+                    &mut ctx.save["main"],
+                    ctx.data,
+                    node,
+                    event,
+                    json!({"type":1,"id":quest}),
+                    0,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(in super::super::super) fn battle_story(
+    ctx: &mut Context<'_>,
+    node_id: &str,
+    npc_output: &Value,
+) -> Result<Vec<Value>> {
+    if flag(&ctx.save["status"]["isRift"]) || flag(&ctx.save["status"]["isChallenge"]) {
+        return Ok(Vec::new());
+    }
+    let mut push = Vec::new();
+    let interactions = list(npc_output);
+    for interaction in interactions {
+        let Some(id) = interaction["npcId"]
+            .as_str()
+            .filter(|_| flag(&interaction["isFinished"]))
+        else {
+            continue;
+        };
+        let node = &ctx.save["main"]["npc"]["node"][node_id];
+        let Some(index) = list(node)
+            .iter()
+            .position(|row| row["id"].as_str() == Some(id) && flag(&row["enable"]))
+        else {
+            continue;
+        };
+        let requires_avg = ctx.data["npcData"][id]["dialogIds"].object_entries()
+            .filter_map(|(_, binding)| binding.as_str())
+            .filter_map(|binding| ctx.data["dialogData"][binding]["avgId"].as_str())
+            .any(|path| path.rsplit('/').next() == Some("order_rift_fixed"));
+        if requires_avg {
+            // Native tables only reference this AVG; the script itself is absent.
+            continue;
+        }
+        let is_rift_npc = id.starts_with("npc_rift_mscskt_")
+            || matches!(
+                id,
+                "npc_rift_mailbox" | "npc_rift_xbamai"
+            );
+        if is_rift_npc {
+            let target = match id {
+                "npc_rift_mailbox" => ctx.data["riftConst"]["randomDungeonId"]
+                    .as_str()
+                    .map(str::to_owned),
+                "npc_rift_xbamai" => ctx.data["riftConst"]["huntDungeonId"]
+                    .as_str()
+                    .map(str::to_owned),
+                _ => id
+                    .strip_prefix("npc_rift_mscskt_")
+                    .map(|index| format!("fixed_dungeon_{index}")),
+            };
+            if let Some(rift) = target {
+                let accepted = list(&interaction["choice"])
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|choice| choice.ends_with("-1.1"));
+                if accepted {
+                    battle::reserve_rift(ctx, &rift)?;
+                }
+            }
+            continue;
+        }
+        if ctx.data["npcData"][id]["dialogIds"]["3"].is_string()
+            && number(&interaction["dialogue"]) != 3
+        {
+            continue;
+        }
+        let source = list(node)[index]["src"]["id"].str_or_empty()
+            .to_owned();
+        if !story::can_finish_dialog(ctx, &source, node_id, interaction) {
+            continue;
+        }
+        let node = &mut ctx.save["main"]["npc"]["node"][node_id];
+        let npc = array_mut(node).remove(index);
+        if list(node).is_empty() {
+            if let Some(nodes) = ctx.save["main"]["npc"]["node"].as_object_mut() {
+                nodes.remove(node_id);
+            }
+        }
+        let quest = some_or!(npc["src"]["id"].as_str().filter(|id| !id.is_empty()), continue);
+        if quest != "mainline1_4" {
+            complete_quest(ctx, quest);
+        }
+        if quest == "mainline1_1" && ctx.topic == "sandbox_1" {
+            complete_quest(ctx, "beginning_event_1");
+            complete_quest(ctx, "trig_guide_game_start");
+            economy::change_item(ctx, "sandbox_1_craft_1", 1)?;
+            for (node, npcs) in super::super::MAIN_LAYOUT["openingNpc"].object_entries() {
+                ctx.save["main"]["npc"]["node"][node] = npcs.clone();
+            }
+            array_mut(&mut ctx.save["quest"]["pending"])
+                .extend_from_slice(list(&super::super::MAIN_LAYOUT["openingQuest"]));
+            spawn(
+                &mut ctx.save["main"], ctx.data, node_id, "questevent_baselvl",
+                json!({"type":1,"id":"beginning_event_2"}), 2,
+            )?;
+            push.push(json!({"path":"sandboxV2QuestLineStart","payload":{"topicId":ctx.topic,"questLineId":"mainline1a"}}));
+        } else if matches!(quest, "mainline1_2_a" | "mainline1_2_b") {
+            complete_quest(ctx, "sideline_trademanmet1");
+            for (instance, location, pending) in [
+                ("npc_trademan_main1_2a", "nD54F", "mainline1_2_a"),
+                ("npc_trademan_main1_2b", "nCA3B", "mainline1_2_b"),
+            ] {
+                complete_quest(ctx, pending);
+                if let Some(npcs) = ctx.save["main"]["npc"]["node"][location].as_array_mut() {
+                    npcs.retain(|entry| entry["id"].as_str() != Some(instance));
+                }
+            }
+            begin_quest(ctx, "mainline1_3", 1);
+            spawn_npc(ctx, "nED84", "npc_ttuye_main1_3", 1, "mainline1_3")?;
+        } else if quest == "mainline1_3" {
+            economy::change_item(ctx, "sandbox_1_craft_2", 1)?;
+            begin_quest(ctx, "mainline1_4", 1);
+            spawn_npc(ctx, "nA659", "npc_tfalco1_main1_4", 1, "mainline1_4")?;
+        } else {
+            story::dialog(ctx, quest, &mut push)?;
+        }
+    }
+    Ok(push)
+}
+
+pub(in super::super) fn begin_quest(ctx: &mut Context<'_>, id: &str, goal: i64) {
+    let pending = array_mut(&mut ctx.save["quest"]["pending"]);
+    if !pending.iter().any(|row| row["id"].as_str() == Some(id)) {
+        pending.push(json!({"id":id,"state":0,"progress":[[0,goal]],"progIdx":-1}));
+    }
+}
+
+pub(in super::super) fn complete_quest(ctx: &mut Context<'_>, id: &str) {
+    let quest_rows = array_mut(&mut ctx.save["quest"]["pending"]);
+    if let Some(row) = quest_rows
+        .iter_mut()
+        .find(|row| row["id"].as_str() == Some(id))
+    {
+        let goal = number(&row["progress"][0][1]).max(1);
+        row["state"] = json!(1);
+        row["progIdx"] = json!(0);
+        row["progress"][0] = json!([goal, goal]);
+    }
+    let line = some_or!(ctx.data["questData"][id]["questLine"].as_str(), return);
+    let all_done = ctx.data["questData"].object_entries()
+        .filter(|(_, quest)| quest["questLine"].as_str() == Some(line))
+        .all(|(id, _)| {
+            quest_rows
+                .iter()
+                .any(|row| row["id"].as_str() == Some(id) && number(&row["state"]) > 0)
+        });
+    if all_done {
+        let completed = array_mut(&mut ctx.save["quest"]["complete"]);
+        if !completed.iter().any(|value| value.as_str() == Some(line)) {
+            completed.push(json!(line));
+            let (archive, achievement) = match line {
+                "mainline1b" => ("story_1", "achieve_1_1"),
+                "mainline2b" => ("story_2", "achieve_1_2"),
+                "mainline3c" => ("story_3", "achieve_1_3"),
+                "sideline_miner" => ("story_4", "achieve_1_4"),
+                "sideline_xbele" => ("story_5", "achieve_1_5"),
+                "sideline_clking" => ("story_6", "achieve_1_6"),
+                "sideline_cook" => ("story_7", "achieve_1_7"),
+                _ => return,
+            };
+            story::unlock_archive(ctx, archive);
+            economy::record_achievement(ctx, achievement, 1, 1);
+        }
+    }
+}

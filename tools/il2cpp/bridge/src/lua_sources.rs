@@ -45,8 +45,9 @@ pub(crate) fn entry_replaceable(id: &str) -> bool {
         .any(|source| source.name == id && source.kind == Kind::Entry)
 }
 
+// 同一模块的分段共享局部变量，编译时按声明顺序合并为一个 Lua 块。
 macro_rules! source {
-    ($kind:ident, $name:literal, $path:expr) => {
+    ($kind:ident, $name:literal, $path:expr $(, $part:literal)* $(,)?) => {
         Source {
             name: $name,
             path: $path,
@@ -54,7 +55,8 @@ macro_rules! source {
             #[cfg(any(windows, target_os = "android"))]
             code: Embedded::Standalone(concat!(
                 "local _ENV=assert(DTNEXT_RUNTIME)\n",
-                include_str!(concat!("../", $path))
+                include_str!(concat!("../", $path)),
+                $(include_str!(concat!("../", $part)),)*
             )),
         }
     };
@@ -417,7 +419,15 @@ pub(crate) const LUA_SOURCES: &[Source] = &[
         "lua/ui/foundation.luapack",
         false
     ),
-    source!(Overlay, "overlay", "lua/ui/overlay.lua"),
+    source!(
+        Overlay,
+        "overlay",
+        "lua/ui/overlay.lua",
+        "lua/ui/overlay/mount.lua",
+        "lua/ui/overlay/editor.lua",
+        "lua/ui/overlay/refresh.lua",
+        "lua/ui/overlay/input.lua",
+    ),
     component!(Entry, "unity-log"),
     packed!(
         Child,
@@ -691,7 +701,21 @@ pub(crate) const LUA_SOURCES: &[Source] = &[
         false
     ),
     component!(Entry, "maa"),
-    source!(Module, "automation", "lua/runtime/automation/main.lua"),
+    source!(
+        Module,
+        "automation",
+        "lua/runtime/automation/main.lua",
+        "lua/runtime/automation/plugins.lua",
+        "lua/runtime/automation/battle.lua",
+        "lua/runtime/automation/recruit.lua",
+        "lua/runtime/automation/daily.lua",
+        "lua/runtime/automation/context.lua",
+        "lua/runtime/automation/exploration.lua",
+        "lua/runtime/automation/maa.lua",
+        "lua/runtime/automation/player.lua",
+        "lua/runtime/automation/ui.lua",
+        "lua/runtime/automation/dispatch.lua",
+    ),
     packed!(
         Module,
         "stronghold-training",

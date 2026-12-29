@@ -14,12 +14,35 @@ fn rule_exports(files: &[File]) -> Result<BTreeMap<String, String>> {
     Ok(exports(root.tokens()?, false))
 }
 
+pub(super) fn module_file<'a>(files: &'a [File], from: &File, owner: &str) -> Option<&'a File> {
+    let (package, source) = from.path.split_once("/src/")?;
+    let mut parts: Vec<_> = source.strip_suffix(".rs")?.split('/').collect();
+    if parts.last() == Some(&"lib") {
+        parts.pop();
+    }
+    for part in owner.split("::") {
+        match part {
+            "crate" => parts.clear(),
+            "self" => {}
+            "super" => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    if parts.is_empty() {
+        parts.push("lib");
+    }
+    let path = format!("{package}/src/{}.rs", parts.join("/"));
+    files.iter().find(|f| f.path == path)
+}
+
 fn rule_file<'a>(
     files: &'a [File],
     exports_by_name: &BTreeMap<String, String>,
     domain: &str,
     action: &str,
-) -> Result<Option<&'a File>> {
+) -> Result<Option<(&'a File, String)>> {
     let rules = files.iter().filter(|f| f.path.starts_with(RULES));
     let target = exports_by_name.get(domain).map_or(domain, String::as_str);
     let find = |module: &str| {
@@ -33,7 +56,7 @@ fn rule_file<'a>(
         && let Some(owner) = find(parent)
         && let Some(path) = exports(owner.tokens()?, false).get(name)
     {
-        module = find(path);
+        module = module_file(files, owner, path).or_else(|| find(path));
     }
     if module.is_none() {
         // Rust 允许同名模块和函数分别导出，按名称合并会丢失其中一个路径。
@@ -42,51 +65,50 @@ fn rule_file<'a>(
             if let Some(source) = export_entries(file.tokens()?, false)
                 .into_iter()
                 .filter(|(name, _)| name == domain)
-                .find_map(|(_, path)| find(&path))
+                .find_map(|(_, path)| module_file(files, file, &path).or_else(|| find(&path)))
             {
                 module = Some(source);
                 break;
             }
         }
     }
-    // 独立规则包从根模块导出动作。按导出来源区分同名的公开函数。
-    if let Some(file) = module
-        && file.text.contains(&format!("pub use dtnext_rules_{domain}::*;"))
-    {
-        let root = format!("rules/{domain}/src");
-        let entry = format!("{root}/lib.rs");
+    let Some(mut file) = module else {
+        return Ok(None);
+    };
+    if file.text.contains(&format!("pub use dtnext_rules_{domain}::*;")) {
+        let entry = format!("rules/{domain}/src/lib.rs");
         if let Some(lib) = files.iter().find(|f| f.path == entry)
-            && let Some(export) = exports(lib.tokens()?, false).get(action)
-            && let Some((owner, _)) = export.rsplit_once("::")
+            && (lib.text.contains(&format!("pub fn {action}("))
+                || exports(lib.tokens()?, false).contains_key(action))
         {
-            let path = format!("{root}/{}.rs", owner.replace("::", "/"));
-            return Ok(files.iter().find(|f| f.path == path));
+            file = lib;
         }
     }
-    // 一个域可以从相邻模块重导出动作，新动作仍落到域本身。
-    if let Some(file) = module
-        && file.text.contains(action)
-        && !file.text.contains(&format!("pub fn {action}("))
-        && let Some(reexport) = exports(file.tokens()?, false).get(action)
-        && let Some((owner, _)) = reexport.rsplit_once("::")
-        && let Some(source) = match owner {
-            "super" => target.rsplit_once("::").and_then(|(parent, _)| find(parent)),
-            _ => find(owner),
-        }
+
+    // 每次重导出都相对当前模块解析，同时跟踪 as 改写的函数名。
+    let mut name = action.to_owned();
+    let mut seen = BTreeSet::new();
+    while file.text.contains(&name)
+        && !file.text.contains(&format!("pub fn {name}("))
+        && seen.insert((&file.path, name.clone()))
+        && let Some(target) = exports(file.tokens()?, false).remove(&name)
+        && let Some((owner, symbol)) = target.rsplit_once("::")
+        && let Some(next) = module_file(files, file, owner)
     {
-        return Ok(Some(source));
+        file = next;
+        name = symbol.to_owned();
     }
-    Ok(module)
+    Ok(Some((file, name)))
 }
 
 pub(crate) fn rule_path(domain: &str, action: &str, registered: bool) -> Result<Option<String>> {
-    let files = source::files(&[RULES], &[])?;
+    let files = source::files(&[RULES, &format!("rules/{domain}/src")], &[])?;
     let aliases = rule_exports(&files)?;
     // 手写处理器的域名可能恰好是私有子模块名，只有公开导出才能用作绑定入口。
     if !registered && !aliases.contains_key(domain) {
         return Ok(None);
     }
-    Ok(rule_file(&files, &aliases, domain, action)?.map(|file| file.path.clone()))
+    Ok(rule_file(&files, &aliases, domain, action)?.map(|(file, _)| file.path.clone()))
 }
 
 impl Trace {
@@ -119,13 +141,16 @@ impl Trace {
                 None
             };
             let mut parts = resolved.unwrap_or(rule).rsplit("::");
-            let name = parts.next().unwrap();
+            let requested = parts.next().unwrap();
+            let name = source.as_ref().map_or(requested, |(_, name)| name.as_str());
             let module = parts
                 .next()
                 .filter(|m| !matches!(*m, "rules" | "dtnext_rules"));
             let definition = format!("pub fn {name}(");
             for file in files.iter().filter(|f| f.text.contains(&definition)) {
-                if let Some(source) = source.filter(|f| f.text.contains(&definition)) {
+                if let Some((source, _)) =
+                    source.as_ref().filter(|(f, _)| f.text.contains(&definition))
+                {
                     if source.path != file.path {
                         continue;
                     }

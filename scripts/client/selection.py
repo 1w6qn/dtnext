@@ -127,9 +127,9 @@ def _source_index(routes):
 
 
 def _source_domains(name):
-    # 共享数据、战斗基础规则和奖励发放供多个域调用，不能按叶子文件名缩小范围。
-    if name.startswith(("foundation/data/src/resources/", "rules/core/src/combat/",
-                        "rules/game/src/economy/grant/")):
+    # 共享模块供多个域调用，不能按叶子文件名缩小范围。
+    if name.startswith(("engine/net/src/accounts/", "foundation/data/src/resources/",
+                        "rules/core/src/combat/", "rules/game/src/economy/grant/")):
         return
     layer, package, *parts = name.removesuffix(".rs").split("/")
     if layer == "rules" and package not in ("game", "core"):
@@ -146,6 +146,8 @@ def _source_domains(name):
         "autochess/economy": "autochess",
         "character/rotation": "char_rotation",
         "combat/fifth_anniv": "fifth_anniv",
+        "enemy_duel/room": "enemy_duel",
+        "halfidle/roster": "halfidle",
         "shop/template": "template_shop",
         "standalone/default": "default_activity",
         "story/collection": "story_collection_legacy",
