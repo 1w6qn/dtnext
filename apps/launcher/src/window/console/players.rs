@@ -147,7 +147,7 @@ impl Players {
                 let view = session.get(&format!("{base}/stronghold/save"))?;
                 ensure!(
                     view["uid"] == uid && view["seasons"].is_array(),
-                    "未收到该玩家的卫戍协议存档"
+                    tr("未收到该玩家的卫戍协议存档")
                 );
                 view
             }
@@ -156,7 +156,7 @@ impl Players {
                     let view = session.get(&format!("{base}/save/rlv2"))?;
                     ensure!(
                         view["uid"] == uid && view["key"] == "rlv2" && view["value"].is_object(),
-                        "未收到该玩家的集成战略存档"
+                        tr("未收到该玩家的集成战略存档")
                     );
                     view
                 } else {
@@ -223,7 +223,7 @@ impl Console {
         let uid = self.players.uid().to_owned();
         let tab = self.players.tab.clone();
         self.run(
-            "正在查询玩家",
+            tr("正在查询玩家"),
             move |s| {
                 let results = s.get(&format!("players?q={query}&limit=50"))?;
                 let items = list(&results["items"]);
@@ -247,7 +247,7 @@ impl Console {
 
     fn open_player(&mut self, uid: String, tab: Tab, w: &mut Window, cx: &mut Context<Self>) {
         self.run(
-            "正在读取玩家",
+            tr("正在读取玩家"),
             move |s| Players::load(s, &uid, tab),
             |app, selected, w, cx| app.players.select(selected, w, cx),
             w,
@@ -266,7 +266,7 @@ impl Console {
             return editor.render(&v.rogue_map, p, cx);
         }
         let items = list(&v.results["items"]);
-        let mut sidebar = card("玩家列表", p)
+        let mut sidebar = card(tr("玩家列表"), p)
             .when(!compact, |d| d.w(px(236.)))
             .child(
                 row()
@@ -305,7 +305,7 @@ impl Console {
                                         .truncate()
                                         .flex_1(),
                                 )
-                                .child(label(format!("分片 {}", item["shard"]), 13., p.muted)),
+                                .child(label(tr_format!("分片 {}", "Shard {}", item["shard"]), 13., p.muted)),
                             cx,
                             move |a, w, c| a.open_player(uid.clone(), Tab::default(), w, c),
                         )
@@ -314,11 +314,11 @@ impl Console {
             .child(
                 label(
                     if v.results.is_null() {
-                        "尚未读取玩家列表".into()
+                        tr("尚未读取玩家列表").into()
                     } else if items.is_empty() {
-                        "没有匹配的 UID".into()
+                        tr("没有匹配的 UID").into()
                     } else {
-                        format!("显示 {} / {} 名玩家", items.len(), v.results["total"])
+                        tr_format!("显示 {} / {} 名玩家", "Showing {} of {} players", items.len(), v.results["total"])
                     },
                     13.,
                     p.muted,
@@ -329,7 +329,7 @@ impl Console {
             sidebar = sidebar.child(col().px(px(12.)).pb(px(6.)).child(command(
                 "official-account-import",
                 "upload",
-                "官服账号导入",
+                tr("官服账号导入"),
                 true,
                 p,
                 cx,
@@ -341,9 +341,9 @@ impl Console {
                 "import",
                 "upload",
                 if v.importing {
-                    "取消导入"
+                    tr("取消导入")
                 } else {
-                    "从 JSON 导入存档"
+                    tr("从 JSON 导入存档")
                 },
                 false,
                 p,
@@ -354,12 +354,11 @@ impl Console {
         let mut main = col().gap(px(16.)).min_w_0().when(!compact, |d| d.flex_1());
         if !self.readonly() && v.importing {
             main = main.child(
-                card("导入存档", p)
-                    .child(row().p(px(12.)).child(label(
-                        "手机号密码登录：请到启动台 → 存档管理 → 官服账号导入。",
-                        13.,
-                        p.muted,
-                    )))
+                card(tr("导入存档"), p)
+                    .child(
+                        div().p(px(12.)).text_size(px(13.)).text_color(p.muted)
+                            .child(tr("手机号密码登录：请到启动台 → 存档管理 → 官服账号导入。")),
+                    )
                     .child(
                         row()
                             .gap(px(8.))
@@ -368,7 +367,7 @@ impl Console {
                             .child(command(
                                 "pick-save",
                                 "",
-                                "选取 JSON 并预览",
+                                tr("选取 JSON 并预览"),
                                 true,
                                 p,
                                 cx,
@@ -379,13 +378,13 @@ impl Console {
         }
         if v.uid().is_empty() {
             let hint = if self.jobs.busy() {
-                "正在读取玩家…"
+                tr("正在读取玩家…")
             } else if v.query.read(cx).value().trim().is_empty() {
-                "暂无玩家存档。可以导入已有存档，或在游戏中创建角色后刷新。"
+                tr("暂无玩家存档。可以导入已有存档，或在游戏中创建角色后刷新。")
             } else {
-                "按 UID 查询并选择玩家，查看存档、备份和邮件。"
+                tr("按 UID 查询并选择玩家，查看存档、备份和邮件。")
             };
-            main = main.child(card("玩家详情", p).child(empty(hint, p)));
+            main = main.child(card(tr("玩家详情"), p).child(empty(hint, p)));
         } else {
             let (index, body) = match &v.tab {
                 Tab::Partition(key) => (0, self.partitions(key, cx)),
@@ -398,13 +397,13 @@ impl Console {
                 .border_color(p.border.opacity(0.4))
                 .px(px(8.))
                 .children(
-                    ["存档分区", "存档备份", "玩家邮件"]
+                    [tr("存档分区"), tr("存档备份"), tr("玩家邮件")]
                         .into_iter()
                         .enumerate()
                         .map(|(i, name)| {
                             let active = i == index;
                             click(
-                                name,
+                                ("player-tab", i),
                                 row()
                                     .px(px(12.))
                                     .h(px(44.))
@@ -447,15 +446,15 @@ impl Console {
                                     .flex_1()
                                     .child(bold(format!("UID {}", v.uid()), 18., p.text).truncate())
                                     .child(label(
-                                        format!(
-                                            "分片 {}　状态版本 v{}",
+                                        tr_format!(
+                                            "分片 {}　状态版本 v{}", "Shard {}  State v{}",
                                             v.meta["shard"], v.meta["version"]
                                         ),
                                         13.,
                                         p.muted,
                                     )),
                             )
-                            .child(label("已加载", 14., p.good)),
+                            .child(label(tr("已加载"), 14., p.good)),
                     )
                     .child(tabs)
                     .child(body.p(px(16.))),
@@ -474,13 +473,13 @@ impl Console {
         let v = &self.players;
         let keys = list(&v.meta["partitions"]);
         let common = [
-            ("status", "基础状态"),
-            ("inventory", "背包"),
-            ("troop", "干员"),
-            ("building", "基建"),
-            ("dungeon", "关卡"),
-            ("rlv2", "集成战略"),
-            ("autochessPerm", "卫戍协议"),
+            ("status", tr("基础状态")),
+            ("inventory", tr("背包")),
+            ("troop", tr("干员")),
+            ("building", tr("基建")),
+            ("dungeon", tr("关卡")),
+            ("rlv2", tr("集成战略")),
+            ("autochessPerm", tr("卫戍协议")),
         ];
         let mut tags = row().flex_wrap().gap(px(6.));
         let mut other = Vec::new();
@@ -525,9 +524,9 @@ impl Console {
                 "more-partitions",
                 bold(
                     if v.show_more {
-                        "收起"
+                        tr("收起")
                     } else {
-                        "更多分区"
+                        tr("更多分区")
                     },
                     14.,
                     p.accent,
@@ -539,10 +538,10 @@ impl Console {
         }
         let mut body = col().gap(px(14.)).child(tags);
         match key {
-            "" => return body.child(empty("暂无分区", p)),
+            "" => return body.child(empty(tr("暂无分区"), p)),
             "autochessPerm" => return body.child(self.stronghold(cx)),
             "rlv2" if v.data.is_null() => {
-                return body.child(empty("该玩家还没有集成战略存档，进入玩法后可刷新查看。", p));
+                return body.child(empty(tr("该玩家还没有集成战略存档，进入玩法后可刷新查看。"), p));
             }
             _ => {}
         }
@@ -552,7 +551,7 @@ impl Console {
                     .gap(px(10.))
                     .child(
                         bold(
-                            if key == "rlv2" { "集成战略" } else { key }.to_owned(),
+                            if key == "rlv2" { tr("集成战略") } else { key }.to_owned(),
                             15.,
                             p.accent,
                         )
@@ -562,7 +561,7 @@ impl Console {
                     .child(command(
                         "edit-save",
                         "edit",
-                        "编辑存档",
+                        tr("编辑存档"),
                         true,
                         p,
                         cx,
@@ -585,8 +584,8 @@ impl Console {
                 .child(
                     row()
                         .justify_between()
-                        .child(bold(format!("博士等级　Lv. {level}"), 16., p.text))
-                        .child(label(format!("理智　{ap} / {max}"), 14., p.accent)),
+                        .child(bold(tr_format!("博士等级　Lv. {level}", "Doctor level  Lv. {level}"), 16., p.text))
+                        .child(label(tr_format!("理智　{ap} / {max}", "Sanity  {ap} / {max}"), 14., p.accent)),
                 )
                 .child(
                     div().rounded_full().bg(p.surface).h(px(6.)).child(
@@ -602,12 +601,12 @@ impl Console {
             body = body.child(
                 row()
                     .gap(px(8.))
-                    .child(label("快进秒数", 14., p.muted))
+                    .child(label(tr("快进秒数"), 14., p.muted))
                     .child(edit(&v.seconds))
                     .child(command(
                         "fast-forward",
                         "play",
-                        "预览快进",
+                        tr("预览快进"),
                         false,
                         p,
                         cx,
@@ -616,7 +615,7 @@ impl Console {
             );
         }
         if let Some(message) = v.data["error"].as_str() {
-            return body.child(empty(format!("{key} · {message}"), p));
+            return body.child(empty(format!("{key} · {}", tr(message)), p));
         }
         let text = v.data["textPreview"]
             .as_str()

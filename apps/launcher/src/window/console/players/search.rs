@@ -83,8 +83,8 @@ impl Pager {
     ) -> Div {
         let current = self.current;
         for (key, title, target) in [
-            (prev, "上一页", self.index.checked_sub(1)),
-            (next, "下一页", (self.index + 1 < self.pages).then_some(self.index + 1)),
+            (prev, tr("上一页"), self.index.checked_sub(1)),
+            (next, tr("下一页"), (self.index + 1 < self.pages).then_some(self.index + 1)),
         ] {
             if let Some(target) = target {
                 footer = footer.child(command(key, "", title, false, p, cx, move |app, _, _| {
@@ -99,6 +99,6 @@ impl Pager {
 
     pub(super) fn footer(self, text: String, p: Palette, cx: &Context<Console>) -> Div {
         let footer = row().gap(px(6.)).child(label(text, 13., p.muted).flex_1());
-        self.buttons(footer, ["上一页", "下一页"], p, cx)
+        self.buttons(footer, ["previous", "next"], p, cx)
     }
 }

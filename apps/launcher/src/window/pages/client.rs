@@ -7,12 +7,12 @@ impl Desktop {
         let found = info.found;
         let head = if found {
             summary(
-                "已检测到客户端",
+                tr("已检测到客户端"),
                 rgb(0x8cefc7).into(),
-                format!("Windows  {}", info.version.as_deref().unwrap_or("版本未知")),
-                format!(
-                    "资源版本    {}",
-                    info.resource_version.as_deref().unwrap_or("未检测到")
+                format!("Windows  {}", info.version.as_deref().unwrap_or(tr("版本未知"))),
+                tr_format!(
+                    "资源版本    {}", "Resources    {}",
+                    info.resource_version.as_deref().unwrap_or(tr("未检测到"))
                 ),
                 compact,
             )
@@ -21,13 +21,14 @@ impl Desktop {
                 "Windows",
                 white(),
                 if info.pending() {
-                    "检测中…"
+                    tr("检测中…")
                 } else {
-                    "未选择客户端"
+                    tr("未选择客户端")
                 },
                 info.message
                     .as_deref()
-                    .unwrap_or("正在查找游戏目录…")
+                    .map(tr)
+                    .unwrap_or(tr("正在查找游戏目录…"))
                     .to_owned(),
                 compact,
             )
@@ -35,7 +36,7 @@ impl Desktop {
         let path = if found {
             info.path.as_str()
         } else {
-            "尚未指定目录"
+            tr("尚未指定目录")
         }
         .to_owned();
         let files = info.bridge_files();
@@ -45,20 +46,20 @@ impl Desktop {
             .configured_plugins
             .as_ref()
             .map(|v| {
-                format!(
-                    "已启用  {}  个插件",
+                tr_format!(
+                    "已启用  {}  个插件", "Enabled plugins: {}",
                     v.iter().filter(|v| v.enabled() == Some(true)).count()
                 )
             })
-            .unwrap_or_else(|| "未读取插件配置".into());
+            .unwrap_or_else(|| tr("未读取插件配置").into());
         if info.plugin_tool_issue.is_some() {
-            plugins.push_str(" · 仅查看配置");
+            plugins.push_str(tr(" · 仅查看配置"));
         }
         let buttons = row()
             .gap(px(10.))
             .child(click(
                 "choose",
-                secondary("", "更改目录", p),
+                secondary("", tr("更改目录"), p),
                 cx,
                 |a, w, c| a.pick(Pick::Client, w, c),
             ))
@@ -83,14 +84,15 @@ impl Desktop {
                     .child(
                         row()
                             .gap(px(16.))
-                            .child(bold("客户端桥", 20., p.text))
-                            .when(info.installed(), |d| d.child(status("已安装", p.good))),
+                            .child(bold(tr("客户端桥"), 20., p.text))
+                            .when(info.installed(), |d| d.child(status(tr("已安装"), p.good))),
                     )
                     .child(
                         label(
                             info.bridge_compatibility
                                 .as_deref()
-                                .unwrap_or("请先选择游戏安装目录")
+                                .map(tr)
+                                .unwrap_or(tr("请先选择游戏安装目录"))
                                 .to_owned(),
                             15.,
                             p.muted,
@@ -105,11 +107,11 @@ impl Desktop {
                     secondary(
                         "",
                         if install {
-                            "安装桥"
+                            tr("安装桥")
                         } else if update {
-                            "更新桥"
+                            tr("更新桥")
                         } else {
-                            "检查更新"
+                            tr("检查更新")
                         },
                         p,
                     ),
@@ -133,12 +135,12 @@ impl Desktop {
             .flex_shrink_0()
             .child(heading(Page::Client.title(), p).child(click(
                 "inspect",
-                primary("refresh", "重新检测", p),
+                primary("refresh", tr("重新检测"), p),
                 cx,
                 Self::refresh,
             )))
             .child(banner(&self.art.client, 190., compact).child(head))
-            .child(section("安装位置", p))
+            .child(section(tr("安装位置"), p))
             .child(
                 panel(p).child(
                     row()
@@ -150,7 +152,7 @@ impl Desktop {
                         .child(buttons),
                 ),
             )
-            .child(section("客户端组件", p))
+            .child(section(tr("客户端组件"), p))
             .child(
                 panel(p).child(bridge_row).child(click(
                     "plugins",
@@ -166,7 +168,7 @@ impl Desktop {
                                 .flex_1()
                                 .min_w_0()
                                 .gap(px(5.))
-                                .child(bold("插件管理", 20., p.text))
+                                .child(bold(tr("插件管理"), 20., p.text))
                                 .child(label(plugins, 15., p.muted).truncate()),
                         )
                         .child(icon("right", 23., p.text)),

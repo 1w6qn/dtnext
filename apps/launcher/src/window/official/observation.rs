@@ -146,7 +146,7 @@ impl Desktop {
             let exported = export.as_ref().map(|e| {
                 let mut e = e
                     .lock()
-                    .map_err(|_| anyhow::anyhow!("自动导出状态不可用"))?;
+                    .map_err(|_| anyhow::anyhow!(tr("自动导出状态不可用")))?;
                 let rows: Vec<_> = page
                     .rows
                     .iter()
@@ -212,7 +212,7 @@ impl Desktop {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("选择 JSON/JSONL 日志".into()),
+            prompt: Some(tr("选择 JSON/JSONL 日志").into()),
         });
         cx.spawn_in(w, async move |this, cx| {
             let Ok(Ok(Some(paths))) = request.await else {
@@ -223,14 +223,14 @@ impl Desktop {
             };
             let _ = this.update_in(cx, |app, w, cx| {
                 app.run(
-                    "导入日志",
+                    tr("导入日志"),
                     move |_| obs::import(&path),
                     |app, records, _, _| {
                         let count = records.len();
                         for r in records {
                             app.observation.records.add(r);
                         }
-                        app.observation.message = format!("已导入 {count} 条记录");
+                        app.observation.message = tr_format!("已导入 {count} 条记录", "Records imported: {count}");
                     },
                     w,
                     cx,
@@ -247,10 +247,10 @@ impl Desktop {
             return;
         }
         self.run(
-            "导出日志",
+            tr("导出日志"),
             move |repo| obs::manual(repo, &records),
             |app, path, _, _| {
-                app.observation.message = format!("已导出：{}", path_text(&path));
+                app.observation.message = tr_format!("已导出：{}", "Exported to {}", path_text(&path));
             },
             w,
             cx,
@@ -273,7 +273,7 @@ impl Desktop {
             return;
         };
         self.run(
-            "开启自动导出",
+            tr("开启自动导出"),
             obs::Export::new,
             move |app, export, _, _| {
                 if app
@@ -284,7 +284,7 @@ impl Desktop {
                     && app.observation.export.is_none()
                     && !app.observation.stop
                 {
-                    app.observation.message = format!("自动导出：{}", path_text(export.path()));
+                    app.observation.message = tr_format!("自动导出：{}", "Auto-export: {}", path_text(export.path()));
                     app.observation.export = Some(Arc::new(Mutex::new(export)));
                 }
             },

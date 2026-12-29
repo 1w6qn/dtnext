@@ -3,10 +3,10 @@ use super::*;
 impl Desktop {
     fn import_channel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.run(
-            "正在导入客户端公开动态及公共贴图…",
+            tr("正在导入客户端公开动态及公共贴图…"),
             crate::service::import_channel,
             |app, count, _, c| {
-                app.notice(format!("已导入 {count} 条公开动态"), false, c);
+                app.notice(tr_format!("已导入 {count} 条公开动态", "Public posts imported: {count}"), false, c);
             },
             w,
             cx,
@@ -21,15 +21,15 @@ impl Desktop {
             let id = r.id.clone();
             hero = hero
                 .child(summary(
-                    "当前资源",
+                    tr("当前资源"),
                     rgb(0x87f1c4).into(),
                     resource_date(&r.version),
-                    format!("客户端 {}", r.client),
+                    tr_format!("客户端 {}", "Client {}", r.client),
                     compact,
                 ))
                 .child(click(
                     "verify",
-                    button("shield", "校验资源", rgb(0x171429).into(), white())
+                    button("shield", tr("校验资源"), rgb(0x171429).into(), white())
                         .absolute()
                         .right(px(15.))
                         .bottom(px(15.)),
@@ -38,10 +38,10 @@ impl Desktop {
                 ));
         } else {
             hero = hero.child(summary(
-                "当前资源",
+                tr("当前资源"),
                 white(),
-                "尚未选择资源",
-                "从本机客户端获取，或导入已有的资源包",
+                tr("尚未选择资源"),
+                tr("从本机客户端获取，或导入已有的资源包"),
                 compact,
             ));
         }
@@ -77,17 +77,17 @@ impl Desktop {
                         .flex_1()
                         .gap(px(5.))
                         .child(bold(resource_date(&r.version), 21., p.text).truncate())
-                        .child(label(format!("客户端 {}", r.client), 16., p.muted)),
+                        .child(label(tr_format!("客户端 {}", "Client {}", r.client), 16., p.muted)),
                 );
             let id = r.id.clone();
             if mismatch {
-                item = item.child(label("客户端版本不符", 15., p.warning));
+                item = item.child(label(tr("客户端版本不符"), 15., p.warning));
             } else if selected {
-                item = item.child(ghost("check", "已选择", p.good));
+                item = item.child(ghost("check", tr("已选择"), p.good));
             } else {
                 item = item.child(click(
                     ("select-version", i),
-                    secondary("", "切换版本", p),
+                    secondary("", tr("切换版本"), p),
                     cx,
                     move |a, w, c| {
                         let id = id.clone();
@@ -107,9 +107,9 @@ impl Desktop {
         if count == 0 {
             list = list.child(hint(
                 if self.history {
-                    "暂无其他本地版本"
+                    tr("暂无其他本地版本")
                 } else {
-                    "本地资源库为空。点击「获取资源包」即可从游戏安装目录生成。"
+                    tr("本地资源库为空。点击「获取资源包」即可从游戏安装目录生成。")
                 },
                 p,
             ));
@@ -122,13 +122,13 @@ impl Desktop {
                         .gap(px(10.))
                         .child(click(
                             "import",
-                            secondary("folder", "导入目录", p),
+                            secondary("folder", tr("导入目录"), p),
                             cx,
                             |a, w, c| a.pick(Pick::Resources, w, c),
                         ))
                         .child(click(
                             "acquire",
-                            primary("download", "获取资源包", p),
+                            primary("download", tr("获取资源包"), p),
                             cx,
                             |a, w, c| a.inspect_client(Inspection::Resources, w, c),
                         )),
@@ -145,7 +145,7 @@ impl Desktop {
                 )
                 .child(click(
                     "channel-import",
-                    ghost("download", "导入动态及公开图片", p.text),
+                    ghost("download", tr("导入动态及公开图片"), p.text),
                     cx,
                     Self::import_channel,
                 ))
@@ -154,9 +154,9 @@ impl Desktop {
                     ghost(
                         "folder",
                         if compact {
-                            "资源目录"
+                            tr("资源目录")
                         } else {
-                            "打开资源目录"
+                            tr("打开资源目录")
                         },
                         p.text,
                     ),
@@ -166,7 +166,7 @@ impl Desktop {
                         if dir.is_dir() {
                             c.open_with_system(Path::new(&path_text(dir)));
                         } else {
-                            a.notice("首次获取或导入资源后会自动创建资源目录", false, c);
+                            a.notice(tr("首次获取或导入资源后会自动创建资源目录"), false, c);
                         }
                     },
                 )),
@@ -177,13 +177,13 @@ impl Desktop {
     pub(in super::super) fn verify(&mut self, id: String, w: &mut Window, c: &mut Context<Self>) {
         let dialog = self.dialog.revision;
         self.run(
-            "正在校验资源文件…",
+            tr("正在校验资源文件…"),
             move |repo| library::verify(repo, &id),
             move |a, _, _, c| {
                 if a.dialog.revision == dialog {
                     a.dialog.close();
                 }
-                a.notice("资源校验通过", false, c);
+                a.notice(tr("资源校验通过"), false, c);
             },
             w,
             c,

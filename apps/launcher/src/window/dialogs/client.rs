@@ -12,18 +12,18 @@ impl Desktop {
         .into_iter()
         .flatten()
         {
-            body = body.child(text.clone());
+            body = body.child(tr(text).to_owned());
         }
         body = body.child(match self.client.bridge_files() {
-            BridgeFiles::Missing => "未找到用于比对的本地 DLL，无法检查更新。",
-            BridgeFiles::MissingProxy => "安装文件缺少代理加载器。",
-            BridgeFiles::Installable => "本地安装文件已就绪。",
-            BridgeFiles::Unverified => "请先核对现有安装，再检查更新。",
-            BridgeFiles::UpdateAvailable => "本地构建与已安装的 DLL 不同，尚未替换。",
-            BridgeFiles::Current => "已安装的 DLL 与本地构建一致。",
+            BridgeFiles::Missing => tr("未找到用于比对的本地 DLL，无法检查更新。"),
+            BridgeFiles::MissingProxy => tr("安装文件缺少代理加载器。"),
+            BridgeFiles::Installable => tr("本地安装文件已就绪。"),
+            BridgeFiles::Unverified => tr("请先核对现有安装，再检查更新。"),
+            BridgeFiles::UpdateAvailable => tr("本地构建与已安装的 DLL 不同，尚未替换。"),
+            BridgeFiles::Current => tr("已安装的 DLL 与本地构建一致。"),
         });
         if self.client.plugin_tool_issue.is_none() {
-            body = body.child("插件配置工具可用。");
+            body = body.child(tr("插件配置工具可用。"));
         }
 
         body
@@ -35,9 +35,9 @@ impl Desktop {
         if let Some(items) = &self.client.configured_plugins {
             for item in items {
                 let state = match item.enabled() {
-                    Some(true) => "已启用",
-                    Some(false) => "已停用",
-                    None => "使用默认值",
+                    Some(true) => tr("已启用"),
+                    Some(false) => tr("已停用"),
+                    None => tr("使用默认值"),
                 };
                 body = body.child(
                     row()
@@ -49,7 +49,7 @@ impl Desktop {
                 );
             }
         } else if let Some(error) = self.client.plugin_message.as_deref() {
-            body = body.child(error.to_owned());
+            body = body.child(tr(error).to_owned());
         }
 
         body
@@ -73,9 +73,9 @@ impl Desktop {
                 ))
             } else {
                 let state = if on {
-                    "已启用 · 只读"
+                    tr("已启用 · 只读")
                 } else {
-                    "已停用 · 只读"
+                    tr("已停用 · 只读")
                 };
                 body.child(item.child(label(state, 14., p.muted)))
             };
@@ -90,7 +90,7 @@ impl Desktop {
     ) -> Div {
         let p = self.theme.palette();
         if let Some(message) = &self.client.plugin_tool_issue {
-            content = content.child(div().text_color(p.warning).child(message.to_owned()));
+            content = content.child(div().text_color(p.warning).child(tr(message).to_owned()));
         }
         if self.client.plugin_tool_issue.is_some()
             || matches!(
@@ -102,11 +102,11 @@ impl Desktop {
                 content = content.child(
                     div()
                         .text_color(p.muted)
-                        .child("构建只生成本地工具和安装文件，不会改动游戏目录。"),
+                        .child(tr("构建只生成本地工具和安装文件，不会改动游戏目录。")),
                 );
-                *submit = Some("构建本地组件");
+                *submit = Some(tr("构建本地组件"));
             } else {
-                content = content.child("请从完整桌面包中恢复缺少的组件。");
+                content = content.child(tr("请从完整桌面包中恢复缺少的组件。"));
             }
         }
 

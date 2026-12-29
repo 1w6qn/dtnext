@@ -8,13 +8,13 @@ mod route;
 
 pub(super) fn theme_name(id: &str) -> &str {
     match id {
-        "rogue_1" => "傀影与猩红孤钻",
-        "rogue_2" => "水月与深蓝之树",
-        "rogue_3" => "探索者的银凇止境",
-        "rogue_4" => "萨卡兹的无终奇语",
-        "rogue_5" => "岁的界园志异",
-        "rogue_6" => "沉沦者的黑流树海",
-        _ => "未知主题",
+        "rogue_1" => tr("傀影与猩红孤钻"),
+        "rogue_2" => tr("水月与深蓝之树"),
+        "rogue_3" => tr("探索者的银凇止境"),
+        "rogue_4" => tr("萨卡兹的无终奇语"),
+        "rogue_5" => tr("岁的界园志异"),
+        "rogue_6" => tr("沉沦者的黑流树海"),
+        _ => tr("未知主题"),
     }
 }
 
@@ -55,7 +55,7 @@ pub(super) fn route_summary(uid: &str, before: &Value, after: &Value) -> String 
                 (from.pointer(path).and_then(Value::as_i64), to.pointer(path).and_then(Value::as_i64))
                 && a != b
             {
-                lines.push(format!("{label}  {a} → {b}"));
+                lines.push(format!("{}  {a} → {b}", tr(label)));
             }
         }
     }
@@ -64,18 +64,18 @@ pub(super) fn route_summary(uid: &str, before: &Value, after: &Value) -> String 
     compare(&mut lines, &old["module"], &new["module"], MODULE);
     compare(&mut lines, &old["module"], &new["module"], &[("/chaos/level", "坍缩等级")]);
     if old["module"]["chaos"]["chaosList"] != new["module"]["chaos"]["chaosList"] {
-        lines.push("坍缩范式将随等级调整。".into());
+        lines.push(tr("坍缩范式将随等级调整。").into());
     }
     for (id, data) in before["outer"].as_object().into_iter().flatten() {
         let next = &after["outer"][id];
         if data == next {
             continue;
         }
-        lines.push(format!("同时保存「{}」的局外修改", theme_name(id)));
+        lines.push(tr_format!("同时保存「{}」的局外修改", "Also save progress changes for “{}”", theme_name(id)));
         compare(&mut lines, data, next, GROWTH);
         compare(&mut lines, data, next, &[("/bank/record", "历史最高余额")]);
         if data["collect"] != next["collect"] {
-            lines.push("图鉴状态将一并更新。".into());
+            lines.push(tr("图鉴状态将一并更新。").into());
         }
     }
     lines.join("\n")
@@ -112,14 +112,14 @@ impl Number {
             .value()
             .trim()
             .parse::<i64>()
-            .with_context(|| format!("{}应填写整数", self.title))?;
+            .with_context(|| tr_format!("{}应填写整数", "{} must be an integer", tr(self.title)))?;
         if value == self.initial {
             return Ok(());
         }
-        ensure!(value >= 0, "{}不能为负数", self.title);
-        *data.pointer_mut(self.path).context("缺少集成战略存档字段")? = json!(value);
+        ensure!(value >= 0, tr_format!("{}不能为负数", "{} cannot be negative", tr(self.title)));
+        *data.pointer_mut(self.path).context(tr("缺少集成战略存档字段"))? = json!(value);
         if self.path == "/bank/current" {
-            let record = data["bank"]["record"].as_i64().context("缺少历史最高投资余额")?;
+            let record = data["bank"]["record"].as_i64().context(tr("缺少历史最高投资余额"))?;
             data["bank"]["record"] = json!(record.max(value));
         }
         Ok(())
@@ -128,7 +128,7 @@ impl Number {
 
 fn grid(numbers: &[Number], p: Palette) -> Div {
     row().flex_wrap().gap(px(10.)).children(numbers.iter().map(|number| {
-        col().gap(px(4.)).w(px(136.)).child(label(number.title, 13., p.muted)).child(Input::new(&number.input))
+        col().gap(px(4.)).w(px(136.)).child(label(tr(number.title), 13., p.muted)).child(Input::new(&number.input))
     }))
 }
 
@@ -266,24 +266,24 @@ impl Rogue {
         let active = string(&current["game"]["theme"]);
         let mut body = col().gap(px(10.));
         if active.is_empty() {
-            body = body.child(label("当前没有进行中的探索", 14., p.muted));
+            body = body.child(label(tr("当前没有进行中的探索"), 14., p.muted));
         } else {
-            let status = if current["record"]["brief"].is_object() { "待结算" } else { "当前探索" };
+            let status = if current["record"]["brief"].is_object() { tr("待结算") } else { tr("当前探索") };
             body =
                 body.child(bold(format!("{status}  ·  {}", theme_name(active)), 15., p.accent)).child(summary(
                     current,
                     &[
-                        ("/game/modeGrade", "难度"),
-                        ("/player/property/level", "指挥等级"),
-                        ("/player/property/maxLevel", "等级上限"),
-                        ("/player/property/exp", "指挥经验"),
-                        ("/player/property/population/cost", "已用希望"),
+                        ("/game/modeGrade", tr("难度")),
+                        ("/player/property/level", tr("指挥等级")),
+                        ("/player/property/maxLevel", tr("等级上限")),
+                        ("/player/property/exp", tr("指挥经验")),
+                        ("/player/property/population/cost", tr("已用希望")),
                     ],
                     p,
                 ));
         }
         if self.catalog["battle"] == true {
-            body = body.child(label("战斗中，请结束战斗后刷新再编辑本局。", 14., p.muted));
+            body = body.child(label(tr("战斗中，请结束战斗后刷新再编辑本局。"), 14., p.muted));
         }
         if !self.run.is_empty() {
             use self::Section::*;
@@ -295,7 +295,7 @@ impl Rogue {
                 (Route, "地图与难度"),
                 (Outer, "局外养成"),
             ] {
-                nav = nav.child(command(title, "", title, self.section == section, p, cx, move |app, _, _| {
+                nav = nav.child(command(title, "", tr(title), self.section == section, p, cx, move |app, _, _| {
                     if let Some(form) = Self::current(app) {
                         form.section = section;
                     }
@@ -308,7 +308,7 @@ impl Rogue {
                         body = body.child(map.render(current, &self.catalog, p, cx).0);
                     }
                     return body.child(label(
-                        "缺少本局目录，请确认内容包已加载并重启新版服务端。",
+                        tr("缺少本局目录，请确认内容包已加载并重启新版服务端。"),
                         14.,
                         p.muted,
                     ));
@@ -317,7 +317,7 @@ impl Rogue {
                     div()
                         .text_size(px(13.))
                         .text_color(p.muted)
-                        .child("点击操作可预览结果，其他页未保存的数值和图鉴修改将一并提交。"),
+                        .child(tr("点击操作可预览结果，其他页未保存的数值和图鉴修改将一并提交。")),
                 );
             }
             match self.section {
@@ -333,11 +333,11 @@ impl Rogue {
                 Resources => {
                     body = body.child(grid(&self.run, p)).child(
                         div().text_size(px(13.)).text_color(p.muted).child(
-                            "经验足够时自动升级。等级变动会调整生命、希望和编队上限，手动修改的字段优先。",
+                            tr("经验足够时自动升级。等级变动会调整生命、希望和编队上限，手动修改的字段优先。"),
                         ),
                     );
                     if !self.module.is_empty() {
-                        body = body.child(bold("主题资源", 15., p.accent)).child(grid(&self.module, p));
+                        body = body.child(bold(tr("主题资源"), 15., p.accent)).child(grid(&self.module, p));
                     }
                     return body;
                 }
@@ -345,7 +345,7 @@ impl Rogue {
             }
         }
         let Some((theme, numbers)) = self.themes.get(self.selected) else {
-            return body.child(label("尚无局外养成记录", 14., p.muted));
+            return body.child(label(tr("尚无局外养成记录"), 14., p.muted));
         };
         let outer = &value["outer"][theme];
         let mut tabs = row().flex_wrap().gap(px(6.));
@@ -373,14 +373,14 @@ impl Rogue {
             ));
         }
         body.child(div().h(px(1.)).bg(p.border.opacity(0.24)))
-            .child(bold("局外养成", 15., p.accent))
+            .child(bold(tr("局外养成"), 15., p.accent))
             .child(tabs)
             .child(summary(
                 outer,
                 &[
-                    ("/buff/pointCost", "已用成长点"),
-                    ("/bank/record", "历史最高余额"),
-                    ("/bank/totalPut", "累计投资"),
+                    ("/buff/pointCost", tr("已用成长点")),
+                    ("/bank/record", tr("历史最高余额")),
+                    ("/bank/totalPut", tr("累计投资")),
                 ],
                 p,
             ))
@@ -389,7 +389,7 @@ impl Rogue {
                 div()
                     .text_size(px(13.))
                     .text_color(p.muted)
-                    .child("投资余额超过历史最高值时会更新纪录。切换主题保留草稿。"),
+                    .child(tr("投资余额超过历史最高值时会更新纪录。切换主题保留草稿。")),
             )
             .child(self.archive(theme, outer, p, cx))
     }
@@ -398,7 +398,7 @@ impl Rogue {
         use Collection::*;
         let mut tabs = row().gap(px(6.)).flex_wrap();
         for (kind, title) in [(Grade, "常规难度"), (Band, "分队"), (Relic, "藏品")] {
-            tabs = tabs.child(command(title, "", title, self.collection == kind, p, cx, move |app, w, c| {
+            tabs = tabs.child(command(title, "", tr(title), self.collection == kind, p, cx, move |app, w, c| {
                 if let Some(form) = Self::current(app) {
                     form.collection = kind;
                     form.query.clear(w, c);
@@ -422,11 +422,11 @@ impl Rogue {
             .gap(px(6.))
             .child(tabs.child(div().min_w(px(160.)).flex_1().child(Input::new(&self.query.input))))
             .child(div().text_size(px(13.)).text_color(p.muted).child(
-                "仅修改已有图鉴状态，通关记录与奖励保持不变。重新进入玩法时，已达成的解锁条件可能再次生效。",
+                tr("仅修改已有图鉴状态，通关记录与奖励保持不变。重新进入玩法时，已达成的解锁条件可能再次生效。"),
             ));
         if items.is_empty() {
             return body.child(label(
-                if term.is_empty() { "存档中没有此类记录" } else { "没有匹配的记录" },
+                if term.is_empty() { tr("存档中没有此类记录") } else { tr("没有匹配的记录") },
                 13.,
                 p.muted,
             ));
@@ -434,15 +434,15 @@ impl Rogue {
         let choices = self.collection.choices();
         let (page, items) = self.query.page(items);
         for (i, (id, state)) in items {
-            let title = if self.collection == Grade { format!("难度 {id}") } else { id.clone() };
+            let title = if self.collection == Grade { tr_format!("难度 {id}", "Difficulty {id}") } else { id.clone() };
             let mut line = row().gap(px(6.)).child(label(title, 14., p.text).truncate().flex_1());
             if !choices.iter().any(|&(s, _)| s == state) {
-                line = line.child(label(format!("状态 {state}"), 13., p.muted));
+                line = line.child(label(tr_format!("状态 {state}", "Status {state}"), 13., p.muted));
             }
             for &(n, name) in choices {
                 let theme = theme.to_owned();
                 let id = id.clone();
-                line = line.child(command((name, i), "", name, state == n, p, cx, move |app, _, _| {
+                line = line.child(command((name, i), "", tr(name), state == n, p, cx, move |app, _, _| {
                     if let Some(editor) = app.players.editor.as_mut()
                         && let Some(entries) = editor.value["outer"][&theme].pointer_mut(path)
                     {
@@ -452,7 +452,7 @@ impl Rogue {
             }
             body = body.child(line);
         }
-        let count = format!("第 {} / {} 页", page.index + 1, page.pages);
+        let count = tr_format!("第 {} / {} 页", "Page {} / {}", page.index + 1, page.pages);
         body.child(page.footer(count, p, cx))
     }
 }

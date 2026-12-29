@@ -17,6 +17,7 @@ anyhow.workspace = true
 rand.workspace = true
 tracing.workspace = true
 dtnext-config.workspace = true
+dtnext-i18n.workspace = true
 dtnext-ops.workspace = true
 dtnext-plugins.workspace = true
 dtnext-match.workspace = true

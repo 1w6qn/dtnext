@@ -1,9 +1,21 @@
+macro_rules! tr_format {
+    ($zh:literal, $en:literal $($args:tt)*) => {
+        if $crate::window::i18n::is_english() {
+            format!($en $($args)*)
+        } else {
+            format!($zh $($args)*)
+        }
+    };
+}
+
 mod appearance;
 mod art;
 mod client;
 mod console;
 mod controls;
+mod diagnostics;
 mod dialogs;
+mod i18n;
 mod jobs;
 mod logs;
 #[cfg(windows)]
@@ -13,6 +25,7 @@ mod pages;
 mod tasks;
 
 use anyhow::{Context as _, Result, ensure};
+use dtnext_i18n::Locale;
 use gpui::{prelude::*, *};
 use gpui_component::{
     Root, TitleBar,
@@ -36,6 +49,7 @@ use appearance::{Appearance, CustomColors, Palette};
 use client::{BridgeFiles, Client, Inspection, Plugins};
 use controls::*;
 use dialogs::{Dialog, DialogSlot};
+pub(crate) use i18n::tr;
 use jobs::{Jobs, TaskWindow};
 
 fn resource_date(version: &str) -> String {
@@ -60,7 +74,7 @@ fn resource_date(version: &str) -> String {
             return date.format("%Y-%m-%d %H:%M:%S").to_string();
         }
     }
-    "资源时间未知".to_owned()
+    tr("资源时间未知").to_owned()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,14 +105,14 @@ impl Page {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Home => "启动台",
-            Self::Resources => "资源版本",
-            Self::Saves => "存档管理",
-            Self::Client => "客户端",
-            Self::Server => "服务端",
-            Self::Logs => "运行日志",
-            Self::OfficialObservation => "官服抓包",
-            Self::Settings => "设置",
+            Self::Home => tr("启动台"),
+            Self::Resources => tr("资源版本"),
+            Self::Saves => tr("存档管理"),
+            Self::Client => tr("客户端"),
+            Self::Server => tr("服务端"),
+            Self::Logs => tr("运行日志"),
+            Self::OfficialObservation => tr("官服抓包"),
+            Self::Settings => tr("设置"),
         }
     }
 }
@@ -106,10 +120,15 @@ impl Page {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Preferences {
+    locale: Locale,
     start: Page,
     minimize: bool,
     custom: CustomColors,
 }
+
+struct LocaleChanged;
+
+impl EventEmitter<LocaleChanged> for Desktop {}
 
 enum BackupView {
     Slots,
@@ -170,7 +189,7 @@ impl Desktop {
             dialog: DialogSlot::default(),
             jobs: Jobs::default(),
         };
-        desktop.record("启动器", "启动器已就绪".into(), false);
+        desktop.record("启动器", tr("启动器已就绪").into(), false);
         desktop.refresh(window, cx);
         if desktop.page == Page::OfficialObservation {
             desktop.observation_check(cx);
@@ -381,6 +400,7 @@ pub(crate) fn open(repo: PathBuf) -> Result<()> {
         .with_assets(art::Assets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
+            i18n::apply(prefs.locale);
             theme.apply(cx);
             let preferred = size(px(1096.), px(736.));
             let initial = cx.primary_display().map_or(preferred, |display| {

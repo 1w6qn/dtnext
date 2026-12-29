@@ -18,6 +18,7 @@ pub(crate) struct Credentials {
 
 #[cfg(windows)]
 pub(crate) fn prompt(window: &gpui::Window) -> Result<Option<Credentials>> {
+    use crate::window::tr;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::{Foundation::ERROR_CANCELLED, Security::Credentials::*};
     let handle = HasWindowHandle::window_handle(window)
@@ -26,10 +27,10 @@ pub(crate) fn prompt(window: &gpui::Window) -> Result<Option<Credentials>> {
         bail!("无法打开 Windows 安全凭据窗口");
     };
     let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
-    let caption = wide("DoctorateNext · 官服只读导入");
-    let message = wide(
+    let caption = wide(tr("DoctorateNext · 官服只读导入"));
+    let message = wide(tr(
         "请输入您自己的鹰角官服手机号和密码。仅向官方 HTTPS 服务登录并读取一次存档，不保存凭据、不执行游戏操作。登录可能影响其他设备的当前会话。",
-    );
+    ));
     // A fresh generic credential target for every prompt prevents loading a saved
     // credential or writing one into Credential Manager.
     let target = wide(&format!(

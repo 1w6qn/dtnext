@@ -30,12 +30,12 @@ impl Section {
                 let mut title = format!("#{id}　{}", string(&row["charId"]));
                 let current = string(&row["currentTmpl"]);
                 if !current.is_empty() && current != string(&row["charId"]) {
-                    title.push_str(&format!("　当前职业 {current}"));
+                    title.push_str(&tr_format!("　当前职业 {current}", "  Current class {current}"));
                 }
                 title
             }
             Self::Inventory if value.get(id).is_none() => {
-                format!("新增物品 {id}（填写数量后生效）")
+                tr_format!("新增物品 {id}（填写数量后生效）", "Add item {id} (enter a quantity to apply)")
             }
             _ => id.to_owned(),
         }
@@ -100,7 +100,7 @@ impl Fields {
             controls = controls.child(command(
                 "add-item",
                 "",
-                "新增此 ID",
+                tr("新增此 ID"),
                 false,
                 p,
                 cx,
@@ -109,31 +109,32 @@ impl Fields {
         }
         let (page, entries) = query.page(matches);
         let count = if page.pages > 1 {
-            format!("共 {} 项　{}/{} 页", page.total, page.index + 1, page.pages)
+            tr_format!("共 {} 项　{}/{} 页", "{} items  {}/{} pages", page.total, page.index + 1, page.pages)
         } else {
-            format!("共 {} 项", page.total)
+            tr_format!("共 {} 项", "{} items", page.total)
         };
         let footer = row()
             .gap(px(6.))
             .flex_wrap()
             .child(label(count, 13., p.muted))
-            .child(label("切换时保留修改", 13., p.muted).flex_1());
-        let footer = page.buttons(footer, ["上一页", "下一页"], p, cx);
+            .child(label(tr("切换时保留修改"), 13., p.muted).flex_1());
+        let footer = page.buttons(footer, ["previous", "next"], p, cx);
         let mut list = col().gap(px(4.)).child(controls);
         for (i, (id, entry)) in entries {
             let active = self.selected.as_ref() == Some(id);
             let detail = match self.section {
                 Section::Inventory => format!("× {entry}"),
                 Section::Troop => {
-                    format!("精英 {}　Lv. {}", entry["evolvePhase"], entry["level"])
+                    tr_format!("精英 {}　Lv. {}", "Elite {}  Lv. {}", entry["evolvePhase"], entry["level"])
                 }
                 Section::Dungeon => {
                     let state = entry["state"]
                         .as_u64()
                         .and_then(|s| STATES.get(s as usize))
                         .copied()
-                        .unwrap_or("未设置");
-                    format!("{state}　通关 {} 次", entry["completeTimes"])
+                        .map(tr)
+                        .unwrap_or(tr("未设置"));
+                    tr_format!("{state}　通关 {} 次", "{state}  Clears {}", entry["completeTimes"])
                 }
                 Section::Status => unreachable!(),
             };

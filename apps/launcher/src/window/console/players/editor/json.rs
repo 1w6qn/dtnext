@@ -8,10 +8,8 @@ pub(super) struct JsonEditor {
 
 impl JsonEditor {
     pub(super) fn new(path: &str, node: &Value, w: &mut Window, cx: &mut Context<Console>) -> Self {
-        let location = cx.new(|c| {
-            InputState::new(w, c)
-                .placeholder("留空编辑整个分区，或输入路径，如 /chars/1")
-                .default_value(path.to_owned())
+        let location = localized_input("留空编辑整个分区，或输入路径，如 /chars/1", w, cx, |input| {
+            input.default_value(path.to_owned())
         });
         let source = serde_json::to_string_pretty(node).expect("JSON value");
         let text = (source.len() <= 512 * 1024 || !(node.is_object() || node.is_array()))
@@ -36,8 +34,8 @@ impl JsonEditor {
         if let Some(text) = &self.text {
             let node = value
                 .pointer_mut(&self.path)
-                .context("原 JSON 路径已失效")?;
-            *node = serde_json::from_str(&text.read(cx).value()).context("JSON 格式错误")?;
+                .context(tr("原 JSON 路径已失效"))?;
+            *node = serde_json::from_str(&text.read(cx).value()).context(tr("JSON 格式错误"))?;
         }
         Ok(())
     }
@@ -46,12 +44,12 @@ impl JsonEditor {
         let mut layout = col().gap(px(12.)).min_w_0().child(
             row()
                 .gap(px(8.))
-                .child(bold("JSON 路径", 14., p.text))
+                .child(bold(tr("JSON 路径"), 14., p.text))
                 .child(edit(&self.location))
                 .child(command(
                     "open-path",
                     "",
-                    "定位",
+                    tr("定位"),
                     false,
                     p,
                     cx,
@@ -61,7 +59,7 @@ impl JsonEditor {
                     d.child(command(
                         "root-path",
                         "",
-                        "根目录",
+                        tr("根目录"),
                         false,
                         p,
                         cx,
@@ -70,7 +68,7 @@ impl JsonEditor {
                 }),
         );
         let title = if self.path.is_empty() {
-            "整个分区".to_owned()
+            tr("整个分区").to_owned()
         } else {
             self.path.clone()
         };
@@ -78,7 +76,7 @@ impl JsonEditor {
             row()
                 .gap(px(8.))
                 .child(label(title, 13., p.accent).flex_1().truncate())
-                .child(label("切换路径时保留修改", 13., p.muted)),
+                .child(label(tr("切换路径时保留修改"), 13., p.muted)),
         );
         if let Some(text) = &self.text {
             return layout.child(Input::new(text).h(px(362.)));
@@ -92,7 +90,7 @@ impl JsonEditor {
         layout
             .child(
                 div().text_size(px(14.)).text_color(p.muted).child(
-                    "此处数据量较大。可选择前 24 个子项中的一个，或输入完整路径定位其他字段。",
+                    tr("此处数据量较大。可选择前 24 个子项中的一个，或输入完整路径定位其他字段。"),
                 ),
             )
             .child(
@@ -118,7 +116,7 @@ impl JsonEditor {
             .child(command(
                 "load-all",
                 "edit",
-                "加载全部 JSON",
+                tr("加载全部 JSON"),
                 false,
                 p,
                 cx,
@@ -150,7 +148,7 @@ impl Console {
             Err(err) => return self.notice(format!("{err:#}"), true, cx),
         };
         let Some(node) = value.pointer(&path) else {
-            return self.notice("找不到该路径。请从分区根目录开始，例如 /chars/1", true, cx);
+            return self.notice(tr("找不到该路径。请从分区根目录开始，例如 /chars/1"), true, cx);
         };
         editor.json = Some(JsonEditor::new(&path, node, w, cx));
         editor.value = value;

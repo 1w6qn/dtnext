@@ -18,7 +18,7 @@ impl Desktop {
                         col()
                             .min_w_0()
                             .gap(px(4.))
-                            .child(bold(title, 16., p.text))
+                            .child(bold(tr(title), 16., p.text))
                             .child(label(path, 14., p.muted).truncate()),
                     )
                     .child(icon("folder", 21., p.accent)),
@@ -31,7 +31,7 @@ impl Desktop {
             if info.found {
                 info.path.clone()
             } else {
-                "选择本机国服 PC 客户端".to_owned()
+                tr("选择本机国服 PC 客户端").to_owned()
             },
             Pick::Client,
         ));
@@ -48,24 +48,24 @@ impl Desktop {
                     "客户端表结构",
                     schemas
                         .map(path_text)
-                        .unwrap_or_else(|| "选择包含 gacha_table.json 的目录".into()),
+                        .unwrap_or_else(|| tr("选择包含 gacha_table.json 的目录").into()),
                     Pick::Schemas,
                 ));
             if schemas.is_some() {
                 body = body
-                    .child("从本机游戏文件离线生成资源包，校验通过后自动选用。游戏目录保持不变。");
-                submit = Some("获取并使用");
+                    .child(tr("从本机游戏文件离线生成资源包，校验通过后自动选用。游戏目录保持不变。"));
+                submit = Some(tr("获取并使用"));
             } else {
                 body = body.child(
-                    "首次获取需要与客户端版本匹配的表结构。也可以将表结构放入 data/schemas。",
+                    tr("首次获取需要与客户端版本匹配的表结构。也可以将表结构放入 data/schemas。"),
                 );
             }
         } else if info.resource_tools_missing && self.repo.join("Cargo.toml").is_file() {
             body = body
-                .child("缺少 data-package，需要先构建本地服务和工具。")
+                .child(tr("缺少 data-package，需要先构建本地服务和工具。"))
                 .child(click(
                     "build-tools",
-                    secondary("box", "构建本地工具", p),
+                    secondary("box", tr("构建本地工具"), p),
                     cx,
                     |a, w, c| a.inspect_client(Inspection::BuildTools, w, c),
                 ));
@@ -75,13 +75,14 @@ impl Desktop {
                     .as_deref()
                     .or(info.resource_version_message.as_deref())
                     .or(info.message.as_deref())
-                    .unwrap_or("请先选择游戏安装目录。")
+                    .map(tr)
+                    .unwrap_or(tr("请先选择游戏安装目录。"))
                     .to_owned(),
             );
         }
 
         Modal {
-            title: "从本机客户端获取资源包",
+            title: tr("从本机客户端获取资源包"),
             body,
             submit,
         }
@@ -91,31 +92,31 @@ impl Desktop {
         let p = self.theme.palette();
         let dir = self.library.root.join("releases").join(&r.id);
         let body = dialog_body()
-            .child(format!("资源日期    {}", resource_date(&r.version)))
-            .child(format!("客户端    {}", r.client))
+            .child(tr_format!("资源日期    {}", "Resource date    {}", resource_date(&r.version)))
+            .child(tr_format!("客户端    {}", "Client    {}", r.client))
             .child(click(
                 "release-path",
-                secondary("folder", "打开版本目录", p),
+                secondary("folder", tr("打开版本目录"), p),
                 cx,
                 move |_, _, c| c.open_with_system(Path::new(&path_text(&dir))),
             ));
 
-        Modal::new("版本详情", body).submit("校验资源")
+        Modal::new(tr("版本详情"), body).submit(tr("校验资源"))
     }
 
     pub(super) fn stop_dialog(&self, s: &Service, restart_with: Option<&str>) -> Modal {
-        let body = dialog_body().child(format!(
-            "将断开本地服务 127.0.0.1:{} 的连接并保存进度。",
+        let body = dialog_body().child(tr_format!(
+            "将断开本地服务 127.0.0.1:{} 的连接并保存进度。", "This will disconnect the local server at 127.0.0.1:{} and save your progress.",
             s.game
         ));
 
-        let title = "确认操作";
+        let title = tr("确认操作");
         let Some(target) = restart_with else {
-            return Modal::new(title, body).submit("停止服务");
+            return Modal::new(title, body).submit(tr("停止服务"));
         };
         if target == s.release {
-            return Modal::new(title, body.child("保持当前资源，不切换其他版本。"))
-                .submit("重启服务");
+            return Modal::new(title, body.child(tr("保持当前资源，不切换其他版本。")))
+                .submit(tr("重启服务"));
         }
         let date = |id: &str| {
             self.library
@@ -126,11 +127,11 @@ impl Desktop {
         };
         let body = body.child(match (date(&s.release), date(target)) {
             (Some(old), Some(new)) if old != new => {
-                format!("资源 {} → {}；同一存档重启。", old, new)
+                tr_format!("资源 {} → {}；同一存档重启。", "Resources {} → {}. Restart with the same save.", old, new)
             }
-            _ => "应用所选资源；同一存档重启。".into(),
+            _ => tr("应用所选资源；同一存档重启。").into(),
         });
 
-        Modal::new(title, body).submit("应用资源并重启")
+        Modal::new(title, body).submit(tr("应用资源并重启"))
     }
 }

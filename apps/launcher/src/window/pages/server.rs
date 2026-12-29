@@ -10,15 +10,15 @@ impl Desktop {
         if let Some(s) = s {
             head = head.child(click(
                 "console",
-                primary("grid", "打开控制台", p),
+                primary("grid", tr("打开控制台"), p),
                 cx,
                 Self::open_console,
             ));
             hero = hero.child(summary(
-                "运行中",
+                tr("运行中"),
                 rgb(0x8cefc7).into(),
-                "本地服务",
-                format!("进程 ID    {}", s.pid),
+                tr("本地服务"),
+                tr_format!("进程 ID    {}", "Process ID    {}", s.pid),
                 compact,
             ));
             if s.managed() {
@@ -31,7 +31,7 @@ impl Desktop {
                     let service = s.clone();
                     actions = actions.child(click(
                         name,
-                        button(key, name, rgb(0x151125).into(), color)
+                        button(key, tr(name), rgb(0x151125).into(), color)
                             .border_1()
                             .border_color(white().opacity(0.45)),
                         cx,
@@ -50,7 +50,7 @@ impl Desktop {
                         "apply-selected-release",
                         button(
                             "refresh",
-                            "应用所选资源并重启",
+                            tr("应用所选资源并重启"),
                             rgb(0x151125).into(),
                             white(),
                         ),
@@ -64,25 +64,25 @@ impl Desktop {
                     ));
                 }
             } else {
-                actions = actions.child(button("shield", "仅查看", rgb(0x151125).into(), white()));
+                actions = actions.child(button("shield", tr("仅查看"), rgb(0x151125).into(), white()));
             }
         } else {
             head = head.child(click(
                 "detect-service",
-                secondary("refresh", "刷新状态", p),
+                secondary("refresh", tr("刷新状态"), p),
                 cx,
                 Self::refresh,
             ));
             hero = hero.child(summary(
-                "未发现本地服务",
+                tr("未发现本地服务"),
                 white(),
-                "本地服务",
-                "启动后关闭桌面窗口仍可继续运行",
+                tr("本地服务"),
+                tr("启动后关闭桌面窗口仍可继续运行"),
                 compact,
             ));
             actions = actions.child(click(
                 "start",
-                primary("play", "启动服务", p),
+                primary("play", tr("启动服务"), p),
                 cx,
                 |a, w, c| a.start(false, w, c),
             ));
@@ -105,11 +105,11 @@ impl Desktop {
             let addr = format!("127.0.0.1:{port}");
             connections = connections.child(click(
                 name,
-                line(key, name, border, p).child(detail(addr.clone(), "copy", p)),
+                line(key, tr(name), border, p).child(detail(addr.clone(), "copy", p)),
                 cx,
                 move |a, _, c| {
                     c.write_to_clipboard(ClipboardItem::new_string(addr.clone()));
-                    a.notice("地址已复制", false, c);
+                    a.notice(tr("地址已复制"), false, c);
                 },
             ));
         }
@@ -124,20 +124,20 @@ impl Desktop {
             .child(head)
             .child(hero.child(actions))
             .child(
-                section("连接信息", p).child(
+                section(tr("连接信息"), p).child(
                     row()
                         .gap(px(12.))
                         .when(self.services.len() > 1, |d| {
                             d.child(click(
                                 "instances",
-                                ghost("server", "切换实例", p.accent),
+                                ghost("server", tr("切换实例"), p.accent),
                                 cx,
                                 |a, _, _| a.dialog.show(Dialog::Services),
                             ))
                         })
                         .child(click(
                             "logs",
-                            ghost("terminal", "查看日志", p.accent)
+                            ghost("terminal", tr("查看日志"), p.accent)
                                 .child(icon("right", 18., p.accent)),
                             cx,
                             |a, _, c| a.go(Page::Logs, c),
@@ -145,13 +145,13 @@ impl Desktop {
                 ),
             )
             .child(connections)
-            .child(section("运行配置", p))
+            .child(section(tr("运行配置"), p))
             .child(
                 panel(p)
                     .child(click(
                         "server-save",
-                        line("archive", "当前存档", false, p).child(detail(
-                            slot.map_or("未选择", |v| &v.name).to_owned(),
+                        line("archive", tr("当前存档"), false, p).child(detail(
+                            slot.map_or(tr("未选择"), |v| &v.name).to_owned(),
                             "right",
                             p,
                         )),
@@ -163,7 +163,7 @@ impl Desktop {
                         line("layers", Page::Resources.title(), true, p).child(detail(
                             release
                                 .map(|v| resource_date(&v.version))
-                                .unwrap_or_else(|| "未选择".into()),
+                                .unwrap_or_else(|| tr("未选择").into()),
                             "right",
                             p,
                         )),

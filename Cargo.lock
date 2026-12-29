@@ -646,6 +646,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtnext-i18n"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "dtnext-json"
 version = "0.1.0"
 dependencies = [
@@ -673,6 +680,7 @@ dependencies = [
  "bytes",
  "clap",
  "dtnext-config",
+ "dtnext-i18n",
  "dtnext-json",
  "dtnext-ops",
  "hex",
@@ -719,6 +727,7 @@ dependencies = [
  "bytes",
  "dtnext-config",
  "dtnext-contract",
+ "dtnext-i18n",
  "dtnext-json",
  "dtnext-match",
  "dtnext-ops",

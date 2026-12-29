@@ -5,9 +5,9 @@ pub(super) fn uptime(seconds: u64) -> String {
     let hours = seconds / 3600 % 24;
     let minutes = seconds / 60 % 60;
     if days > 0 {
-        format!("{days} 天  {hours:02} 时  {minutes:02} 分")
+        tr_format!("{days} 天  {hours:02} 时  {minutes:02} 分", "{days} d  {hours:02} h  {minutes:02} m")
     } else {
-        format!("{hours:02} 时  {minutes:02} 分  {:02} 秒", seconds % 60)
+        tr_format!("{hours:02} 时  {minutes:02} 分  {:02} 秒", "{hours:02} h  {minutes:02} m  {:02} s", seconds % 60)
     }
 }
 
@@ -34,17 +34,17 @@ pub(super) fn shard_table(shards: &Value, p: Palette) -> Div {
             line()
                 .h(px(50.))
                 .justify_between()
-                .child(bold("分片状态", 16., p.text))
-                .child(label(format!("共 {} 个分片", rows.len()), 12., p.muted)),
+                .child(bold(tr("分片状态"), 16., p.text))
+                .child(label(tr_format!("共 {} 个分片", "{} shards", rows.len()), 12., p.muted)),
         )
         .child(
             line()
                 .h(px(34.))
                 .bg(p.surface.opacity(0.55))
-                .child(label("分片", 12., p.muted).w(px(46.)))
-                .child(label("玩家数", 12., p.muted).flex_1().text_right())
-                .child(label("状态库", 12., p.muted).w(px(64.)))
-                .child(label("WAL 大小", 12., p.muted).w(px(80.)).text_right()),
+                .child(label(tr("分片"), 12., p.muted).w(px(46.)))
+                .child(label(tr("玩家数"), 12., p.muted).flex_1().text_right())
+                .child(label(tr("状态库"), 12., p.muted).w(px(82.)))
+                .child(label(tr("WAL 大小"), 12., p.muted).w(px(80.)).text_right()),
         )
         .children(rows.iter().map(|s| {
             let ok = s["storeOk"] == true;
@@ -86,9 +86,9 @@ pub(super) fn shard_table(shards: &Value, p: Palette) -> Div {
                 .child(
                     row()
                         .gap(px(6.))
-                        .w(px(64.))
+                        .w(px(82.))
                         .child(div().size(px(7.)).rounded_full().bg(color))
-                        .child(bold(if ok { "正常" } else { "降级" }, 13., color)),
+                        .child(bold(if ok { tr("正常") } else { tr("降级") }, 13., color)),
                 )
                 .child(
                     label(bytes(s["walBytes"].as_u64().unwrap_or(0)), 13., p.text)
@@ -96,7 +96,7 @@ pub(super) fn shard_table(shards: &Value, p: Palette) -> Div {
                         .text_right(),
                 )
         }))
-        .when(rows.is_empty(), |d| d.child(empty("暂无分片", p)))
+        .when(rows.is_empty(), |d| d.child(empty(tr("暂无分片"), p)))
 }
 
 fn short_id(id: &Value, missing: &str) -> String {
@@ -113,7 +113,7 @@ impl Console {
         let data = &self.overview;
         let resources = &data["resources"];
         let degraded = data["storeDegraded"] == true;
-        let mode = if self.readonly() { "只读" } else { "可写" };
+        let mode = if self.readonly() { tr("只读") } else { tr("可写") };
         let hero = purple_banner()
             .h(px(if compact { 146. } else { 165. }))
             .rounded(px(15.))
@@ -133,14 +133,14 @@ impl Console {
                     .pl(px(24.))
                     .gap(px(11.))
                     .child(if degraded {
-                        status("存储服务降级", rgb(0xffce91).into())
+                        status(tr("存储服务降级"), rgb(0xffce91).into())
                     } else {
-                        status("服务运行正常", rgb(0x8bf2cd).into())
+                        status(tr("服务运行正常"), rgb(0x8bf2cd).into())
                     })
                     .child(
                         row()
                             .gap(px(10.))
-                            .child(label("已运行", 14., rgb(0xe0d9f9).into()))
+                            .child(label(tr("已运行"), 14., rgb(0xe0d9f9).into()))
                             .child(bold(
                                 uptime(data["uptimeSec"].as_u64().unwrap_or_default()),
                                 if compact { 20. } else { 25. },
@@ -152,8 +152,8 @@ impl Console {
                             .gap(px(9.))
                             .child(icon("server", 16., white()))
                             .child(label(
-                                format!(
-                                    "127.0.0.1:{}    │    管理模式 · {mode}",
+                                tr_format!(
+                                    "127.0.0.1:{}    │    管理模式 · {mode}", "127.0.0.1:{}    │    Access · {mode}",
                                     self.service.game
                                 ),
                                 13.,
@@ -162,10 +162,10 @@ impl Console {
                     ),
             );
         let metrics = [
-            ("users", "玩家总数", data["players"].to_string(), p.accent),
+            ("users", tr("玩家总数"), data["players"].to_string(), p.accent),
             (
                 "layers",
-                "分片数量",
+                tr("分片数量"),
                 data["shardCount"].to_string(),
                 if self.theme.is_light() {
                     rgb(0x326ac0).into()
@@ -175,13 +175,13 @@ impl Console {
             ),
             (
                 "database",
-                "存储状态",
-                if degraded { "降级" } else { "正常" }.to_owned(),
+                tr("存储状态"),
+                if degraded { tr("降级") } else { tr("正常") }.to_owned(),
                 if degraded { p.warning } else { p.good },
             ),
             (
                 "shield",
-                "管理会话",
+                tr("管理会话"),
                 data["sessions"].to_string(),
                 p.warning,
             ),
@@ -226,12 +226,12 @@ impl Console {
                     .h(px(50.))
                     .px(px(16.))
                     .justify_between()
-                    .child(bold("服务信息", 16., p.text))
+                    .child(bold(tr("服务信息"), 16., p.text))
                     .child(click(
                         "diagnostics",
                         row()
                             .gap(px(4.))
-                            .child(bold("服务诊断", 13., p.accent))
+                            .child(bold(tr("服务诊断"), 13., p.accent))
                             .child(icon("right", 15., p.accent)),
                         cx,
                         |app, w, c| app.navigate(Section::System, w, c),
@@ -240,30 +240,30 @@ impl Console {
             .child(pairs(
                 [
                     (
-                        "服务版本".into(),
+                        tr("服务版本").into(),
                         data["version"].as_str().unwrap_or("—").into(),
                     ),
-                    ("管理模式".into(), mode.into()),
+                    (tr("管理模式").into(), mode.into()),
                     (
-                        "内容包指纹".into(),
-                        short_id(&resources["contentHash"], "未加载"),
+                        tr("内容包指纹").into(),
+                        short_id(&resources["contentHash"], tr("未加载")),
                     ),
                     (
-                        "资源发布".into(),
+                        tr("资源发布").into(),
                         short_id(
                             &resources["packageRelease"]["releaseId"],
                             if resources.is_null() {
                                 "—"
                             } else {
-                                "独立内容包"
+                                tr("独立内容包")
                             },
                         ),
                     ),
                     (
-                        "战斗规则".into(),
+                        tr("战斗规则").into(),
                         match policy["valid"].as_bool() {
-                            Some(true) => "当前原包",
-                            Some(false) => "规则不完整",
+                            Some(true) => tr("当前原包"),
+                            Some(false) => tr("规则不完整"),
                             None => "—",
                         }
                         .into(),

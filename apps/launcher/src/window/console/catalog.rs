@@ -61,7 +61,7 @@ impl Console {
             encode(&query)
         );
         self.run(
-            "正在读取游戏内容…",
+            tr("正在读取游戏内容…"),
             move |s| s.get(&route),
             move |app, page, _, _| {
                 let c = &mut app.catalog;
@@ -93,13 +93,13 @@ impl Console {
                         col()
                             .flex_1()
                             .min_w_0()
-                            .child(bold("当前内容包", 16., p.text))
+                            .child(bold(tr("当前内容包"), 16., p.text))
                             .child(
                                 label(
                                     hash.unwrap_or(if c.page.is_null() {
                                         "—"
                                     } else {
-                                        "未加载"
+                                        tr("未加载")
                                     })
                                     .to_owned(),
                                     13.,
@@ -108,7 +108,7 @@ impl Console {
                                 .truncate(),
                             ),
                     )
-                    .when(hash.is_some(), |d| d.child(bold("已加载", 13., p.good))),
+                    .when(hash.is_some(), |d| d.child(bold(tr("已加载"), 13., p.good))),
             )
             .child(
                 row()
@@ -127,7 +127,7 @@ impl Console {
                                 } else {
                                     transparent_black()
                                 })
-                                .child(bold(title, 14., if active { p.accent } else { p.muted })),
+                                .child(bold(tr(title), 14., if active { p.accent } else { p.muted })),
                             cx,
                             move |app, w, cx| {
                                 let query = app.catalog.search.read(cx).value().trim().to_owned();
@@ -148,7 +148,7 @@ impl Console {
                     .child(command(
                         "catalog-search",
                         "search",
-                        "查询",
+                        tr("查询"),
                         true,
                         p,
                         cx,
@@ -158,9 +158,9 @@ impl Console {
         if let Some(entries) = entries {
             let offset = c.offset;
             let count = if entries.is_empty() {
-                format!("共 {total} 条")
+                tr_format!("共 {total} 条", "{total} results")
             } else {
-                format!("{}–{} / {total} 条", offset + 1, offset + entries.len())
+                tr_format!("{}–{} / {total} 条", "{}–{} of {total}", offset + 1, offset + entries.len())
             };
             body = body.child(
                 row()
@@ -170,7 +170,7 @@ impl Console {
                         d.child(command(
                             "catalog-prev",
                             "",
-                            "上一页",
+                            tr("上一页"),
                             false,
                             p,
                             cx,
@@ -189,7 +189,7 @@ impl Console {
                         d.child(command(
                             "catalog-next",
                             "",
-                            "下一页",
+                            tr("下一页"),
                             false,
                             p,
                             cx,
@@ -208,9 +208,9 @@ impl Console {
             if entries.is_empty() {
                 body = body.child(empty(
                     if hash.is_some() {
-                        "没有符合条件的记录"
+                        tr("没有符合条件的记录")
                     } else {
-                        "服务端未加载内容包"
+                        tr("服务端未加载内容包")
                     },
                     p,
                 ));
@@ -226,7 +226,7 @@ impl Console {
 
     pub(super) fn refresh_system(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.run(
-            "正在读取服务诊断…",
+            tr("正在读取服务诊断…"),
             |s| Ok((s.get("overview")?, s.get("config")?)),
             |app, (overview, config), _, _| {
                 app.show_overview(overview);
@@ -243,32 +243,32 @@ impl Console {
         let stats = &self.overview;
         let mut page = col().gap(px(16.)).flex_shrink_0();
         if !cfg.is_null() {
-            let switch = |key: &str| if cfg[key] == true { "开启" } else { "关闭" }.to_owned();
-            let config = card("管理配置", p).child(pairs(
+            let switch = |key: &str| if cfg[key] == true { tr("开启") } else { tr("未开启") }.to_owned();
+            let config = card(tr("管理配置"), p).child(pairs(
                 [
-                    ("监听地址".into(), value_text(&cfg["listen"])),
+                    (tr("监听地址").into(), value_text(&cfg["listen"])),
                     (
-                        "管理模式".into(),
-                        if self.readonly() { "只读" } else { "可写" }.into(),
+                        tr("管理模式").into(),
+                        if self.readonly() { tr("只读") } else { tr("可写") }.into(),
                     ),
-                    ("会话有效期".into(), format!("{} 秒", cfg["sessionTtlSec"])),
-                    ("公开健康检查".into(), switch("healthPublic")),
-                    ("控制台".into(), switch("enableConsole")),
-                    ("Lua 写入".into(), switch("luaConsoleWrite")),
+                    (tr("会话有效期").into(), tr_format!("{} 秒", "{} s", cfg["sessionTtlSec"])),
+                    (tr("公开健康检查").into(), switch("healthPublic")),
+                    (tr("控制台").into(), switch("enableConsole")),
+                    (tr("Lua 写入").into(), switch("luaConsoleWrite")),
                 ],
                 p,
             ));
-            let metrics = card("服务指标", p).child(pairs(
+            let metrics = card(tr("服务指标"), p).child(pairs(
                 [
                     (
-                        "运行时间".into(),
+                        tr("运行时间").into(),
                         uptime(stats["uptimeSec"].as_u64().unwrap_or_default()),
                     ),
-                    ("分片数".into(), value_text(&stats["shardCount"])),
-                    ("分片记录玩家数".into(), value_text(&stats["players"])),
-                    ("管理会话".into(), value_text(&stats["sessions"])),
-                    ("服务版本".into(), value_text(&stats["version"])),
-                    ("更新于".into(), self.updated.clone()),
+                    (tr("分片数").into(), value_text(&stats["shardCount"])),
+                    (tr("分片记录玩家数").into(), value_text(&stats["players"])),
+                    (tr("管理会话").into(), value_text(&stats["sessions"])),
+                    (tr("服务版本").into(), value_text(&stats["version"])),
+                    (tr("更新于").into(), self.updated.clone()),
                 ],
                 p,
             ));
@@ -293,7 +293,7 @@ impl Console {
                     row()
                         .p(px(18.))
                         .justify_between()
-                        .child(bold("内容包与战斗规则", 16., p.text))
+                        .child(bold(tr("内容包与战斗规则"), 16., p.text))
                         .child(icon(if open { "down" } else { "right" }, 18., p.muted)),
                     cx,
                     |app, _, _| app.catalog.rules = !app.catalog.rules,
@@ -326,19 +326,19 @@ fn phase(item: &Value, now: i64, p: Palette) -> Div {
     let start = item["startsAt"].as_i64();
     let end = item["endsAt"].as_i64();
     let (text, color) = if start.is_some_and(|n| n > now) {
-        ("未开始", p.accent)
+        (tr("未开始"), p.accent)
     } else if end.is_some_and(|n| n < now || (n == now && !item["poolData"].is_object())) {
         if item["rewardsUntil"].as_i64().is_some_and(|n| n > now) {
-            ("领奖期", p.warning)
+            (tr("领奖期"), p.warning)
         } else {
-            ("已结束", p.muted)
+            (tr("已结束"), p.muted)
         }
     } else if start.is_some() && end.is_some() {
-        ("进行中", p.good)
+        (tr("进行中"), p.good)
     } else {
         ("—", p.muted)
     };
-    bold(text, 13., color).w(px(56.)).flex_shrink_0()
+    bold(text, 13., color).w(px(82.)).flex_shrink_0()
 }
 
 fn entries_table(entries: &[Value], module: &str, now: i64, compact: bool, p: Palette) -> Div {
@@ -346,9 +346,9 @@ fn entries_table(entries: &[Value], module: &str, now: i64, compact: bool, p: Pa
     let distinct_id = !timed && !compact;
     let activity = module == "activities";
     let kind = if module == "pools" {
-        "规则"
+        tr("规则")
     } else {
-        "类型"
+        tr("类型")
     };
     let heading = row()
         .px(px(10.))
@@ -359,9 +359,9 @@ fn entries_table(entries: &[Value], module: &str, now: i64, compact: bool, p: Pa
         .child(
             label(
                 if distinct_id {
-                    "物品名称"
+                    tr("物品名称")
                 } else {
-                    "名称 / ID"
+                    tr("名称 / ID")
                 },
                 13.,
                 p.muted,
@@ -370,12 +370,12 @@ fn entries_table(entries: &[Value], module: &str, now: i64, compact: bool, p: Pa
         )
         .when(distinct_id, |d| d.child(label("ID", 13., p.muted).flex_1()))
         .child(label(kind, 13., p.muted).flex_1())
-        .when(timed, |d| d.child(label("阶段", 13., p.muted).w(px(56.))))
+        .when(timed, |d| d.child(label(tr("阶段"), 13., p.muted).w(px(82.))))
         .when(timed && !compact, |d| {
-            d.child(label("起止时间", 13., p.muted).w(px(134.)))
+            d.child(label(tr("起止时间"), 13., p.muted).w(px(134.)))
         })
         .when(activity && !compact, |d| {
-            d.child(label("领奖截止", 13., p.muted).w(px(134.)))
+            d.child(label(tr("领奖截止"), 13., p.muted).w(px(134.)))
         });
     col().child(heading).children(entries.iter().map(|v| {
         let times = || {
@@ -435,12 +435,12 @@ fn entries_table(entries: &[Value], module: &str, now: i64, compact: bool, p: Pa
                         let image = data["carousels"][0]["spriteId"]
                             .as_str()
                             .or_else(|| data["bundles"][0].as_str())
-                            .unwrap_or("无已关联图片");
+                            .unwrap_or(tr("无已关联图片"));
                         let status = match data["resolution"].as_str() {
-                            Some("prts-derived") => "本地历史规则推导",
-                            Some("native-text") => "原包详情已验证",
-                            _ if data["nativeDetailStatus"] == "validated" => "已验证",
-                            _ => "缺少可执行的本期规则",
+                            Some("prts-derived") => tr("本地历史规则推导"),
+                            Some("native-text") => tr("原包详情已验证"),
+                            _ if data["nativeDetailStatus"] == "validated" => tr("已验证"),
+                            _ => tr("缺少可执行的本期规则"),
                         };
                         d.child(label(format!("{image} · {status}"), 12., p.muted))
                     }),
@@ -460,10 +460,10 @@ fn entries_table(entries: &[Value], module: &str, now: i64, compact: bool, p: Pa
                     row()
                         .flex_wrap()
                         .gap(px(8.))
-                        .child(label("起止", 12., p.muted))
+                        .child(label(tr("起止"), 12., p.muted))
                         .child(times())
                         .when(activity, |r| {
-                            r.child(label("领奖截止", 12., p.muted)).child(reward())
+                            r.child(label(tr("领奖截止"), 12., p.muted)).child(reward())
                         }),
                 )
             })
@@ -473,7 +473,7 @@ fn entries_table(entries: &[Value], module: &str, now: i64, compact: bool, p: Pa
 fn resource_rules(stats: &Value, p: Palette) -> Div {
     let resources = &stats["resources"];
     if resources.is_null() {
-        return empty("服务端未加载内容包", p);
+        return empty(tr("服务端未加载内容包"), p);
     }
     let rules = &resources["gameplay"];
     let newcomer = &rules["newcomerResources"];
@@ -485,61 +485,61 @@ fn resource_rules(stats: &Value, p: Palette) -> Div {
         .child(pairs(
             [
                 (
-                    "结算规则".into(),
+                    tr("结算规则").into(),
                     match rules["battlePolicy"]["valid"].as_bool() {
-                        Some(true) => "完整",
-                        Some(false) => "缺少完整规则",
+                        Some(true) => tr("完整"),
+                        Some(false) => tr("缺少完整规则"),
                         None => "—",
                     }
                     .into(),
                 ),
                 (
-                    "新人资源".into(),
+                    tr("新人资源").into(),
                     if newcomer.is_null() {
-                        "未知或未配置".into()
+                        tr("未知或未配置").into()
                     } else {
-                        format!(
-                            "{} · {} 天",
+                        tr_format!(
+                            "{} · {} 天", "{} · {} days",
                             value_text(&newcomer["unlockStage"]),
                             newcomer["days"]
                         )
                     },
                 ),
                 (
-                    "连续作战".into(),
+                    tr("连续作战").into(),
                     if !bounds.is_null() {
-                        format!("{}～{} 场", bounds["min"], bounds["max"])
+                        tr_format!("{}～{} 场", "{}–{} runs", bounds["min"], bounds["max"])
                     } else if continuous["source"] == "invalid" {
-                        "配置无效".into()
+                        tr("配置无效").into()
                     } else if continuous.is_null() {
                         "—".into()
                     } else {
-                        "关闭".into()
+                        tr("未开启").into()
                     },
                 ),
                 (
-                    "信用结转".into(),
+                    tr("信用结转").into(),
                     if credit.is_null() {
                         "—".into()
                     } else {
-                        format!(
-                            "{}（{}）",
+                        tr_format!(
+                            "{}（{}）", "{} ({})",
                             credit["tableLimit"],
                             if credit["enforced"] == true {
-                                "跨日结转，同日可超"
+                                tr("跨日结转，同日可超")
                             } else {
-                                "表值，未扣减"
+                                tr("表值，未扣减")
                             }
                         )
                     },
                 ),
                 (
-                    "理智恢复".into(),
+                    tr("理智恢复").into(),
                     match ap["secondsPerPoint"].as_u64() {
                         Some(n) if n > 0 && ap["source"] == "content" => {
-                            format!("{n} 秒 / 点（内容包）")
+                            tr_format!("{n} 秒 / 点（内容包）", "{n} s per point (package)")
                         }
-                        _ => "不可用，缺少恢复周期".into(),
+                        _ => tr("不可用，缺少恢复周期").into(),
                     },
                 ),
             ],
@@ -550,13 +550,13 @@ fn resource_rules(stats: &Value, p: Palette) -> Div {
                 .px(px(18.))
                 .pb(px(16.))
                 .gap(px(6.))
-                .child(label("内容包 SHA-256", 13., p.muted))
+                .child(label(tr("内容包 SHA-256"), 13., p.muted))
                 .child(code_block(value_text(&resources["contentHash"]), p))
-                .child(label("所属发布", 13., p.muted))
+                .child(label(tr("所属发布"), 13., p.muted))
                 .child(code_block(
                     resources["packageRelease"]["releaseId"]
                         .as_str()
-                        .unwrap_or("独立内容包")
+                        .unwrap_or(tr("独立内容包"))
                         .to_owned(),
                     p,
                 )),

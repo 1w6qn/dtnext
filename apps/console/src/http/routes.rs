@@ -20,7 +20,7 @@ impl<B: Backend> AdminRequest<'_, B> {
             return Err(ApiError::forbidden_origin());
         }
         if path == "/console" || path.starts_with("/console/") {
-            return console(ctx, self.method, path);
+            return console(ctx, self.method, self.headers, path);
         }
         let rest = path.strip_prefix("/admin/v1/").ok_or_else(unknown_route)?;
         let segments = path_segments(rest);

@@ -14,6 +14,7 @@ members = [
     "foundation/client-bridge",
     "foundation/config",
     "foundation/data",
+    "foundation/i18n",
     "foundation/json",
     "foundation/log",
     "foundation/unityfs",
@@ -49,6 +50,7 @@ contract-gen = { path = "tools/contract-gen", default-features = false }
 dtnext-config = { path = "foundation/config" }
 dtnext-contract = { path = "protocol/contract" }
 dtnext-data = { path = "foundation/data" }
+dtnext-i18n = { path = "foundation/i18n" }
 dtnext-json = { path = "foundation/json" }
 dtnext-log = { path = "foundation/log", default-features = false }
 dtnext-manage = { path = "apps/console" }

@@ -7,19 +7,19 @@ pub(super) fn edit_blocker(
     has_editor: bool,
 ) -> Option<&'static str> {
     if readonly {
-        Some("当前控制台为只读模式")
+        Some(tr("当前控制台为只读模式"))
     } else if season["current"] != true {
-        Some("仅可修改当前赛季")
+        Some(tr("仅可修改当前赛季"))
     } else if data["persistent"] != true {
-        Some("未开启存档持久化，无法修改")
+        Some(tr("未开启存档持久化，无法修改"))
     } else if data["roomUnavailable"] == true {
-        Some("协作房间状态不可用，暂时无法修改")
+        Some(tr("协作房间状态不可用，暂时无法修改"))
     } else if data["roomActive"] == true {
-        Some("协作房间进行中，暂时无法修改。")
+        Some(tr("协作房间进行中，暂时无法修改。"))
     } else if !has_editor && season["solo"].is_object() {
         Some(solo_blocker(&season["solo"]))
     } else if data["busy"] != false && !has_editor {
-        Some("请结束模拟、结算或协作房间后再修改")
+        Some(tr("请结束模拟、结算或协作房间后再修改"))
     } else {
         None
     }
@@ -27,15 +27,15 @@ pub(super) fn edit_blocker(
 
 fn solo_blocker(solo: &Value) -> &'static str {
     if solo["matching"] == false {
-        "本局内容版本与服务端不一致，无法修改。"
+        tr("本局内容版本与服务端不一致，无法修改。")
     } else if solo["resumePhase"] == "battle" || solo["phase"] == "battle" {
-        "战斗中暂时无法编辑。进入普通整备阶段后刷新即可。"
+        tr("战斗中暂时无法编辑。进入普通整备阶段后刷新即可。")
     } else if solo["resumePhase"] == "specialPreparation" || solo["phase"] == "specialPreparation" {
-        "请完成机变选择，进入普通整备阶段后刷新。"
+        tr("请完成机变选择，进入普通整备阶段后刷新。")
     } else if solo["phase"] == "preparation" || solo["phase"] == "paused" {
-        "本局未开放编辑，请确认使用本机新版服务端及当前规程单人模拟存档。"
+        tr("本局未开放编辑，请确认使用本机新版服务端及当前规程单人模拟存档。")
     } else {
-        "单人模拟进入普通整备阶段后，刷新即可编辑本局。"
+        tr("单人模拟进入普通整备阶段后，刷新即可编辑本局。")
     }
 }
 
@@ -46,14 +46,14 @@ pub(super) fn solo_summary(body: Div, solo: &Value, season_edit: bool, p: Palett
         solo["hp"].as_i64(),
     ) {
         body.child(label(
-            format!("单人模拟 · 第 {round} 回合　金币 {coin}　生命 {hp}"),
+            tr_format!("单人模拟 · 第 {round} 回合　金币 {coin}　生命 {hp}", "Solo · Round {round}  Coins {coin}  HP {hp}"),
             14.,
             p.accent,
         ))
     } else if season_edit {
         body.child(
             div().text_size(px(13.)).text_color(p.muted).child(
-                "暂无单人模拟。进入普通整备阶段后刷新，即可编辑本局干员、装备、商店和盟约。",
+                tr("暂无单人模拟。进入普通整备阶段后刷新，即可编辑本局干员、装备、商店和盟约。"),
             ),
         )
     } else {
@@ -66,7 +66,7 @@ impl Stronghold {
         let mut tabs = row().flex_wrap().gap(px(6.));
         for (i, s) in seasons.iter().enumerate() {
             let current = if s["current"] == true {
-                "当前 · "
+                tr("当前 · ")
             } else {
                 ""
             };
@@ -102,19 +102,19 @@ impl Stronghold {
         p: Palette,
         cx: &Context<Console>,
     ) -> Div {
-        body = body.child(bold("赛季记录", 15., p.accent));
-        for (key, title) in [("balance", "商店余额"), ("trophies", "奖杯")] {
+        body = body.child(bold(tr("赛季记录"), 15., p.accent));
+        for (key, title) in [("balance", tr("商店余额")), ("trophies", tr("奖杯"))] {
             let field = NumberField::new(key, title, 0, i64::from(i32::MAX));
             body = body.child(field.row(&season[key], self, season_edit, p, cx));
         }
         if let Some(earned) = season["earned"].as_i64() {
-            body = body.child(label(format!("累计获得　{earned}"), 14., p.muted));
+            body = body.child(label(tr_format!("累计获得　{earned}", "Total earned  {earned}"), 14., p.muted));
         }
         for mode in list(&season["modes"]) {
             let progress = if mode["unlocked"] == true {
-                format!("胜利 {} 次", mode["wins"])
+                tr_format!("胜利 {} 次", "{} wins", mode["wins"])
             } else {
-                "未解锁".to_owned()
+                tr("未解锁").to_owned()
             };
             body = body.child(
                 row()
@@ -129,7 +129,7 @@ impl Stronghold {
         }
         let strategies = list(&season["strategies"]);
         if !strategies.is_empty() {
-            body = body.child(bold("策略", 15., p.accent));
+            body = body.child(bold(tr("策略"), 15., p.accent));
         }
         for (i, strategy) in strategies.iter().enumerate() {
             body = body.child(strategy_row(i, strategy, season_edit, p, cx));
@@ -151,21 +151,21 @@ fn strategy_row(
         .min_h(px(32.))
         .child(label(name.to_owned(), 14., p.text).flex_1().truncate());
     if strategy["unlocked"] == true {
-        return entry.child(label("已解锁", 13., p.good));
+        return entry.child(label(tr("已解锁"), 13., p.good));
     }
     if let (Some(done), Some(total)) = (strategy["progress"].as_i64(), strategy["target"].as_i64())
     {
         entry = entry.child(label(format!("{done} / {total}"), 13., p.muted));
     }
     if !season_edit {
-        return entry.child(label("未解锁", 13., p.muted));
+        return entry.child(label(tr("未解锁"), 13., p.muted));
     }
     let key = format!("strategy:{}", string(&strategy["id"]));
-    let detail = format!("解锁策略「{name}」\n解锁后无法在控制台重新锁定。");
+    let detail = tr_format!("解锁策略「{name}」\n解锁后无法在控制台重新锁定。", "Unlock strategy “{name}”\nThe console cannot lock it again.");
     entry.child(command(
         ("strategy", i),
         "",
-        "解锁",
+        tr("解锁"),
         false,
         p,
         cx,

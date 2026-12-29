@@ -1,3 +1,4 @@
+use super::tr;
 use serde_json::Value;
 
 pub(super) fn child_path(path: &str, key: &str) -> String {
@@ -6,9 +7,9 @@ pub(super) fn child_path(path: &str, key: &str) -> String {
 
 fn summary(value: Option<&Value>) -> String {
     match value {
-        None => "（无）".into(),
-        Some(Value::Array(items)) => format!("数组（{} 项）", items.len()),
-        Some(Value::Object(items)) => format!("对象（{} 项）", items.len()),
+        None => tr("（无）").into(),
+        Some(Value::Array(items)) => tr_format!("数组（{} 项）", "Array ({} items)", items.len()),
+        Some(Value::Object(items)) => tr_format!("对象（{} 项）", "Object ({} fields)", items.len()),
         Some(v) => {
             let text = v.to_string();
             if text.chars().count() > 80 {
@@ -63,10 +64,10 @@ pub(super) fn describe(uid: &str, key: &str, before: &Value, after: &Value) -> S
     if rest > 0 {
         changes
             .lines
-            .push(format!("另有 {rest} 处未显示，确认时将一并写入。"));
+            .push(tr_format!("另有 {rest} 处未显示，确认时将一并写入。", "{rest} more changes are hidden and will be saved on confirmation."));
     }
-    format!(
-        "UID {uid}  ·  {} 处修改\n\n{}",
+    tr_format!(
+        "UID {uid}  ·  {} 处修改\n\n{}", "UID {uid}  ·  {} changes\n\n{}",
         changes.count,
         changes.lines.join("\n\n")
     )

@@ -39,13 +39,13 @@ impl NumberField {
         }
         if view.draft == Draft::Number(key) {
             line.child(edit(&view.value))
-                .child(command(key, "", "预览", true, p, cx, move |app, _, c| {
+                .child(command(key, "", tr("预览"), true, p, cx, move |app, _, c| {
                     self.preview(app, expected, c)
                 }))
                 .child(command(
                     "cancel-number",
                     "",
-                    "取消",
+                    tr("取消"),
                     false,
                     p,
                     cx,
@@ -59,7 +59,7 @@ impl NumberField {
             line.child(div().flex_1()).child(command(
                 key,
                 "edit",
-                "修改",
+                tr("修改"),
                 false,
                 p,
                 cx,
@@ -93,10 +93,10 @@ impl NumberField {
             .ok()
             .filter(|n| (min..=max).contains(n))
         else {
-            return app.notice(format!("{title}须为 {min} 至 {max} 的整数"), true, c);
+            return app.notice(tr_format!("{title}须为 {min} 至 {max} 的整数", "{title} must be an integer from {min} to {max}"), true, c);
         };
         if value == expected {
-            return app.notice("数值没有变化", false, c);
+            return app.notice(tr("数值没有变化"), false, c);
         }
         app.preview_stronghold(
             key,

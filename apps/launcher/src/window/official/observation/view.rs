@@ -4,11 +4,11 @@ use dtnext_ops::official_observation::SafeRecord;
 fn availability(value: dtnext_ops::official_observation::Availability) -> &'static str {
     use dtnext_ops::official_observation::Availability::*;
     match value {
-        NotCaptured => "未记录",
-        MetadataOnly => "仅元数据",
-        Projected => "可读字段",
-        TooLarge => "超过上限",
-        Undecodable => "无法解析",
+        NotCaptured => tr("未记录"),
+        MetadataOnly => tr("仅元数据"),
+        Projected => tr("可读字段"),
+        TooLarge => tr("超过上限"),
+        Undecodable => tr("无法解析"),
     }
 }
 
@@ -17,10 +17,10 @@ fn details(r: &SafeRecord, p: Palette) -> Div {
     panel(p)
         .p(px(12.))
         .gap(px(6.))
-        .child(bold("请求与响应", 18., p.text))
+        .child(bold(tr("请求与响应"), 18., p.text))
         .child(msg(
-            format!(
-                "请求：{} · 响应：{}",
+            tr_format!(
+                "请求：{} · 响应：{}", "Request: {} · Response: {}",
                 availability(r.request.availability),
                 availability(r.response.availability)
             ),
@@ -33,9 +33,9 @@ impl Observation {
     fn status_row(&self, p: Palette, cx: &Context<Desktop>) -> Div {
         let mut status_row = row().flex_wrap().gap(px(10.)).child(msg(
             if self.message.is_empty() {
-                "未记录"
+                tr("未记录")
             } else {
-                &self.message
+                tr(&self.message)
             }
             .to_owned(),
             p,
@@ -44,7 +44,7 @@ impl Observation {
             if let Some(button) = block.button() {
                 status_row = status_row.child(click(
                     "obs-setup",
-                    secondary("", button, p),
+                    secondary("", tr(button), p),
                     cx,
                     move |a, w, c| a.observation_action(block, w, c),
                 ));
@@ -54,7 +54,7 @@ impl Observation {
             status_row = status_row.child(msg(self.adapters.join(" · "), p));
         }
         if self.dropped > 0 {
-            status_row = status_row.child(msg(format!("缓冲丢弃 {}", self.dropped), p));
+            status_row = status_row.child(msg(tr_format!("缓冲丢弃 {}", "Dropped: {}", self.dropped), p));
         }
         status_row
     }
@@ -75,11 +75,11 @@ impl Observation {
                         primary(
                             "",
                             if self.working {
-                                "检查中"
+                                tr("检查中")
                             } else if live {
-                                "记录中"
+                                tr("记录中")
                             } else {
-                                "开始记录"
+                                tr("开始记录")
                             },
                             p,
                         ),
@@ -88,7 +88,7 @@ impl Observation {
                     ))
                     .child(click(
                         "obs-stop",
-                        secondary("", "停止记录", p),
+                        secondary("", tr("停止记录"), p),
                         cx,
                         |a, _, _| {
                             if a.observation.live.is_some() {
@@ -99,13 +99,13 @@ impl Observation {
                     ))
                     .child(click(
                         "obs-import",
-                        secondary("", "导入", p),
+                        secondary("", tr("导入"), p),
                         cx,
                         |a, w, c| a.observation_import(w, c),
                     ))
                     .child(click(
                         "obs-export",
-                        secondary("", "导出", p),
+                        secondary("", tr("导出"), p),
                         cx,
                         |a, w, c| a.observation_manual(w, c),
                     ))
@@ -114,9 +114,9 @@ impl Observation {
                         secondary(
                             "",
                             if auto {
-                                "自动导出 ✓"
+                                tr("自动导出 ✓")
                             } else {
-                                "自动导出 ○"
+                                tr("自动导出 ○")
                             },
                             p,
                         ),
@@ -125,13 +125,13 @@ impl Observation {
                     ))
                     .child(click(
                         "obs-clear",
-                        ghost("", "清空", p.text),
+                        ghost("", tr("清空"), p.text),
                         cx,
                         |a, _, _| a.observation.records.clear(),
                     )),
             )
             .child(status)
-            .child(msg("仅 PC；Android 不支持。", p))
+            .child(msg(tr("仅 PC；Android 不支持。"), p))
     }
 }
 
@@ -147,7 +147,7 @@ impl Desktop {
         let list = observation.records.panel(p, cx);
         let mut body = col()
             .gap(px(12.))
-            .child(heading("官服抓包", p))
+            .child(heading(tr("官服抓包"), p))
             .child(controls);
         if let Some(record) = observation.records.selected() {
             body = body.child(details(record, p));

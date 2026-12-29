@@ -53,7 +53,7 @@ impl Entry {
         columns(
             label(self.time(), 17., p.text).font_family("Consolas"),
             bold(self.level.to_string(), 17., color),
-            bold(self.source, 16., p.accent),
+            bold(tr(self.source), 16., p.accent),
             label(message.clone(), 16., p.text),
         )
         .id(("log-entry", index))
@@ -107,7 +107,7 @@ impl Tail {
             return Ok(None);
         }
         if !crate::native::os::plain(&stamp.path) {
-            return Err(std::io::Error::other("日志路径经过重解析点"));
+            return Err(std::io::Error::other(tr("日志路径经过重解析点")));
         }
         let entries = dtnext_log::tail(&stamp.path, 256 * 1024, LIMIT, 8192)?
             .into_iter()
@@ -134,7 +134,7 @@ pub(super) struct Logs {
 
 impl Logs {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Desktop>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索日志"));
+        let search = localized_input("搜索日志", window, cx, |input| input);
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.logs.scroll_pending.set(true);
@@ -170,7 +170,9 @@ impl Logs {
         entries.retain(|entry| {
             (self.source == SOURCES[0] || self.source == entry.source)
                 && self.level.is_none_or(|level| entry.level == level)
-                && (query.is_empty() || entry.text().to_lowercase().contains(&query))
+                && (query.is_empty()
+                    || tr(entry.source).to_lowercase().contains(&query)
+                    || entry.text().to_lowercase().contains(&query))
         });
         entries
     }
@@ -222,7 +224,10 @@ impl Desktop {
                 .zip(stamps)
                 .map(|((path, source), stamp)| {
                     let Some(path) = path else { return Ok(None) };
-                    Tail::changed(path, source, stamp).map_err(|e| format!("无法读取{source}日志 · {e}"))
+                    Tail::changed(path, source, stamp).map_err(|e| {
+                        let source = tr(source);
+                        tr_format!("无法读取{source}日志 · {e}", "Could not read {source} logs · {e}")
+                    })
                 })
                 .collect::<Vec<_>>()
         });
@@ -305,7 +310,7 @@ impl Desktop {
                     .cursor_pointer()
                     .hover(|s| s.bg(p.surface.opacity(0.45)))
                     .child(bold(
-                        source,
+                        tr(source),
                         if compact { 16. } else { 19. },
                         if active { p.accent } else { p.text },
                     ))
@@ -324,12 +329,12 @@ impl Desktop {
                     .gap(px(9.))
                     .child(div().size(px(11.)).rounded_full().bg(status))
                     .when(!compact, |view| {
-                        view.child(bold(if paused { "已暂停" } else { "实时更新" }, 16., status))
+                        view.child(bold(if paused { tr("已暂停") } else { tr("实时更新") }, 16., status))
                     }),
             )
             .child(click(
                 "pause-logs",
-                secondary(if paused { "play" } else { "pause" }, if paused { "继续" } else { "暂停" }, p)
+                secondary(if paused { "play" } else { "pause" }, if paused { tr("继续") } else { tr("暂停") }, p)
                     .ml(px(if compact { 8. } else { 19. }))
                     .h(px(33.))
                     .w(px(96.)),
@@ -347,7 +352,7 @@ impl Desktop {
 
     fn log_filters(&self, p: Palette, compact: bool, cx: &mut Context<Self>) -> Div {
         let selected = self.logs.level;
-        let title = selected.map_or_else(|| "全部级别".into(), |level| level.to_string());
+        let title = selected.map_or_else(|| tr("全部级别").into(), |level| level.to_string());
         let owner = cx.weak_entity();
         let width = if compact { 118. } else { 177. };
         let level = Button::new("log-level")
@@ -378,7 +383,7 @@ impl Desktop {
                     Some(Level::Trace),
                 ] {
                     let owner = owner.clone();
-                    let title = level.map_or_else(|| "全部级别".into(), |level| level.to_string());
+                    let title = level.map_or_else(|| tr("全部级别").into(), |level| level.to_string());
                     menu = menu.item(PopupMenuItem::new(title).checked(level == selected).on_click(
                         move |_, _, cx| {
                             let _ = owner.update(cx, |this, cx| {
@@ -415,7 +420,7 @@ impl Desktop {
             .child(level)
             .child(click(
                 "export-logs",
-                secondary("download", "导出日志", p)
+                secondary("download", tr("导出日志"), p)
                     .w(px(if compact { 110. } else { 146. }))
                     .px_0()
                     .bg(p.selected),
@@ -423,9 +428,9 @@ impl Desktop {
                 |this, _, cx| match this.export_logs(cx) {
                     Ok(path) => {
                         cx.reveal_path(&PathBuf::from(crate::path_text(&path)));
-                        this.notice("已导出筛选后的日志", false, cx);
+                        this.notice(tr("已导出筛选后的日志"), false, cx);
                     }
-                    Err(e) => this.notice(format!("导出日志失败 · {e}"), true, cx),
+                    Err(e) => this.notice(tr_format!("导出日志失败 · {e}", "Log export failed · {e}"), true, cx),
                 },
             ))
     }
@@ -444,15 +449,15 @@ impl Desktop {
             .overflow_hidden()
             .child(
                 columns(
-                    bold("时间", 18., p.text),
-                    bold("级别", 18., p.text),
-                    bold("来源", 18., p.text),
-                    bold("消息", 18., p.text),
+                    bold(tr("时间"), 18., p.text),
+                    bold(tr("级别"), 18., p.text),
+                    bold(tr("来源"), 18., p.text),
+                    bold(tr("消息"), 18., p.text),
                 )
                 .bg(p.surface),
             )
             .when(count == 0, |table| {
-                table.child(row().flex_1().justify_center().child(label("暂无匹配日志", 16., p.muted)))
+                table.child(row().flex_1().justify_center().child(label(tr("暂无匹配日志"), 16., p.muted)))
             })
             .when(count > 0, |table| {
                 table.child(
@@ -468,13 +473,13 @@ impl Desktop {
         col()
             .size_full()
             .min_h_0()
-            .child(heading("运行日志", p).pr_0().child(click(
+            .child(heading(tr("运行日志"), p).pr_0().child(click(
                 "open-logs",
-                primary("folder", "打开日志目录", p).w(px(172.)),
+                primary("folder", tr("打开日志目录"), p).w(px(172.)),
                 cx,
                 |this, _, cx| match this.source_dir() {
                     Ok(path) => cx.open_with_system(&PathBuf::from(crate::path_text(&path))),
-                    Err(e) => this.notice(format!("打开日志目录失败 · {e}"), true, cx),
+                    Err(e) => this.notice(tr_format!("打开日志目录失败 · {e}", "Could not open log folder · {e}"), true, cx),
                 },
             )))
             .child(self.log_tabs(p, compact, cx))
@@ -486,11 +491,11 @@ impl Desktop {
                     .flex_none()
                     .justify_between()
                     .px(px(5.))
-                    .child(label(format!("共 {count} 条记录"), 16., p.muted))
+                    .child(label(tr_format!("共 {count} 条记录", "Records: {count}"), 16., p.muted))
                     .child(click(
                         "follow-logs",
                         row().gap(px(14.)).child(toggle(self.logs.follow, p)).child(bold(
-                            "自动滚动",
+                            tr("自动滚动"),
                             16.,
                             p.text,
                         )),

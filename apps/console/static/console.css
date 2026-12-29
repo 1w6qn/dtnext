@@ -233,6 +233,8 @@ summary { color: inherit; padding-block: 6px; cursor: pointer; overflow-wrap: an
 .mobile-mark { display: none; }
 .topbar-actions { flex: none; gap: 8px; }
 .topbar-actions .icon-button { border-color: transparent; }
+[data-language] { font-size: 13px; padding-inline: 9px; }
+#currentPage { overflow: hidden; text-overflow: ellipsis; }
 .health {
   gap: 6px;
   padding: 4px 9px;
@@ -524,6 +526,7 @@ tbody tr.active { background: var(--selected); }
 }
 .login-body { display: grid; place-items: center; padding: 36px; }
 .login-content { width: min(100%, 330px); }
+.login-actions { display: flex; align-items: center; justify-content: space-between; }
 .login-content h1 { margin: 12px 0 6px; font-size: 28px; }
 .login form { display: grid; gap: 8px; margin-top: 22px; }
 .login input { min-height: 44px; }
@@ -561,7 +564,7 @@ tbody tr.active { background: var(--selected); }
   .sidebar .brand { justify-content: center; padding-inline: 0; }
   .sidebar-brand-text { display: none; }
   .navigation { padding-inline: 8px; }
-  .navigation a { flex-direction: column; justify-content: center; gap: 4px; padding: 7px 0; font-size: 12px; }
+  .navigation a { flex-direction: column; justify-content: center; gap: 4px; padding: 7px 0; font-size: 12px; text-align: center; }
   .capture-layout:has(> .detail:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
   .capture-layout:has(> .detail:not([hidden])) > .list-panel { display: none; }
   .capture-layout .detail-close { width: auto; padding-inline: 10px; border-color: var(--control-line); }
@@ -613,6 +616,11 @@ tbody tr.active { background: var(--selected); }
 }
 
 @media (max-width: 600px) {
+  .health { border: 0; padding: 0 4px; background: transparent; }
+  #healthText { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .page-head { flex-wrap: wrap; }
+  .navigation a { font-size: 11px; }
+  .catalog-categories { overflow-x: auto; }
   th, td, .capture-table th, .capture-table td { padding-inline: 9px; }
   .capture-table .wide-col { display: none; }
   .capture-filters .search-field { flex-basis: 100%; }

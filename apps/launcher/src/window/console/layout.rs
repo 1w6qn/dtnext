@@ -5,7 +5,7 @@ pub(super) fn field(
     w: &mut Window,
     cx: &mut Context<Console>,
 ) -> Entity<InputState> {
-    cx.new(|cx| InputState::new(w, cx).placeholder(placeholder))
+    localized_input(placeholder, w, cx, |input| input)
 }
 
 pub(super) fn search_field(
@@ -122,7 +122,7 @@ fn brand(fg: Hsla, accent: Hsla, sub: Hsla) -> Div {
                     .font_family("Segoe UI")
                     .font_weight(FontWeight::BOLD),
             )
-            .child(label("管理控制台", 12., sub)),
+            .child(label(tr("管理控制台"), 12., sub)),
     )
 }
 
@@ -133,28 +133,28 @@ impl Console {
             .w(px(312.))
             .gap(px(17.))
             .child(tile("shield", 42., p))
-            .child(bold("登录控制台", 26., p.text))
+            .child(bold(tr("登录控制台"), 26., p.text))
             .child(label(
-                format!("管理端口    127.0.0.1:{}", self.service.manage),
+                tr_format!("管理端口    127.0.0.1:{}", "Admin port    127.0.0.1:{}", self.service.manage),
                 14.,
                 p.muted,
             ))
             .child(
                 col()
                     .gap(px(7.))
-                    .child(label("管理令牌", 14., p.text))
+                    .child(label(tr("管理令牌"), 14., p.text))
                     .child(Input::new(&self.token)),
             )
             .child(click(
                 "login",
-                primary("", "登录控制台", p).h(px(43.)),
+                primary("", tr("登录控制台"), p).h(px(43.)),
                 cx,
                 Self::login_with_token,
             ));
         if self.service.managed() {
             form = form.child(click(
                 "local-login",
-                ghost("server", "使用本机托管凭据登录", p.accent),
+                ghost("server", tr("使用本机托管凭据登录"), p.accent),
                 cx,
                 |a, w, c| a.login(None, w, c),
             ));
@@ -181,7 +181,7 @@ impl Console {
                                 .object_fit(ObjectFit::Contain),
                         )
                         .child(
-                            label("DoctorateNext　/　服务端管理", 13., rgb(0xddd4fa).into())
+                            label(tr("DoctorateNext　/　服务端管理"), 13., rgb(0xddd4fa).into())
                                 .pl(px(30.)),
                         ),
                 )
@@ -226,9 +226,9 @@ impl Console {
                 })
         };
         let (theme_icon, theme_name) = if self.theme.is_light() {
-            ("moon", "深色模式")
+            ("moon", tr("深色模式"))
         } else {
-            ("sun", "浅色模式")
+            ("sun", tr("浅色模式"))
         };
         col()
             .w(px(if narrow { 62. } else { 181. }))
@@ -246,7 +246,7 @@ impl Console {
             .children(SECTIONS.into_iter().map(|(page, key, name)| {
                 click(
                     name,
-                    item(key, name, self.section == page),
+                    item(key, tr(name), self.section == page),
                     cx,
                     move |a, w, c| a.navigate(page, w, c),
                 )
@@ -261,7 +261,7 @@ impl Console {
             ))
             .child(click(
                 "logout",
-                item("exit", "退出登录", false),
+                item("exit", tr("退出登录"), false),
                 cx,
                 Self::logout,
             ))
@@ -281,23 +281,23 @@ impl Console {
             .flex_shrink_0()
             .gap(px(14.))
             .child(
-                bold(SECTIONS[self.section as usize].2, 26., p.text).font_weight(FontWeight::BOLD),
+                bold(tr(SECTIONS[self.section as usize].2), 26., p.text).font_weight(FontWeight::BOLD),
             )
             .child(div().flex_1())
             .when(self.section == Section::Overview && !compact, |d| {
                 d.child(label(
-                    format!("更新于 {}  ·  每 10 秒刷新", self.updated),
+                    tr_format!("更新于 {}  ·  每 10 秒刷新", "Updated {}  ·  Refreshes every 10 s", self.updated),
                     12.,
                     p.muted,
                 ))
             })
             .when(self.readonly() && self.section != Section::Overview, |d| {
-                d.child(label("只读模式", 13., p.warning))
+                d.child(label(tr("只读模式"), 13., p.warning))
             })
             .child(command(
                 "refresh",
                 "refresh",
-                "刷新",
+                tr("刷新"),
                 false,
                 p,
                 cx,
@@ -330,7 +330,7 @@ impl Console {
         let panel = modal_panel(462., p).child(bold(dialog.title.clone(), 21., p.text));
         let actions = modal_actions()
             .flex_shrink_0()
-            .child(command("cancel", "", "取消", false, p, cx, |app, _, _| {
+            .child(command("cancel", "", tr("取消"), false, p, cx, |app, _, _| {
                 app.confirmation = None
             }))
             .child(command("submit", "", dialog.submit, true, p, cx, |app, w, c| {
@@ -410,8 +410,8 @@ impl Render for Console {
                             .gap(px(9.))
                             .child(icon("brand", 19., p.primary))
                             .child(bold(
-                                format!(
-                                    "DoctorateNext  ·  Terminal 管理控制台    127.0.0.1:{}",
+                                tr_format!(
+                                    "DoctorateNext  ·  Terminal 管理控制台    127.0.0.1:{}", "DoctorateNext  ·  Admin Terminal    127.0.0.1:{}",
                                     self.service.manage
                                 ),
                                 13.,

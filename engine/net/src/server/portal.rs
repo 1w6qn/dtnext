@@ -7,6 +7,7 @@ use crate::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use bytes::Bytes;
 use dtnext_contract::web_portal::{Target, SDK_ROOT};
+use dtnext_i18n::Locale;
 use dtnext_rules::rhodes_channel::{Change, ChannelProgress};
 use dtnext_rules::web_portal::Bulletin;
 use dtnext_shard::player_ops::rhodes_channel::ChannelState;
@@ -25,6 +26,7 @@ use subtle::ConstantTimeEq;
 mod cache;
 mod catalog;
 mod channel;
+mod i18n;
 mod posts;
 mod sdk;
 
@@ -302,15 +304,28 @@ pub(super) async fn route(
         .filter(|_| *req.method() == Method::GET)
     {
         let nonce = fresh();
+        let cookie = req
+            .headers()
+            .get(header::COOKIE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        let locale = Locale::from_cookie(cookie);
+        let template = if target == Target::Channel {
+            HTML
+        } else {
+            PORTAL_HTML
+        };
         let mut res = raw(
             200,
             "text/html; charset=utf-8",
-            (if target == Target::Channel {
-                HTML
-            } else {
-                PORTAL_HTML
-            })
-            .replace("__CSP_NONCE__", &nonce),
+            locale
+                .render(template, i18n::english)
+                .replace("__LANGUAGE_SCRIPT__", include_str!("portal/language.js"))
+                .replace("__CSP_NONCE__", &nonce),
+        );
+        res.headers_mut().insert(
+            header::CONTENT_LANGUAGE,
+            header::HeaderValue::from_static(locale.tag()),
         );
         let csp=format!("default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src 'self' blob:; connect-src 'self'; media-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
         res.headers_mut().insert(

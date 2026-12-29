@@ -17,7 +17,7 @@ impl Console {
                 .child(command(
                     "close-mail-templates",
                     "",
-                    "关闭",
+                    tr("关闭"),
                     false,
                     p,
                     cx,
@@ -25,13 +25,13 @@ impl Console {
                 )),
         );
         body = body.child(label(
-            format!(
-                "历史公开目录，共 {} 封；选入草稿后仍须确认，目录不是该玩家已收记录。",
+            tr_format!(
+                "历史公开目录，共 {} 封；选入草稿后仍须确认，目录不是该玩家已收记录。", "{} messages from the public archive. Drafts need confirmation. This archive does not show the player's delivery history.",
                 page.total
             ),
             14.,
             p.muted,
-        ));
+        ).whitespace_normal());
         let pager = page.buttons(row().gap(px(8.)), ["mt-prev", "mt-next"], p, cx);
         for (index, entry) in entries {
             body = body.child(self.mail_template_entry(index, entry, cx));
@@ -47,11 +47,11 @@ impl Console {
             string(&entry["historyDate"]).to_owned()
         };
         let tag = if entry["informationOnly"] == true {
-            "史料不全，仅查阅"
+            tr("史料不全，仅查阅")
         } else if string(&entry["collectionId"]).is_empty() {
-            "普通模板"
+            tr("普通模板")
         } else {
-            "原生盖戳"
+            tr("原生盖戳")
         };
         let mut line = col()
             .gap(px(3.))
@@ -67,7 +67,7 @@ impl Console {
             line = line.child(command(
                 ("use-mail-template", index),
                 "",
-                "载入草稿",
+                tr("载入草稿"),
                 false,
                 p,
                 cx,
@@ -81,7 +81,7 @@ impl Console {
         let route = self.players.route("mails/templates");
         let uid = self.players.uid().to_owned();
         self.run(
-            "加载历史邮件与模板",
+            tr("加载历史邮件与模板"),
             move |s| s.get(&route),
             move |a, rows, _, _| {
                 if a.players.uid() == uid {

@@ -1,7 +1,8 @@
+import { t } from "./i18n.js";
 import { get, latestRead } from "./api.js";
 import { createBridgePanel } from "./bridge.js";
 import {
-  $, cell, formatDateTime, formatUptime, node, onSubmit, pager, putFields,
+  $, cell, formatDateTime, formatUptime, node, numberFormat, onSubmit, pager, putFields,
   renderRows, setText, tableRow, timeFormat,
 } from "./ui.js";
 
@@ -13,21 +14,21 @@ export function createCatalogPage() {
   let category = "activities";
   let query = "";
   const schemas = {
-    activities: ["名称", "活动 ID", "类型", "阶段", "开始", "结束", "领奖截止"],
-    pools: ["名称", "寻访 ID", "规则", "阶段", "开始", "结束", "图片资源", "抽取规则"],
-    items: ["名称", "物品 ID", "类型"],
+    activities: [t("名称"), t("活动 ID"), t("类型"), t("阶段"), t("开始"), t("结束"), t("领奖截止")],
+    pools: [t("名称"), t("寻访 ID"), t("规则"), t("阶段"), t("开始"), t("结束"), t("图片资源"), t("抽取规则")],
+    items: [t("名称"), t("物品 ID"), t("类型")],
   };
 
   function catalogPhase(row, now) {
-    if (row.startsAt > now) return "未开始";
-    if (row.endsAt != null && (row.endsAt < now || (row.endsAt === now && !row.poolData))) return row.rewardsUntil > now ? "领奖期" : "已结束";
-    return row.startsAt != null && row.endsAt != null ? "进行中" : "—";
+    if (row.startsAt > now) return t("未开始");
+    if (row.endsAt != null && (row.endsAt < now || (row.endsAt === now && !row.poolData))) return row.rewardsUntil > now ? t("领奖期") : t("已结束");
+    return row.startsAt != null && row.endsAt != null ? t("进行中") : "—";
   }
 
   function poolRuleLabel(pool) {
     if (!pool) return "—";
-    if (pool.resolution === "prts-derived") return "本地历史规则推导";
-    return pool.nativeDetailStatus === "validated" ? "原包详情已验证" : "缺少完整规则";
+    if (pool.resolution === "prts-derived") return t("本地历史规则推导");
+    return pool.nativeDetailStatus === "validated" ? t("原包详情已验证") : t("缺少完整规则");
   }
 
   function catalogRow(module, item, now) {
@@ -37,7 +38,7 @@ export function createCatalogPage() {
     if (module === "pools") {
       const pool = item.poolData;
       const images = [...(pool?.carousels || []).map(row => row.spriteId), ...(pool?.bundles || [])];
-      values.push(images.join(" · ") || "无已关联图片", poolRuleLabel(pool));
+      values.push(images.join(" · ") || t("无已关联图片"), poolRuleLabel(pool));
     }
     return tableRow(...values.map((value, i) => cell(value, i === 1 ? "mono" : "")));
   }
@@ -49,7 +50,7 @@ export function createCatalogPage() {
       return th;
     });
     $("catalogColumns").replaceChildren(...headings);
-    renderRows("catalogRows", [], "正在读取…");
+    renderRows("catalogRows", [], t("正在读取…"));
     pages.disable();
     setText("catalogMeta", "");
   }
@@ -57,9 +58,12 @@ export function createCatalogPage() {
   function render(data) {
     const {offset} = pages;
     const rows = data.entries.map((item) => catalogRow(category, item, data.serverTime));
-    renderRows("catalogRows", rows, data.contentHash ? "没有符合条件的记录" : "服务端未加载内容包");
-    const range = rows.length ? (offset + 1) + "–" + (offset + rows.length) + " / " + data.total : "0 条";
-    setText("catalogMeta", range + (data.imageIndex?.resourceVersion ? " · 资源 " + data.imageIndex.resourceVersion : "") + (data.contentHash ? " · 内容包 " + data.contentHash : ""));
+    renderRows("catalogRows", rows, data.contentHash ? t("没有符合条件的记录") : t("服务端未加载内容包"));
+    const range = rows.length ? numberFormat.format(offset + 1) + "–" + numberFormat.format(offset + rows.length) + " / " + numberFormat.format(data.total) : t("0 条");
+    const meta = [range];
+    if (data.imageIndex?.resourceVersion) meta.push(t("资源 {version}", {version: data.imageIndex.resourceVersion}));
+    if (data.contentHash) meta.push(t("内容包 {hash}", {hash: data.contentHash}));
+    setText("catalogMeta", meta.join(" · "));
     pages.update(data.total, limit);
   }
 
@@ -109,19 +113,19 @@ export function createSystemPage() {
 
   function render([cfg, stats]) {
     putFields($("systemConfig"), [
-      ["监听地址", cfg.listen], ["管理模式", cfg.readonly ? "只读" : "可写"],
-      ["会话有效期", cfg.sessionTtlSec + " 秒"], ["公开健康检查", cfg.healthPublic ? "开启" : "关闭"],
+      [t("监听地址"), cfg.listen], [t("管理模式"), cfg.readonly ? t("只读") : t("可写")],
+      [t("会话有效期"), t("{seconds} 秒", {seconds: numberFormat.format(cfg.sessionTtlSec)})], [t("公开健康检查"), cfg.healthPublic ? t("开启") : t("关闭")],
     ]);
     putFields($("systemMetrics"), [
-      ["运行时间", formatUptime(stats.uptimeSec)], ["分片数", stats.shardCount],
-      ["分片记录玩家数", stats.players],
+      [t("运行时间"), formatUptime(stats.uptimeSec)], [t("分片数"), numberFormat.format(stats.shardCount)],
+      [t("分片记录玩家数"), numberFormat.format(stats.players)],
     ]);
-    setText("systemStatus", "更新于 " + timeFormat.format(new Date()));
+    setText("systemStatus", t("更新于 {time}", {time: timeFormat.format(new Date())}));
   }
 
   function load() {
     $("systemRefresh").disabled = true;
-    setText("systemStatus", "正在读取…");
+    setText("systemStatus", t("正在读取…"));
     return system.run(
       () => Promise.all([get("/config"), get("/metrics")]),
       render,

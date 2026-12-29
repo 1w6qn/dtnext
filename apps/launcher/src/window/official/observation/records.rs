@@ -105,12 +105,12 @@ fn pagination(count: usize, offset: usize, p: Palette, cx: &Context<Desktop>) ->
     row()
         .gap(px(10.))
         .child(msg(
-            format!("匹配 {count} 条 · 第 {} 页", offset / PAGE_SIZE + 1),
+            tr_format!("匹配 {count} 条 · 第 {} 页", "Matches: {count} · Page {}", offset / PAGE_SIZE + 1),
             p,
         ))
         .child(click(
             "obs-prev",
-            secondary("", "上一页", p),
+            secondary("", tr("上一页"), p),
             cx,
             |a, _, _| {
                 a.observation.records.offset =
@@ -119,7 +119,7 @@ fn pagination(count: usize, offset: usize, p: Palette, cx: &Context<Desktop>) ->
         ))
         .child(click(
             "obs-next",
-            secondary("", "下一页", p),
+            secondary("", tr("下一页"), p),
             cx,
             move |a, _, _| {
                 if offset + PAGE_SIZE < count {
@@ -140,11 +140,11 @@ fn summary(r: &SafeRecord) -> String {
     format!(
         "{time} · {} · {} · {} · {}{}",
         match r.source {
-            Source::LiveOfficial => "官服",
-            Source::Imported => "导入",
+            Source::LiveOfficial => tr("官服"),
+            Source::Imported => tr("导入"),
         },
         r.protocol.label(),
-        r.state.label(),
+        tr(r.state.label()),
         r.subject(),
         r.status.map(|s| format!(" · {s}")).unwrap_or_default()
     )

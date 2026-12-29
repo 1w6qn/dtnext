@@ -1,5 +1,7 @@
-export const numberFormat = new Intl.NumberFormat("zh-CN");
-export const timeFormat = new Intl.DateTimeFormat("zh-CN", { timeStyle: "medium" });
+import { locale, t } from "./i18n.js";
+
+export const numberFormat = new Intl.NumberFormat(locale);
+export const timeFormat = new Intl.DateTimeFormat(locale, { timeStyle: "medium" });
 let toastTimer;
 
 export function $(id) { return document.getElementById(id); }
@@ -17,19 +19,21 @@ export function formatUptime(seconds) {
   const d = Math.floor(s / 86400);
   const h = Math.floor(s % 86400 / 3600);
   const m = Math.floor(s % 3600 / 60);
-  if (d > 0) return d + " 天 " + h + " 小时";
-  if (h > 0) return h + " 小时 " + m + " 分";
-  return m + " 分 " + (s % 60) + " 秒";
+  if (d > 0) return t("{d} 天 {h} 小时", {d: numberFormat.format(d), h});
+  if (h > 0) return t("{h} 小时 {m} 分", {h, m});
+  return t("{m} 分 {s} 秒", {m, s: s % 60});
 }
 
 export function formatBytes(n) {
   const size = Number(n) || 0;
-  if (size < 1024) return size + " B";
-  if (size < 1024 ** 2) return (size / 1024).toFixed(1) + " KiB";
-  return (size / 1024 ** 2).toFixed(2) + " MiB";
+  if (size < 1024) return numberFormat.format(size) + " B";
+  if (size < 1024 ** 2) return kibFormat.format(size / 1024) + " KiB";
+  return mibFormat.format(size / 1024 ** 2) + " MiB";
 }
 
-const dateFormat = new Intl.DateTimeFormat("zh-CN", {dateStyle: "short", timeStyle: "short"});
+const kibFormat = new Intl.NumberFormat(locale, {minimumFractionDigits: 1, maximumFractionDigits: 1});
+const mibFormat = new Intl.NumberFormat(locale, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const dateFormat = new Intl.DateTimeFormat(locale, {dateStyle: "short", timeStyle: "short"});
 
 export function formatDateTime(ts) {
   const date = new Date(ts * 1000);

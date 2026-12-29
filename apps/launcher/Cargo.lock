@@ -1478,6 +1478,7 @@ dependencies = [
  "chrono",
  "dtnext-client-bridge",
  "dtnext-data",
+ "dtnext-i18n",
  "dtnext-json",
  "dtnext-log",
  "dtnext-ops",
@@ -1499,6 +1500,13 @@ dependencies = [
  "windows-sys 0.61.2",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "dtnext-i18n"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { get, post, runButton, session } from "./api.js";
 import { $, dismissConfirm, onSubmit, setText } from "./ui.js";
 import { createOverview } from "./overview.js";
@@ -28,7 +29,7 @@ function showLogin(message = "", clearCsrf = true) {
   for (const page of Object.values(pages)) page.reset();
   $("app").hidden = true;
   $("loginPanel").hidden = false;
-  document.title = "登录控制台 · DoctorateNext";
+  document.title = t("登录控制台 · DoctorateNext");
   $("tokenInput").value = "";
   setText("loginError", message);
   $("loginError").hidden = !message;
@@ -54,7 +55,7 @@ async function login() {
     $("tokenInput").value = "";
     showApp();
   } catch (error) {
-    showLogin(error.auth ? "管理 token 无效或登录票据已过期。" : error.message, false);
+    showLogin(error.auth ? t("管理 token 无效或登录票据已过期。") : error.message, false);
   } finally {
     button.disabled = false;
   }
@@ -89,7 +90,7 @@ function showPage(focus = false) {
 function applyTheme(dark) {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   $("themeBtn").setAttribute("aria-pressed", String(dark));
-  $("themeBtn").title = dark ? "切换浅色模式" : "切换深色模式";
+  $("themeBtn").title = dark ? t("切换浅色模式") : t("切换深色模式");
 }
 
 async function boot() {
@@ -111,7 +112,7 @@ document.querySelector(".skip-link").addEventListener("click", (event) => {
   $("mainContent").focus();
 });
 window.addEventListener("hashchange", () => showPage(true));
-session.onExpired = () => showLogin("请重新登录管理控制台。");
+session.onExpired = () => showLogin(t("请重新登录管理控制台。"));
 onSubmit("loginForm", login);
 $("logoutBtn").addEventListener("click", () => runButton("logoutBtn", logout));
 boot();

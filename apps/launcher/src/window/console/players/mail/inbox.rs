@@ -11,13 +11,13 @@ impl Console {
         let p = self.theme.palette();
         let id = entry["id"].as_i64();
         let (state, color) = if entry["expired"] == true {
-            ("已过期", p.muted)
+            (tr("已过期"), p.muted)
         } else if entry["received"] == true {
-            ("已领取", p.good)
+            (tr("已领取"), p.good)
         } else if entry["claim"]["expired"] == true {
-            ("附件已过期", p.muted)
+            (tr("附件已过期"), p.muted)
         } else {
-            ("未领取", p.accent)
+            (tr("未领取"), p.accent)
         };
         let title = string(&entry["subject"]).to_owned();
         let mut line = col()
@@ -42,18 +42,18 @@ impl Console {
         {
             let mut meta = format!("#{id}　{}", string(&entry["from"]));
             if entry["expiresAt"].as_i64().is_some_and(|n| n > 0) {
-                meta.push_str(&format!("　邮件截止 {}", date(&entry["expiresAt"])));
+                meta.push_str(&tr_format!("　邮件截止 {}", "  Mail expires {}", date(&entry["expiresAt"])));
             }
             let claim = &entry["claim"];
             if claim["deadline"].is_i64() && claim["deadline"] != entry["expiresAt"] {
-                meta.push_str(&format!("　领取截止 {}", date(&claim["deadline"])));
+                meta.push_str(&tr_format!("　领取截止 {}", "  Claim by {}", date(&claim["deadline"])));
             }
             if let Some(error) = claim["error"].as_str() {
-                meta.push_str(&format!("　{error}"));
+                meta.push_str(&format!("　{}", tr(error)));
             }
             line = line.child(label(meta, 13., p.muted)).child(code_block(
-                format!(
-                    "{}\n附件　{}",
+                tr_format!(
+                    "{}\n附件　{}", "{}\nAttachments    {}",
                     string(&entry["content"]),
                     attachments(entry)
                 ),
@@ -81,7 +81,7 @@ impl Console {
             actions = actions.child(command(
                 ("edit-mail", i),
                 "edit",
-                "编辑",
+                tr("编辑"),
                 false,
                 p,
                 cx,
@@ -92,7 +92,7 @@ impl Console {
             actions = actions.child(command(
                 ("revoke-mail", i),
                 "",
-                "撤回",
+                tr("撤回"),
                 false,
                 p,
                 cx,
@@ -105,19 +105,19 @@ impl Console {
     fn confirm_mail_revoke(&mut self, id: i64, title: &str) {
         let route = self.players.route("mails/revoke");
         self.confirm(
-            format!("撤回邮件 #{id}"),
-            format!("{title}\n撤回后附件不会发放。"),
-            "确认撤回",
+            tr_format!("撤回邮件 #{id}", "Recall mail #{id}"),
+            tr_format!("{title}\n撤回后附件不会发放。", "{title}\nRecalled attachments will not be delivered."),
+            tr("确认撤回"),
             move |a, w, c| {
                 a.run(
-                    "正在撤回邮件",
+                    tr("正在撤回邮件"),
                     move |s| s.post(&route, &json!({"id":id})),
                     move |a, _, w, c| {
                         if a.players.draft.as_ref().and_then(|d| d.id) == Some(id) {
                             a.players.draft = None;
                         }
                         a.player_tab(Tab::Mail(0), w, c);
-                        a.notice("邮件已撤回", false, c)
+                        a.notice(tr("邮件已撤回"), false, c)
                     },
                     w,
                     c,

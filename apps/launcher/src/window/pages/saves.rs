@@ -7,7 +7,7 @@ impl Desktop {
         if let Some(s) = self.slot() {
             let slot = s.clone();
             hero = hero
-                .child(status("当前存档", rgb(0x93f5ce).into()))
+                .child(status(tr("当前存档"), rgb(0x93f5ce).into()))
                 .child(
                     row()
                         .gap(px(12.))
@@ -26,19 +26,19 @@ impl Desktop {
                 .child(label(chapter(s), 17., rgb(0xe6e1f0).into()));
         } else {
             hero = hero.child(summary(
-                "当前存档",
+                tr("当前存档"),
                 white(),
-                "尚无存档",
-                "新建普通存档或满配测试档",
+                tr("尚无存档"),
+                tr("新建普通存档或满配测试档"),
                 compact,
             ));
         }
         let mut list = panel(p);
         if matches!(self.backups, BackupView::Loading) {
-            list = list.child(hint("正在加载备份记录…", p));
+            list = list.child(hint(tr("正在加载备份记录…"), p));
         } else if let BackupView::Records(backups) = &self.backups {
             if backups.is_empty() {
-                list = list.child(hint("当前存档暂无备份记录。", p));
+                list = list.child(hint(tr("当前存档暂无备份记录。"), p));
             }
             for (i, b) in backups.iter().enumerate() {
                 let date = chrono::DateTime::from_timestamp(b.created, 0)
@@ -71,7 +71,7 @@ impl Desktop {
             let mut slots = self.library.slots.iter().collect::<Vec<_>>();
             slots.sort_by_key(|s| Some(&s.id) != self.library.selected_slot.as_ref());
             if slots.is_empty() {
-                list = list.child(hint("点击「新建存档」开始。", p));
+                list = list.child(hint(tr("点击「新建存档」开始。"), p));
             }
             for (i, s) in slots.into_iter().enumerate() {
                 let selected = Some(&s.id) == self.library.selected_slot.as_ref();
@@ -111,7 +111,7 @@ impl Desktop {
                 let item = if selected {
                     item.child(click(
                         "backup",
-                        secondary("archive", "创建备份", p),
+                        secondary("archive", tr("创建备份"), p),
                         cx,
                         |a, w, c| a.backups(true, w, c),
                     ))
@@ -119,7 +119,7 @@ impl Desktop {
                     let id = s.id.clone();
                     item.child(click(
                         ("switch-slot", i),
-                        secondary("", "切换存档", p),
+                        secondary("", tr("切换存档"), p),
                         cx,
                         move |a, w, c| {
                             let id = id.clone();
@@ -142,13 +142,13 @@ impl Desktop {
                 heading(Page::Saves.title(), p)
                     .child(click(
                         "official-login-import",
-                        secondary("upload", "官服账号导入", p),
+                        secondary("upload", tr("官服账号导入"), p),
                         cx,
                         Self::official_import,
                     ))
                     .child(click(
                         "new-slot",
-                        primary("plus", "新建存档", p),
+                        primary("plus", tr("新建存档"), p),
                         cx,
                         |a, w, c| a.slot_dialog(None, w, c),
                     )),

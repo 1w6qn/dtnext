@@ -19,15 +19,15 @@ impl Route {
         let game = &current["game"];
         let mut body = col().gap(px(9.)).child(summary(
             current,
-            &[("/game/modeGrade", "当前难度"), ("/game/equivalentGrade", "等效难度")],
+            &[("/game/modeGrade", tr("当前难度")), ("/game/equivalentGrade", tr("等效难度"))],
             p,
         ));
         if !ready {
-            body = body.child(note("完成当前事件并回到地图后，可调整难度、节点与连线。", p));
+            body = body.child(note(tr("完成当前事件并回到地图后，可调整难度、节点与连线。"), p));
         } else if game["mode"] != "NORMAL" {
-            body = body.child(note("仅常规探索可调整难度。", p));
+            body = body.child(note(tr("仅常规探索可调整难度。"), p));
         } else if list(&catalog["grades"]).is_empty() {
-            body = body.child(note("当前内容包没有开放的常规难度。", p));
+            body = body.child(note(tr("当前内容包没有开放的常规难度。"), p));
         } else {
             let mut grades = row().gap(px(5.)).flex_wrap();
             for (i, grade) in list(&catalog["grades"]).iter().filter_map(Value::as_i64).enumerate() {
@@ -38,15 +38,15 @@ impl Route {
                 } else {
                     let preview = on_preview(
                         Console::preview_run_action,
-                        format!("将本局难度改为 {grade}"),
+                        tr_format!("将本局难度改为 {grade}", "Change run difficulty to {grade}"),
                         json!({"kind":"route", "op":"grade", "grade":grade}),
                     );
                     grades = grades.child(click(("route-grade", i), button, cx, preview));
                 }
             }
-            body = body.child(grades).child(note("影响后续规则和结算，保留开局资源与已生成地图。", p));
+            body = body.child(grades).child(note(tr("影响后续规则和结算，保留开局资源与已生成地图。"), p));
             if game["theme"] == "rogue_3" {
-                body = body.child(note("变更难度会按现有坍缩值重新计算等级与范式。", p));
+                body = body.child(note(tr("变更难度会按现有坍缩值重新计算等级与范式。"), p));
             }
         }
         body
@@ -68,13 +68,13 @@ impl Route {
         let Some(floor) = floor else { return body };
         let zone = floor.zone;
         if cursor["zone"] != zone {
-            return body.child(note("仅可编辑当前区域的节点与连线。", p));
+            return body.child(note(tr("仅可编辑当前区域的节点与连线。"), p));
         }
         if !ready {
             return body;
         }
         if catalog["zone"] != zone {
-            return body.child(note("特殊区域仅供查看。", p));
+            return body.child(note(tr("特殊区域仅供查看。"), p));
         }
         let grid = current["game"]["theme"] == "rogue_6";
         let (selected, node) = floor.selected;
@@ -83,7 +83,7 @@ impl Route {
         let at_cursor = pos == here;
         let x = pos["x"].as_i64();
         if node["zone_end"] == true || (!at_cursor && node.get("fts").is_some()) || (!grid && x < here["x"].as_i64()) {
-            return body.child(note("层尾与已经过的节点仅供查看。", p));
+            return body.child(note(tr("层尾与已经过的节点仅供查看。"), p));
         }
         let cell = &floor.cells[selected];
         let can_replace = !at_cursor
@@ -96,10 +96,10 @@ impl Route {
         if can_replace {
             body = body.child(self.replacements(catalog, selected, node, grid, p, cx));
         } else if !grid {
-            body = body.child(note("仅可替换未访问且可见的普通作战、紧急作战或不期而遇。", p));
+            body = body.child(note(tr("仅可替换未访问且可见的普通作战、紧急作战或不期而遇。"), p));
         }
         if grid {
-            return body.child(note("黑流树海保留固定网格，仅支持修改主图可见、未触发的普通作战与紧急作战。", p));
+            return body.child(note(tr("黑流树海保留固定网格，仅支持修改主图可见、未触发的普通作战与紧急作战。"), p));
         }
         let edges = list(&node["next"]);
         let mut links = row().flex_wrap().gap(px(6.));
@@ -114,9 +114,9 @@ impl Route {
                 continue;
             }
             let (op, title) = match edge {
-                None => ("connect", "连通"),
-                Some(e) if e["key"] == true => ("unlock", "解锁"),
-                Some(_) => ("disconnect", "断开"),
+                None => ("connect", tr("连通")),
+                Some(e) if e["key"] == true => ("unlock", tr("解锁")),
+                Some(_) => ("disconnect", tr("断开")),
             };
             let text = format!("{title} {}", coord(to));
             let action = json!({"kind":"route", "op":op, "zone":zone, "node":selected, "to":id});
@@ -125,7 +125,7 @@ impl Route {
             links = links.child(click(("route-edge", i), option(text, false, p), cx, preview));
         }
         body.child(links)
-            .child(note("可解锁单向通路或改动下一列连线。断开后须保留起点的免费前进路线和目标的免费入口。", p))
+            .child(note(tr("可解锁单向通路或改动下一列连线。断开后须保留起点的免费前进路线和目标的免费入口。"), p))
     }
 
     fn replacements(
@@ -142,7 +142,7 @@ impl Route {
         let stage = string(&node["stage"]);
         let mut controls = row().gap(px(6.)).flex_wrap();
         for (elite, title) in [(false, "普通作战"), (true, "紧急作战")] {
-            controls = controls.child(command(title, "", title, self.elite == elite, p, cx, move |app, _, _| {
+            controls = controls.child(command(title, "", tr(title), self.elite == elite, p, cx, move |app, _, _| {
                 if let Some(form) = Rogue::current(app) {
                     form.route.elite = elite;
                 }
@@ -151,8 +151,8 @@ impl Route {
         if !grid && node["type"] != 32 {
             let action = json!({"kind":"route", "op":"node", "zone":zone, "node":selected, "type":32});
             let at = coord(pos);
-            let preview = on_preview(Console::preview_run_action, format!("将 {at} 改为不期而遇"), action);
-            controls = controls.child(command("route-incident", "", "改为不期而遇", false, p, cx, preview));
+            let preview = on_preview(Console::preview_run_action, tr_format!("将 {at} 改为不期而遇", "Change {at} to an Encounter"), action);
+            controls = controls.child(command("route-incident", "", tr("改为不期而遇"), false, p, cx, preview));
         }
         let ty = if self.elite { 2 } else { 1 };
         let body = col().gap(px(6.)).child(controls);
@@ -161,22 +161,22 @@ impl Route {
             for (i, (id, value)) in pool.iter().enumerate() {
                 let title = display_name(value, id)
                     .map(str::to_owned)
-                    .unwrap_or_else(|| format!("未命名关卡 {}", i + 1));
+                    .unwrap_or_else(|| tr_format!("未命名关卡 {}", "Unnamed stage {}", i + 1));
                 let button = option(title.clone(), stage == id, p);
                 if stage == id {
                     stages = stages.child(button);
                 } else {
                     let action =
                         json!({"kind":"route", "op":"node", "zone":zone, "node":selected, "type":ty, "stage":id});
-                    let kind = if self.elite { "紧急作战" } else { "普通作战" };
-                    let detail = format!("将 {} 改为{kind}「{title}」", coord(pos));
+                    let kind = if self.elite { tr("紧急作战") } else { tr("普通作战") };
+                    let detail = tr_format!("将 {} 改为{kind}「{title}」", "Change {} to {kind} “{title}”", coord(pos));
                     let preview = on_preview(Console::preview_run_action, detail, action);
                     stages = stages.child(click(("route-stage", i), button, cx, preview));
                 }
             }
             body.child(stages)
         } else {
-            body.child(note("本层没有此类作战关卡。", p))
+            body.child(note(tr("本层没有此类作战关卡。"), p))
         }
     }
 }

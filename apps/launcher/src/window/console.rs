@@ -1,5 +1,6 @@
 mod capture;
 mod catalog;
+pub(super) mod i18n;
 mod layout;
 mod overview;
 mod players;
@@ -35,6 +36,8 @@ struct Confirmation {
     action: Submit,
 }
 
+impl EventEmitter<LocaleChanged> for Console {}
+
 struct Console {
     repo: PathBuf,
     service: Service,
@@ -69,7 +72,7 @@ impl Desktop {
         let launcher_window = window.window_handle();
         let art = match art::console(cx) {
             Ok(art) => art,
-            Err(e) => return self.notice(format!("无法加载控制台插画 · {e:#}"), true, cx),
+            Err(e) => return self.notice(tr_format!("无法加载控制台插画 · {e:#}", "Could not load console artwork · {e:#}"), true, cx),
         };
         let preferred = size(px(1050.), px(728.));
         let initial = cx.primary_display().map_or(preferred, |display| {
@@ -86,7 +89,7 @@ impl Desktop {
                 initial.height.min(px(460.)),
             )),
             titlebar: Some(TitlebarOptions {
-                title: Some(format!("DoctorateNext · Terminal 管理控制台 · {}", service.manage).into()),
+                title: Some(console_title(service.manage).into()),
                 ..TitleBar::title_bar_options()
             }),
             ..Default::default()
@@ -104,9 +107,13 @@ impl Desktop {
             Ok(handle) => {
                 self.consoles.insert(pid, handle);
             }
-            Err(e) => self.notice(format!("无法打开管理控制台 · {e:#}"), true, cx),
+            Err(e) => self.notice(tr_format!("无法打开管理控制台 · {e:#}", "Could not open the admin console · {e:#}"), true, cx),
         }
     }
+}
+
+fn console_title(port: u16) -> String {
+    tr_format!("DoctorateNext · Terminal 管理控制台 · {}", "DoctorateNext · Admin Terminal · {}", port)
 }
 
 fn encode(value: &str) -> String {
@@ -121,7 +128,7 @@ impl TaskWindow for Console {
     fn task_error(&mut self, error: anyhow::Error, w: &mut Window, cx: &mut Context<Self>) {
         if Session::unauthorized(&error) {
             self.logout(w, cx);
-            self.notice("管理令牌无效，请重新登录。", true, cx);
+            self.notice(tr("管理令牌无效，请重新登录。"), true, cx);
         } else {
             if self
                 .session
@@ -130,7 +137,7 @@ impl TaskWindow for Console {
             {
                 self.logout(w, cx);
             }
-            self.notice(format!("{error:#}"), true, cx);
+            self.notice(tr(&format!("{error:#}")), true, cx);
         }
     }
 }
@@ -146,6 +153,12 @@ impl Console {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.subscribe_in(&launcher, w, |app, _, _: &LocaleChanged, w, cx| {
+            w.set_window_title(&console_title(app.service.manage));
+            cx.emit(LocaleChanged);
+            cx.notify();
+        })
+        .detach();
         cx.observe(&launcher, |app, desktop, cx| {
             let theme = desktop.read(cx).theme;
             if theme != app.theme {
@@ -206,11 +219,7 @@ impl Console {
     }
 
     fn token_input(w: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        let input = cx.new(|cx| {
-            InputState::new(w, cx)
-                .masked(true)
-                .placeholder("输入或粘贴管理令牌")
-        });
+        let input = localized_input("输入或粘贴管理令牌", w, cx, |input| input.masked(true));
         cx.subscribe_in(
             &input,
             w,
@@ -229,7 +238,7 @@ impl Console {
     fn login_with_token(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let token = self.token.read(cx).value().trim().to_owned();
         if token.is_empty() {
-            return self.notice("请输入管理令牌", true, cx);
+            return self.notice(tr("请输入管理令牌"), true, cx);
         }
         self.login(Some(token), w, cx);
     }
@@ -242,7 +251,7 @@ impl Console {
         let service = self.service.clone();
         let repo = self.repo.clone();
         self.task(
-            "正在连接本机管理端口…",
+            tr("正在连接本机管理端口…"),
             move || {
                 let session = Session::console(&repo, &service, token)?;
                 let overview = session.get("overview")?;
@@ -302,7 +311,7 @@ impl Console {
 
     fn open_official_import(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some(launcher) = self.launcher.upgrade() else {
-            return self.notice("请回到本机启动台", true, cx);
+            return self.notice(tr("请回到本机启动台"), true, cx);
         };
         if self
             .launcher_window
@@ -310,7 +319,7 @@ impl Console {
                 window.activate_window();
                 launcher.update(app, |desktop, ctx| {
                     if desktop.jobs.busy() {
-                        desktop.notice("启动台正在执行其他操作，请稍后再导入", true, ctx);
+                        desktop.notice(tr("启动台正在执行其他操作，请稍后再导入"), true, ctx);
                         return;
                     }
                     desktop.go(Page::Saves, ctx);
@@ -319,7 +328,7 @@ impl Console {
             })
             .is_err()
         {
-            self.notice("请从本机启动台的存档管理打开官服导入", true, cx);
+            self.notice(tr("请从本机启动台的存档管理打开官服导入"), true, cx);
         }
     }
 
@@ -374,7 +383,7 @@ impl Console {
 
     fn refresh(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         match self.section {
-            Section::Overview => self.refresh_overview("正在刷新服务状态…", w, cx),
+            Section::Overview => self.refresh_overview(tr("正在刷新服务状态…"), w, cx),
             Section::Players => self.refresh_players(w, cx),
             Section::Catalog => self.refresh_catalog(w, cx),
             Section::System => self.refresh_system(w, cx),

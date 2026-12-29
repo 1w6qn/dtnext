@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { get, handle, latestRead, post, runButton, session } from "./api.js";
 import { createBackupPanel } from "./players/backup.js";
 import { createMailPanel } from "./players/mail.js";
@@ -48,7 +49,7 @@ export function createPlayerPage() {
       if (search.pending) {
         search.invalidate();
         $("searchBtn").disabled = false;
-        renderRows("playerRows", [], "可重新搜索此 UID");
+        renderRows("playerRows", [], t("可重新搜索此 UID"));
       }
       return;
     }
@@ -86,7 +87,7 @@ export function createPlayerPage() {
     $("saveImportStatus").hidden = true;
     setImportOpen(false);
     setText("playerCount", "");
-    renderRows("playerRows", [], "输入 UID 以查找玩家");
+    renderRows("playerRows", [], t("输入 UID 以查找玩家"));
   }
 
   function searchPlayers() {
@@ -94,7 +95,7 @@ export function createPlayerPage() {
     const query = new URLSearchParams({q: $("qInput").value.trim(), limit: "50"});
     closePlayer();
     setText("playerCount", "");
-    renderRows("playerRows", [], "正在搜索…");
+    renderRows("playerRows", [], t("正在搜索…"));
     $("searchBtn").disabled = true;
     return search.run(() => get("/players?" + query), (result) => {
       const rows = result.items.map((player) => {
@@ -102,11 +103,13 @@ export function createPlayerPage() {
         tr.dataset.uid = player.uid;
         return tr;
       });
-      renderRows("playerRows", rows, "没有匹配的玩家");
-      const shown = result.truncated ? "显示 " + rows.length + " 条，" : "";
-      setText("playerCount", shown + "共 " + numberFormat.format(result.total) + " 条");
+      renderRows("playerRows", rows, t("没有匹配的玩家"));
+      const total = numberFormat.format(result.total);
+      setText("playerCount", result.truncated
+        ? t("显示 {shown} 条，共 {total} 条", {shown: numberFormat.format(rows.length), total})
+        : t("共 {total} 条", {total}));
     }, (message) => {
-      renderRows("playerRows", [], "搜索失败，请重试");
+      renderRows("playerRows", [], t("搜索失败，请重试"));
       toast(message, true);
     }, () => { $("searchBtn").disabled = false; });
   }
@@ -141,7 +144,7 @@ export function createPlayerPage() {
     setText("detailVersion", player.version);
     setText("partitionMeta", "");
     $("partitionHistory").hidden = true;
-    setText("partitionView", "选择分区以查看内容");
+    setText("partitionView", t("选择分区以查看内容"));
     renderPartitions(player.partitions || []);
     syncBuilding();
     setText("buildingFastForwardStatus", "");
@@ -164,21 +167,21 @@ export function createPlayerPage() {
   }
 
   const partitionGroups = [
-    ["账号与社交", ["status", "social", "nameCard", "avatar", "setting", "birthday"]],
-    ["干员与物资", ["troop", "inventory", "consumable", "gacha", "skin", "shop"]],
-    ["基建", ["building", "diyPreset"]],
-    ["关卡与进度", ["dungeon", "story", "mission", "medal", "activity", "rlv2", "sandbox", "campaign", "tower"]],
-    ["邮件与通知", ["mail", "mailbox", "pushFlags"]],
+    [t("账号与社交"), ["status", "social", "nameCard", "avatar", "setting", "birthday"]],
+    [t("干员与物资"), ["troop", "inventory", "consumable", "gacha", "skin", "shop"]],
+    [t("基建"), ["building", "diyPreset"]],
+    [t("关卡与进度"), ["dungeon", "story", "mission", "medal", "activity", "rlv2", "sandbox", "campaign", "tower"]],
+    [t("邮件与通知"), ["mail", "mailbox", "pushFlags"]],
   ];
   const groupByPartition = new Map(partitionGroups.flatMap(([label, keys]) => keys.map((key) => [key, label])));
 
   function renderPartitions(partitions) {
-    const entries = [...partitionGroups.map(([name]) => name), "其他分区"].flatMap((name) => {
-      const keys = partitions.filter((key) => (groupByPartition.get(key) || "其他分区") === name);
+    const entries = [...partitionGroups.map(([name]) => name), t("其他分区")].flatMap((name) => {
+      const keys = partitions.filter((key) => (groupByPartition.get(key) || t("其他分区")) === name);
       if (!keys.length) return [];
       return [node("li", name, "partition-group muted"), ...keys.map(partitionButton)];
     });
-    if (!entries.length) entries.push(node("li", "暂无分区", "muted"));
+    if (!entries.length) entries.push(node("li", t("暂无分区"), "muted"));
     $("partitionList").replaceChildren(...entries);
   }
 
@@ -203,10 +206,10 @@ export function createPlayerPage() {
     setText("partitionMeta", key);
     $("partitionHistory").hidden = key === "dnExt";
     $("partitionHistory").dataset.key = key;
-    setText("partitionView", "正在读取分区…");
+    setText("partitionView", t("正在读取分区…"));
     const path = playerPath(uid, "/partitions/" + encodeURIComponent(key));
     return partition.run(() => get(path), (data) => {
-      if (data.textPreview !== undefined) setText("partitionView", data.textPreview || "（空内容）");
+      if (data.textPreview !== undefined) setText("partitionView", data.textPreview || t("（空内容）"));
       else renderPartition($("partitionView"), [key], data.json);
       setText("partitionMeta", key + " · " + formatBytes(data.rawLen));
     }, message => setText("partitionView", message), () => { view.pendingPartition = null; });
@@ -226,39 +229,41 @@ export function createPlayerPage() {
     const send = body => post(path, body);
     function stillWritable() {
       if (canWrite(selection)) return true;
-      if (isCurrent()) setText("buildingFastForwardStatus", "已取消");
+      if (isCurrent()) setText("buildingFastForwardStatus", t("已取消"));
       return false;
     }
     let submitted = false;
     try {
-      setText("buildingFastForwardStatus", "正在读取快进序号…");
+      setText("buildingFastForwardStatus", t("正在读取快进序号…"));
       const preview = await send({deltaTime});
       if (!stillWritable()) return;
       if (preview.uid !== uid || preview.applied !== false || !Number.isSafeInteger(preview.serial)) {
-        throw new Error("未收到有效的快进预览");
+        throw new Error(t("未收到有效的快进预览"));
       }
-      const confirmed = await confirmAction("基建快进",
-        "将 UID " + uid + " 的基建推进 " + numberFormat.format(deltaTime) + " 秒。此操作会保存进度，不修改其他玩法时钟。",
-        "确认快进", false);
+      const confirmed = await confirmAction(t("基建快进"),
+        t("将 UID {uid} 的基建推进 {seconds} 秒。此操作会保存进度，不修改其他玩法时钟。", {
+          uid, seconds: numberFormat.format(deltaTime),
+        }),
+        t("确认快进"), false);
       if (!stillWritable()) return;
       if (!confirmed) {
-        setText("buildingFastForwardStatus", "已取消");
+        setText("buildingFastForwardStatus", t("已取消"));
         return;
       }
       submitted = true;
       const result = await send({deltaTime, expectedSerial: preview.serial});
       if (!isCurrent()) return;
       if (result.uid !== uid || result.applied !== true || result.serial !== preview.serial + 1) {
-        throw new Error("未收到有效的快进回执");
+        throw new Error(t("未收到有效的快进回执"));
       }
-      setText("buildingFastForwardStatus", "已快进 " + numberFormat.format(deltaTime) + " 秒，重新进入基建可刷新。");
+      setText("buildingFastForwardStatus", t("已快进 {seconds} 秒，重新进入基建可刷新。", {seconds: numberFormat.format(deltaTime)}));
       timeline.load();
       const building = $("partitionList").querySelector('button[data-key="building"]');
       if (building?.getAttribute("aria-pressed") === "true") void loadPartition(building);
     } catch (error) {
       if (!isCurrent()) return;
       handle(error, message => setText("buildingFastForwardStatus", submitted
-        ? "未确认快进结果。请先查看基建进度，不要立即重复提交。"
+        ? t("未确认快进结果。请先查看基建进度，不要立即重复提交。")
         : message));
     } finally {
       if (isCurrent()) button.disabled = false;
@@ -278,11 +283,12 @@ export function createPlayerPage() {
   }
 
   function importConfirmation(preview, file) {
-    const action = preview.existed ? "覆盖存档" : "创建存档";
-    const source = [preview.nickname, preview.sourceUid && ("官服 UID " + preview.sourceUid),
+    const title = preview.existed ? t("确认覆盖存档") : t("确认创建存档");
+    const action = preview.existed ? t("覆盖存档") : t("创建存档");
+    const source = [preview.nickname, preview.sourceUid && t("官服 UID {uid}", {uid: preview.sourceUid}),
       preview.level != null && ("Lv." + preview.level)].filter(Boolean).join(" · ");
-    const message = "目标私服 UID " + preview.uid + "\n来源 " + (source || file.name);
-    return {action, message};
+    const message = t("目标私服 UID {uid}\n来源 {source}", {uid: preview.uid, source: source || file.name});
+    return {title, action, message};
   }
 
   function importSave() {
@@ -293,24 +299,24 @@ export function createPlayerPage() {
       file === $("saveImportFile").files[0];
     if (!uid || !file || !valid()) return;
     if (!session.hasCsrf) {
-      importStatus("请重新登录管理控制台后再导入。", true);
+      importStatus(t("请重新登录管理控制台后再导入。"), true);
       return;
     }
     return runButton("saveImportBtn", async () => {
-      importStatus("正在读取预览…");
+      importStatus(t("正在读取预览…"));
       const path = playerPath(uid, "/import-save?mode=");
       const preview = await post(path + "preview", file);
-      const {action, message} = importConfirmation(preview, file);
-      if (!valid() || !await confirmAction("确认" + action, message, action, preview.existed) || !valid()) {
-        importStatus("已取消导入。");
+      const {title, action, message} = importConfirmation(preview, file);
+      if (!valid() || !await confirmAction(title, message, action, preview.existed) || !valid()) {
+        importStatus(t("已取消导入。"));
         return;
       }
-      importStatus("正在导入…");
+      importStatus(t("正在导入…"));
       await post(path + (preview.existed ? "replace" : "create"), file);
       $("saveImportFile").value = "";
-      importStatus("已导入到私服 UID " + uid + "。请重新登录游戏以加载存档。");
+      importStatus(t("已导入到私服 UID {uid}。请重新登录游戏以加载存档。", {uid}));
       await refresh(uid);
-    }, message => importStatus(message || "导入失败", true));
+    }, message => importStatus(message || t("导入失败"), true));
   }
 
   function clearLuaGrant() {
@@ -342,12 +348,12 @@ export function createPlayerPage() {
       code.hidden = false;
       code.focus();
       code.select();
-      setText("luaGrantStatus", "仅限该 UID 调整一次龙门币，5 分钟内有效。请勿公开授权码。");
+      setText("luaGrantStatus", t("仅限该 UID 调整一次龙门币，5 分钟内有效。请勿公开授权码。"));
       clearTimeout(grantTimer);
       grantTimer = setTimeout(() => {
         code.value = "";
         code.hidden = true;
-        setText("luaGrantStatus", "授权码已过期。");
+        setText("luaGrantStatus", t("授权码已过期。"));
       }, result.expiresIn * 1000);
     } catch (error) {
       if (selection === view.selection) handle(error);

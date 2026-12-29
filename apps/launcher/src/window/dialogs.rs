@@ -77,16 +77,22 @@ impl Desktop {
     fn preferences(&mut self, prefs: Preferences, cx: &mut Context<Self>) {
         match save(&self.repo, "desktop.json", &prefs) {
             Ok(()) => {
+                let language_changed = self.prefs.locale != prefs.locale;
                 self.prefs = prefs;
                 self.dialog.close();
+                if language_changed {
+                    i18n::apply(self.prefs.locale);
+                    cx.emit(LocaleChanged);
+                    cx.refresh_windows();
+                }
             }
-            Err(e) => self.notice(format!("无法保存设置 · {e:#}"), true, cx),
+            Err(e) => self.notice(tr_format!("无法保存设置 · {e:#}", "Could not save preferences · {e:#}"), true, cx),
         }
     }
 
     pub(super) fn appearance(&mut self, theme: Appearance, cx: &mut Context<Self>) {
         if let Err(e) = save(&self.repo, "appearance.json", &theme) {
-            return self.notice(format!("无法保存主题 · {e:#}"), true, cx);
+            return self.notice(tr_format!("无法保存主题 · {e:#}", "Could not save theme · {e:#}"), true, cx);
         }
         self.theme = theme;
         theme.apply(cx);
@@ -225,7 +231,7 @@ impl Desktop {
                     .child(
                         row()
                             .gap(px(7.))
-                            .child(bold(title, if compact { 14. } else { 17. }, p.text))
+                            .child(bold(tr(title), if compact { 14. } else { 17. }, p.text))
                             .when(matches!(theme, Appearance::Custom(_)), |d| {
                                 d.child(icon("edit", 17., p.text))
                             }),
@@ -242,7 +248,7 @@ impl Desktop {
             }));
         let reset = click(
             "reset",
-            secondary("refresh", "恢复默认", p),
+            secondary("refresh", tr("恢复默认"), p),
             cx,
             |a, _, c| {
                 a.preferences(Preferences::default(), c);
@@ -250,17 +256,32 @@ impl Desktop {
             },
         );
         let start = self.prefs.start.title();
+        let languages = [(Locale::ZhCn, "简体中文"), (Locale::EnUs, "English")];
+        let choices = row().gap(px(6.)).children(languages.map(|(locale, name)| {
+            let selected = self.prefs.locale == locale;
+            let choice = if selected {
+                primary("check", name, p)
+            } else {
+                secondary("", name, p)
+            };
+            click(locale.tag(), choice, cx, move |app, _, cx| {
+                if !selected {
+                    app.preferences(Preferences { locale, ..app.prefs.clone() }, cx);
+                }
+            })
+        }));
         col()
             .flex_shrink_0()
             .child(heading(Page::Settings.title(), p).child(reset))
-            .child(section("外观主题", p).h(px(46.)).pt_0())
+            .child(panel(p).child(line("globe", tr("界面语言"), false, p).child(choices)))
+            .child(section(tr("外观主题"), p).h(px(46.)).pt_0())
             .child(panel(p).child(previews))
-            .child(section("启动与窗口", p))
+            .child(section(tr("启动与窗口"), p))
             .child(
                 panel(p)
                     .child(click(
                         "default-page",
-                        line("home", "默认页面", false, p).child(
+                        line("home", tr("默认页面"), false, p).child(
                             secondary("", start, p)
                                 .gap(px(18.))
                                 .child(icon("down", 17., p.accent)),
@@ -270,7 +291,7 @@ impl Desktop {
                     ))
                     .child(click(
                         "minimize-on-launch",
-                        line("minus", "启动游戏后最小化", true, p)
+                        line("minus", tr("启动游戏后最小化"), true, p)
                             .child(toggle(self.prefs.minimize, p)),
                         cx,
                         |a, _, c| {
@@ -284,7 +305,7 @@ impl Desktop {
                         },
                     )),
             )
-            .child(section("关于", p))
+            .child(section(tr("关于"), p))
             .child(
                 panel(p).child(
                     row()
@@ -297,7 +318,7 @@ impl Desktop {
                         .child(div().flex_1())
                         .child(click(
                             "update",
-                            primary("", "检查更新", p),
+                            primary("", tr("检查更新"), p),
                             cx,
                             |a, w, c| a.pick(Pick::Update, w, c),
                         )),
@@ -314,7 +335,7 @@ impl Desktop {
         let name = slot.map(|s| s.name.clone()).unwrap_or_default();
         let input = cx.new(|c| {
             InputState::new(w, c)
-                .placeholder("输入存档名称")
+                .placeholder(tr("输入存档名称"))
                 .default_value(name)
         });
         input.update(cx, |s, c| s.focus(w, c));
@@ -351,7 +372,7 @@ impl Desktop {
                     }
                 });
                 let [Some(background), Some(panel), Some(text), Some(accent)] = values else {
-                    return self.notice("请使用六位十六进制颜色值", true, c);
+                    return self.notice(tr("请使用六位十六进制颜色值"), true, c);
                 };
                 let custom = CustomColors {
                     background,
@@ -360,7 +381,7 @@ impl Desktop {
                     accent,
                 };
                 if !custom.valid() {
-                    return self.notice("文字与背景、面板的对比度需达到 4.5", true, c);
+                    return self.notice(tr("文字与背景、面板的对比度需达到 4.5"), true, c);
                 }
                 self.appearance(Appearance::Custom(custom), c);
             }
@@ -376,7 +397,7 @@ impl Desktop {
                 let dir = self.client.path.clone();
                 self.dialog.close();
                 self.run(
-                    "正在处理客户端桥…",
+                    tr("正在处理客户端桥…"),
                     move |repo| {
                         job(repo, "client-bridge", &["-GameDir", &dir, "-Action", op])?;
                         Ok(())
@@ -395,9 +416,9 @@ impl Desktop {
                 self.dialog.close();
                 self.run(
                     if restart_with.is_some() {
-                        "正在重启服务…"
+                        tr("正在重启服务…")
                     } else {
-                        "正在保存并停止服务…"
+                        tr("正在保存并停止服务…")
                     },
                     move |repo| {
                         if let Some(target) = restart_with {
@@ -417,7 +438,7 @@ impl Desktop {
                 let sha = info["sha256"].as_str().unwrap_or_default().to_owned();
                 self.dialog.close();
                 self.run(
-                    "正在准备更新…",
+                    tr("正在准备更新…"),
                     move |repo| {
                         job(
                             repo,
@@ -425,7 +446,7 @@ impl Desktop {
                             &["-Action", "queue", "-Archive", &path, "-ExpectedSha", &sha],
                         )
                     },
-                    |a, v, _, c| a.notice(v["message"].as_str().unwrap_or("已安排更新"), false, c),
+                    |a, v, _, c| a.notice(tr(v["message"].as_str().unwrap_or("已安排更新")), false, c),
                     w,
                     c,
                 );
@@ -436,36 +457,36 @@ impl Desktop {
 
     fn modal_content(&self, dialog: &Dialog, cx: &Context<Self>) -> Modal {
         match dialog {
-            Dialog::Mode => Modal::new("选择服务器", self.mode_picker(cx)),
-            Dialog::StartPage => Modal::new("默认页面", self.start_page_picker(cx)),
-            Dialog::Services => Modal::new("切换服务实例", self.service_picker(cx)),
-            Dialog::Slots => Modal::new("选择存档", self.slot_picker(cx)),
+            Dialog::Mode => Modal::new(tr("选择服务器"), self.mode_picker(cx)),
+            Dialog::StartPage => Modal::new(tr("默认页面"), self.start_page_picker(cx)),
+            Dialog::Services => Modal::new(tr("切换服务实例"), self.service_picker(cx)),
+            Dialog::Slots => Modal::new(tr("选择存档"), self.slot_picker(cx)),
             Dialog::Slot(id, input, maxed) => {
                 let title = if id.is_some() {
-                    "重命名存档"
+                    tr("重命名存档")
                 } else {
-                    "新建存档"
+                    tr("新建存档")
                 };
-                Modal::new(title, self.slot_editor(id.is_none(), input, *maxed, cx)).submit("保存")
+                Modal::new(title, self.slot_editor(id.is_none(), input, *maxed, cx)).submit(tr("保存"))
             }
             Dialog::OfficialImport(draft) => Modal::new(
-                "官服只读导入",
+                tr("官服只读导入"),
                 dialog_body().child(self.official_import_body(draft, cx)),
             ),
             Dialog::Colors(inputs) => {
-                Modal::new("自定义主题", self.color_editor(inputs)).submit("应用主题")
+                Modal::new(tr("自定义主题"), self.color_editor(inputs)).submit(tr("应用主题"))
             }
             Dialog::Acquire(schemas) => self.acquire_dialog(schemas.as_deref(), cx),
             Dialog::Release(r) => self.release_dialog(r, cx),
-            Dialog::ClientInfo => Modal::new("客户端检测结果", self.client_details()),
-            Dialog::PluginSummary => Modal::new("插件配置 · 只读", self.plugin_summary()),
-            Dialog::Plugins(info) => Modal::new("插件管理", self.plugin_editor(info, cx)),
+            Dialog::ClientInfo => Modal::new(tr("客户端检测结果"), self.client_details()),
+            Dialog::PluginSummary => Modal::new(tr("插件配置 · 只读"), self.plugin_summary()),
+            Dialog::Plugins(info) => Modal::new(tr("插件管理"), self.plugin_editor(info, cx)),
             Dialog::Bridge(update) => {
                 let body = dialog_body()
-                    .child("请先退出游戏。确认后将更改以下游戏目录的客户端桥。")
+                    .child(tr("请先退出游戏。确认后将更改以下游戏目录的客户端桥。"))
                     .child(self.client.path.clone());
 
-                Modal::new("客户端桥", body).submit(if *update { "更新" } else { "安装" })
+                Modal::new(tr("客户端桥"), body).submit(if *update { tr("更新") } else { tr("安装") })
             }
             Dialog::Stop {
                 service,
@@ -476,7 +497,7 @@ impl Desktop {
                     .child(format!("{}  →  {}", info["oldVersion"], info["newVersion"]))
                     .child(format!("SHA-256    {}", info["sha256"]));
 
-                Modal::new("更新包校验通过", body).submit("安排更新")
+                Modal::new(tr("更新包校验通过"), body).submit(tr("安排更新"))
             }
         }
     }
@@ -491,7 +512,7 @@ impl Desktop {
         let mut content = modal_panel(440., p).child(
             row()
                 .justify_between()
-                .child(bold(title, 22., p.text))
+                .child(bold(title, 22., p.text).min_w_0().whitespace_normal())
                 .child(click("dismiss", ghost("x", "", p.muted), cx, |a, _, _| {
                     a.dialog.close();
                 })),
@@ -501,7 +522,7 @@ impl Desktop {
         }
         let actions = submit.map(|text| {
             modal_actions()
-                .child(click("cancel", secondary("", "取消", p), cx, |a, _, _| a.dialog.close()))
+                .child(click("cancel", secondary("", tr("取消"), p), cx, |a, _, _| a.dialog.close()))
                 .child(click("confirm", primary("", text, p), cx, Self::confirm))
         });
         modal_overlay(34., content, "dialog-body", body, actions)

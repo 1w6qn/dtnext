@@ -1,5 +1,21 @@
 use super::*;
 
+pub(super) fn localized_input<V: EventEmitter<LocaleChanged> + 'static>(
+    placeholder: &'static str,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    configure: impl FnOnce(InputState) -> InputState,
+) -> Entity<InputState> {
+    let owner = cx.entity();
+    cx.new(|cx: &mut Context<InputState>| {
+        cx.subscribe_in(&owner, window, move |input, _, _: &LocaleChanged, w, cx| {
+            input.set_placeholder(tr(placeholder), w, cx);
+        })
+        .detach();
+        configure(InputState::new(window, cx).placeholder(tr(placeholder)))
+    })
+}
+
 pub(super) fn row() -> Div {
     div().flex().flex_row().items_center()
 }
@@ -251,7 +267,7 @@ pub(super) fn tabs(
                     } else {
                         transparent_black()
                     })
-                    .child(bold(title, 19., if active { p.accent } else { p.muted })),
+                    .child(bold(tr(title), 19., if active { p.accent } else { p.muted })),
                 cx,
                 move |app, w, c| select(app, i == 1, w, c),
             )

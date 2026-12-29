@@ -10,7 +10,7 @@ pub(super) enum Pick {
 
 pub(super) fn save(repo: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     let dir = backend::subdirs(repo, &["run", "native-gpui"])?;
-    ensure!(dir == repo.join("run/native-gpui"), "桌面配置目录被重定向");
+    ensure!(dir == repo.join("run/native-gpui"), tr("桌面配置目录被重定向"));
     native::atomic(&dir.join(name), &serde_json::to_vec_pretty(value)?)
 }
 
@@ -20,7 +20,7 @@ impl TaskWindow for Desktop {
     }
 
     fn task_error(&mut self, error: anyhow::Error, _: &mut Window, cx: &mut Context<Self>) {
-        self.notice(format!("{error:#}"), true, cx);
+        self.notice(tr(&format!("{error:#}")), true, cx);
     }
 }
 
@@ -67,7 +67,7 @@ impl Desktop {
 
     pub(super) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.run(
-            "正在检测本地环境…",
+            tr("正在检测本地环境…"),
             |repo| Ok(Environment::read(repo)),
             |app, state, _, cx| app.apply_environment(state, cx),
             window,
@@ -79,20 +79,20 @@ impl Desktop {
         self.backups = BackupView::Slots;
         match state.library {
             Ok(library) => self.library = library,
-            Err(e) => self.notice(format!("读取资源和存档失败 · {e:#}"), true, cx),
+            Err(e) => self.notice(tr_format!("读取资源和存档失败 · {e:#}", "Could not load resources and saves · {e:#}"), true, cx),
         }
         match state.services {
             Ok(list) => self.set_services(list),
-            Err(e) => self.notice(format!("发现服务失败 · {e:#}"), true, cx),
+            Err(e) => self.notice(tr_format!("发现服务失败 · {e:#}", "Server discovery failed · {e:#}"), true, cx),
         }
         match state.client {
             Ok(client) => {
-                let message = client.message.as_deref().unwrap_or("已检测到客户端");
-                self.record("客户端", message.to_owned(), false);
+                let message = client.message.as_deref().unwrap_or(tr("已检测到客户端"));
+                self.record("客户端", tr(message).to_owned(), false);
                 self.client = client;
             }
             Err(e) => {
-                let message = format!("客户端检测失败 · {e:#}");
+                let message = tr_format!("客户端检测失败 · {e:#}", "Client check failed · {e:#}");
                 if !self.client.found {
                     self.client.message = Some(message.clone());
                 }
@@ -130,7 +130,7 @@ impl Desktop {
                 app.service_refresh = None;
                 match result {
                     Ok(v) => app.set_services(v),
-                    Err(e) => app.notice(format!("服务检测失败 · {e:#}"), true, cx),
+                    Err(e) => app.notice(tr_format!("服务检测失败 · {e:#}", "Server check failed · {e:#}"), true, cx),
                 }
                 cx.notify();
             });
@@ -150,7 +150,7 @@ impl Desktop {
                 self.notice(message, false, cx);
             }
             Err(e) => self.notice(
-                format!("{message} · 本地库刷新失败，请在启动台刷新，无需重复提交 · {e:#}"),
+                tr_format!("{message} · 本地库刷新失败，请在启动台刷新，无需重复提交 · {e:#}", "{message} · Library refresh failed. Refresh on Home without resubmitting · {e:#}"),
                 true,
                 cx,
             ),
@@ -163,7 +163,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.write_library("正在更新本地库…", "已更新本地库", update, w, cx);
+        self.write_library(tr("正在更新本地库…"), tr("已更新本地库"), update, w, cx);
     }
 
     fn write_library(
@@ -198,12 +198,12 @@ impl Desktop {
             self.client.version.clone(),
             self.client.resource_version.clone(),
         ) else {
-            return self.notice("请先检测客户端和资源版本", true, cx);
+            return self.notice(tr("请先检测客户端和资源版本"), true, cx);
         };
         let game = self.client.path.clone();
         self.write_library(
-            "正在从本机客户端生成并校验资源包…",
-            "已获取并选用本机资源包",
+            tr("正在从本机客户端生成并校验资源包…"),
+            tr("已获取并选用本机资源包"),
             move |repo| library::acquire(repo, &game, &client, &version, &schemas),
             w,
             cx,
@@ -217,10 +217,10 @@ impl Desktop {
         let dialog = self.dialog.revision;
         let files = matches!(kind, Pick::Update);
         let prompt = match kind {
-            Pick::Resources => "选择包含 release.json 的发布目录",
-            Pick::Schemas => "选择包含 gacha_table.json 的表结构目录",
-            Pick::Client => "选择游戏安装目录",
-            Pick::Update => "选择桌面更新包 ZIP",
+            Pick::Resources => tr("选择包含 release.json 的发布目录"),
+            Pick::Schemas => tr("选择包含 gacha_table.json 的表结构目录"),
+            Pick::Client => tr("选择游戏安装目录"),
+            Pick::Update => tr("选择桌面更新包 ZIP"),
         };
         let request = cx.prompt_for_paths(PathPromptOptions {
             files,
@@ -246,7 +246,7 @@ impl Desktop {
                     Pick::Schemas => {
                         if !backend::safe_path(&path) || !path.join("gacha_table.json").is_file() {
                             return app.notice(
-                                "请选择包含 gacha_table.json 的本机表结构目录",
+                                tr("请选择包含 gacha_table.json 的本机表结构目录"),
                                 true,
                                 cx,
                             );
@@ -257,17 +257,17 @@ impl Desktop {
                         app.edit_library(move |repo| library::import(repo, &path), w, cx)
                     }
                     Pick::Client => app.run(
-                        "正在核对客户端…",
+                        tr("正在核对客户端…"),
                         move |repo| Client::select(repo, &text),
                         |app, info, _, cx| {
                             app.client = info;
-                            app.notice("已保存安装目录", false, cx);
+                            app.notice(tr("已保存安装目录"), false, cx);
                         },
                         w,
                         cx,
                     ),
                     Pick::Update => app.run(
-                        "正在校验更新包…",
+                        tr("正在校验更新包…"),
                         move |repo| {
                             let info = job(
                                 repo,
@@ -316,14 +316,14 @@ impl Desktop {
         let official = launch && self.official;
         if launch && !self.client.found {
             self.go(Page::Client, cx);
-            return self.notice("请先选择游戏安装目录", true, cx);
+            return self.notice(tr("请先选择游戏安装目录"), true, cx);
         }
         if !official
             && launch
             && (!self.client.installed() || self.client.bridge_version_mismatch)
         {
             self.go(Page::Client, cx);
-            return self.notice("请先安装或更新匹配的客户端桥", true, cx);
+            return self.notice(tr("请先安装或更新匹配的客户端桥"), true, cx);
         }
         let request = service::StartRequest {
             slot: self.library.selected_slot.clone(),
@@ -336,9 +336,9 @@ impl Desktop {
         };
         self.run(
             if launch {
-                "正在启动游戏…"
+                tr("正在启动游戏…")
             } else {
-                "正在启动服务…"
+                tr("正在启动服务…")
             },
             move |repo| {
                 if let Some(client) = request.client.as_ref().filter(|_| official) {
@@ -355,14 +355,14 @@ impl Desktop {
                 if let Some((running, result)) = instance {
                     app.service_changed(Some(running), cx);
                     if let Err(e) = result {
-                        return app.notice(format!("服务已启动，游戏未启动 · {e:#}"), true, cx);
+                        return app.notice(tr_format!("服务已启动，游戏未启动 · {e:#}", "Server started but the game failed to launch · {e:#}"), true, cx);
                     }
                 }
                 app.notice(
                     if launch {
-                        "已启动游戏"
+                        tr("已启动游戏")
                     } else {
-                        "本地服务已启动"
+                        tr("本地服务已启动")
                     },
                     false,
                     cx,
@@ -384,20 +384,20 @@ impl Desktop {
             s.managed() && Some(&s.slot) == self.library.selected_slot.as_ref()
         }) else {
             self.backups = BackupView::Slots;
-            return self.notice("请先启动当前存档的本地服务", true, cx);
+            return self.notice(tr("请先启动当前存档的本地服务"), true, cx);
         };
         let s = s.clone();
         self.backups = BackupView::Loading;
         self.run(
             if create {
-                "正在创建备份…"
+                tr("正在创建备份…")
             } else {
-                "正在读取备份…"
+                tr("正在读取备份…")
             },
             move |repo| {
                 let result = if create {
                     s.backup(repo).and_then(|()| {
-                        s.backups(repo).context("备份已创建，列表刷新失败，请重新打开备份记录")
+                        s.backups(repo).context(tr("备份已创建，列表刷新失败，请重新打开备份记录"))
                     })
                 } else {
                     s.backups(repo)
@@ -412,7 +412,7 @@ impl Desktop {
                             app.backups = BackupView::Records(items);
                         }
                         if create {
-                            app.notice("已创建备份", false, cx);
+                            app.notice(tr("已创建备份"), false, cx);
                         }
                     }
                     Err(e) => {

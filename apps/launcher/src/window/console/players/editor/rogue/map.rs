@@ -33,51 +33,51 @@ pub(super) fn display_name<'a>(value: &'a Value, id: &str) -> Option<&'a str> {
 
 fn name<'a>(node: &Value, catalog: &'a Value) -> &'a str {
     if hidden(node) {
-        return "迷雾";
+        return tr("迷雾");
     }
     let kind = node["type"].to_string();
     if let Some(title) = display_name(&catalog["nodeNames"][&kind], &kind) {
         return title;
     }
     match node["type"].as_i64() {
-        Some(1) => "普通作战",
-        Some(2) => "紧急作战",
-        Some(4) => "首领",
-        Some(8 | 4096 | 2097152) => "商店",
-        Some(16) => "休整",
-        Some(32) => "不期而遇",
-        Some(64) => "宝箱",
-        Some(128) => "娱乐",
-        Some(512) => "许愿",
-        Some(1024) => "献祭",
-        Some(2048) => "派遣",
-        Some(8192) => "通道",
-        Some(16384) => "地区委托",
-        Some(32768 | 65536) => "剧情",
-        Some(131072) => "去伪存真",
-        Some(262144) => "狭路相逢",
-        Some(524288) => "指点迷津",
-        Some(1048576) => "误入奇境",
-        Some(4194304) => "曲折密道",
-        Some(8388608) => "险路尽头",
-        Some(16777216) => "险路小径",
-        Some(33554432) => "应急助力",
-        Some(67108864) => "羽瞰点",
-        Some(134217728) => "“居民”据点",
-        Some(268435456) => "林间空地",
-        _ => "特殊",
+        Some(1) => tr("普通作战"),
+        Some(2) => tr("紧急作战"),
+        Some(4) => tr("首领"),
+        Some(8 | 4096 | 2097152) => tr("商店"),
+        Some(16) => tr("休整"),
+        Some(32) => tr("不期而遇"),
+        Some(64) => tr("宝箱"),
+        Some(128) => tr("娱乐"),
+        Some(512) => tr("许愿"),
+        Some(1024) => tr("献祭"),
+        Some(2048) => tr("派遣"),
+        Some(8192) => tr("通道"),
+        Some(16384) => tr("地区委托"),
+        Some(32768 | 65536) => tr("剧情"),
+        Some(131072) => tr("去伪存真"),
+        Some(262144) => tr("狭路相逢"),
+        Some(524288) => tr("指点迷津"),
+        Some(1048576) => tr("误入奇境"),
+        Some(4194304) => tr("曲折密道"),
+        Some(8388608) => tr("险路尽头"),
+        Some(16777216) => tr("险路小径"),
+        Some(33554432) => tr("应急助力"),
+        Some(67108864) => tr("羽瞰点"),
+        Some(134217728) => tr("“居民”据点"),
+        Some(268435456) => tr("林间空地"),
+        _ => tr("特殊"),
     }
 }
 
 pub(super) fn coord(pos: &Value) -> String {
-    format!("第{}列第{}行", pos["x"].as_u64().unwrap_or_default() + 1, pos["y"].as_u64().unwrap_or_default() + 1)
+    tr_format!("第{}列第{}行", "Col {} row {}", pos["x"].as_u64().unwrap_or_default() + 1, pos["y"].as_u64().unwrap_or_default() + 1)
 }
 
 fn area_title(area: &Value, catalog: &Value, order: usize) -> String {
     let id = string(&area["id"]);
     display_name(&catalog["zoneNames"][id], id)
         .map(str::to_owned)
-        .unwrap_or_else(|| format!("区域 {}", order + 1))
+        .unwrap_or_else(|| tr_format!("区域 {}", "Zone {}", order + 1))
 }
 
 #[derive(Default)]
@@ -118,7 +118,7 @@ impl Preview {
             zones.as_object().into_iter().flatten().filter_map(|(key, _)| key.parse().ok()).collect();
         keys.sort_unstable();
         if keys.is_empty() {
-            return (label("尚未进入地图。", 13., p.muted), None);
+            return (label(tr("尚未进入地图。"), 13., p.muted), None);
         }
         let active = cursor["zone"].as_i64().and_then(|z| keys.binary_search(&z).ok());
         let index = self.zone.and_then(|z| keys.binary_search(&z).ok()).or(active).unwrap_or(0);
@@ -129,10 +129,10 @@ impl Preview {
         let mut header = row()
             .gap(px(8.))
             .flex_wrap()
-            .child(bold("地图预览", 15., p.text))
+            .child(bold(tr("地图预览"), 15., p.text))
             .child(label(area_title(area, catalog, index), 13., p.muted).flex_1().truncate());
         if active.is_some() {
-            header = header.child(command("map-locate", "", "定位当前", false, p, cx, |app, _, _| {
+            header = header.child(command("map-locate", "", tr("定位当前"), false, p, cx, |app, _, _| {
                 app.players.rogue_map = Self::default();
             }));
         }
@@ -142,7 +142,7 @@ impl Preview {
             for (i, z) in keys.into_iter().enumerate() {
                 let mut title = area_title(&zones[z.to_string()], catalog, i);
                 if Some(i) == active {
-                    title.push_str(" · 当前");
+                    title.push_str(tr(" · 当前"));
                 }
                 let tab = row()
                     .h(px(28.))
@@ -170,7 +170,7 @@ impl Preview {
             .or_else(|| here.and_then(|pos| nodes.get_key_value(&pos)))
             .or_else(|| nodes.first_key_value());
         let Some((&selected, &entry)) = chosen else {
-            return (body.child(label("此区域没有可显示的节点。", 13., p.muted)), None);
+            return (body.child(label(tr("此区域没有可显示的节点。"), 13., p.muted)), None);
         };
         let cells = &current["module"]["gridZone"]["zones"][zone_id]["nodes"];
         let sky = &current["module"]["sky"]["zones"][&key]["nodes"];
@@ -197,10 +197,10 @@ impl Preview {
             let step = trail.visits.get(&pos).and_then(|steps| steps.first()).copied();
             let visited = step.is_some() || node.get("fts").is_some() || sky[id]["state"] == 3;
             let status = match step {
-                _ if here == Some(pos) => "当前".into(),
-                Some(n) => format!("第 {n} 步"),
-                None if visited => "已访".into(),
-                None if node["zone_end"] == true => "层尾".into(),
+                _ if here == Some(pos) => tr("当前").into(),
+                Some(n) => tr_format!("第 {n} 步", "Step {n}"),
+                None if visited => tr("已访").into(),
+                None if node["zone_end"] == true => tr("层尾").into(),
                 None => coord(&node["pos"]),
             };
             let center = layout.centers[&pos];
@@ -237,13 +237,13 @@ impl Preview {
             .gap(px(12.))
             .flex_wrap()
             .child(row().gap(px(5.)).child(div().w(px(20.)).h(px(4.)).rounded_full().bg(p.good)).child(bold(
-                "已走路线",
+                tr("已走路线"),
                 12.,
                 p.good,
             )))
-            .child(bold("选中节点的去向", 12., p.accent));
+            .child(bold(tr("选中节点的去向"), 12., p.accent));
         if has_locks {
-            legend = legend.child(bold("虚线需解锁", 12., p.warning));
+            legend = legend.child(bold(tr("虚线需解锁"), 12., p.warning));
         }
         let visits = trail.visits.get(&selected).map_or(&[][..], Vec::as_slice);
         body = body.child(viewport).child(legend).child(details(entry.1, catalog, visits, p));
@@ -297,7 +297,7 @@ fn details(node: &Value, catalog: &Value, visits: &[usize], p: Palette) -> Div {
         p.text,
     ));
     if node["zone_end"] == true {
-        line = line.child(label("层尾", 13., p.accent));
+        line = line.child(label(tr("层尾"), 13., p.accent));
     }
     if !hidden(node)
         && let Some(stage) = node["stage"].as_str()
@@ -309,17 +309,17 @@ fn details(node: &Value, catalog: &Value, visits: &[usize], p: Palette) -> Div {
         }
     }
     for step in visits {
-        line = line.child(label(format!("第 {step} 步"), 13., p.good));
+        line = line.child(label(tr_format!("第 {step} 步", "Step {step}"), 13., p.good));
     }
     let edges = list(&node["next"]);
     let mut targets = row().gap(px(8.)).flex_wrap().child(label(
-        if edges.is_empty() { "无后续连线" } else { "通向" },
+        if edges.is_empty() { tr("无后续连线") } else { tr("通向") },
         13.,
         p.muted,
     ));
     for edge in edges {
         let locked = edge["key"] == true;
-        let text = format!("{}{}", coord(edge), if locked { " 锁定" } else { "" });
+        let text = format!("{}{}", coord(edge), if locked { tr(" 锁定") } else { "" });
         targets = targets.child(label(text, 13., if locked { p.warning } else { p.accent }));
     }
     col().gap(px(4.)).child(line).child(targets)

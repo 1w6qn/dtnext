@@ -18,7 +18,7 @@ impl Desktop {
         for (name, official) in [("本地服", false), ("官服", true)] {
             body = body.child(click(
                 name,
-                option(name.into(), self.official == official, p),
+                option(tr(name).into(), self.official == official, p),
                 cx,
                 move |a, _, _| {
                     a.official = official;
@@ -33,10 +33,10 @@ impl Desktop {
     pub(super) fn start_page_picker(&self, cx: &Context<Self>) -> Div {
         let p = self.theme.palette();
         let mut body = dialog_body();
-        for &(page, _) in Page::MENU {
+        for &(page, key) in Page::MENU {
             let name = page.title();
             body = body.child(click(
-                name,
+                key,
                 option(name.into(), self.prefs.start == page, p),
                 cx,
                 move |a, _, c| {
@@ -98,7 +98,7 @@ impl Desktop {
         }
         body = body.child(click(
             "manage-slots",
-            ghost("archive", "存档管理", p.accent),
+            ghost("archive", tr("存档管理"), p.accent),
             cx,
             |a, _, c| a.go(Page::Saves, c),
         ));
@@ -121,7 +121,7 @@ impl Desktop {
                 row()
                     .justify_between()
                     .py(px(6.))
-                    .child(label("满配测试档", 16., p.text))
+                    .child(label(tr("满配测试档"), 16., p.text))
                     .child(toggle(maxed, p)),
                 cx,
                 |a, _, _| {
@@ -138,11 +138,11 @@ impl Desktop {
     pub(super) fn color_editor(&self, inputs: &[Entity<InputState>; 4]) -> Div {
         let p = self.theme.palette();
         let mut body = dialog_body();
-        for (name, input) in ["背景", "面板", "文字", "强调色"].into_iter().zip(inputs) {
+        for (name, input) in [tr("背景"), tr("面板"), tr("文字"), tr("强调色")].into_iter().zip(inputs) {
             body = body.child(
                 row()
                     .gap(px(12.))
-                    .child(label(name, 15., p.text).w(px(60.)))
+                    .child(label(name, 15., p.text).w(px(96.)))
                     .child(div().flex_1().child(Input::new(input))),
             );
         }

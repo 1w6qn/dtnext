@@ -1,6 +1,7 @@
+import { t } from "../i18n.js";
 import { post } from "../api.js";
 import { createPlayerPanel, operationId, playerPath } from "./panel.js";
-import { $, actionButton, confirmAction, formatDateTime, node, onSubmit, pager, setText, toast } from "../ui.js";
+import { $, actionButton, confirmAction, formatDateTime, node, numberFormat, onSubmit, pager, setText, toast } from "../ui.js";
 
 export function createMailPanel(player) {
   const inbox = createPlayerPanel(player, "mailStatus", "ADMIN_MAIL_CONFLICT", syncControls);
@@ -18,8 +19,8 @@ export function createMailPanel(player) {
     $("mailPreview").disabled = inbox.busy;
     $("mailEditCancel").hidden = editing === null;
     $("mailEditCancel").disabled = inbox.busy;
-    setText("mailComposeTitle", editing === null ? "撰写定向邮件／补发道具" : "编辑邮件 #" + editing);
-    setText("mailPreview", editing === null ? "预览邮件" : "预览修改");
+    setText("mailComposeTitle", editing === null ? t("撰写定向邮件／补发道具") : t("编辑邮件 #{id}", {id: editing}));
+    setText("mailPreview", editing === null ? t("预览邮件") : t("预览修改"));
   }
 
   function resetForm() {
@@ -37,7 +38,7 @@ export function createMailPanel(player) {
     $("mailStampField").hidden = !entry.collectionId;
     $("mailStamp").replaceChildren();
     if (entry.collectionId) {
-      $("mailStamp").append(new Option(entry.collectionId, entry.collectionId), new Option("取消盖戳后可修改原文和附件", ""));
+      $("mailStamp").append(new Option(entry.collectionId, entry.collectionId), new Option(t("取消盖戳后可修改原文和附件"), ""));
     }
     $("mailSubject").value = entry.subject;
     $("mailContent").value = entry.content;
@@ -52,11 +53,11 @@ export function createMailPanel(player) {
 
   async function revoke(selection, entry) {
     if (inbox.pending(selection.uid)) return;
-    const approved = await confirmAction("撤回邮件 #" + entry.id,
-      entry.subject + "\n只有未领取的邮件可撤回，附件不会发放。", "确认撤回", true);
+    const approved = await confirmAction(t("撤回邮件 #{id}", {id: entry.id}),
+      t("{subject}\n只有未领取的邮件可撤回，附件不会发放。", {subject: entry.subject}), t("确认撤回"), true);
     if (!approved || !player.canWrite(selection)) return;
     await post(playerPath(selection.uid, "/mails/revoke"), {id: entry.id});
-    toast("邮件已撤回 · #" + entry.id);
+    toast(t("邮件已撤回 · #{id}", {id: entry.id}));
     if (selection !== player.selection) return;
     if (editing === entry.id) resetForm();
     if ($("mailRows").childElementCount <= 1) pages.back();
@@ -86,24 +87,27 @@ export function createMailPanel(player) {
 
   function attachmentLabel(item) {
     const title = item.name && item.name !== item.id ? item.name + " [" + item.id + "]" : item.id;
-    return title + " × " + item.count + (item.expiresAt > 0 ? "（截止 " + formatDateTime(item.expiresAt) + "）" : "");
+    const itemLabel = title + " × " + numberFormat.format(item.count);
+    return item.expiresAt > 0 ? t("{item}（截止 {time}）", {item: itemLabel, time: formatDateTime(item.expiresAt)}) : itemLabel;
   }
 
   function renderEntry(entry) {
     const details = node("details");
     const summary = "#" + entry.id + " · " + entry.subject + " · " +
-      (entry.expired ? "已过期" : entry.received ? "已领取" : entry.claim?.expired ? "附件已过期" : "未领取");
-    const meta = (entry.from || "系统") + " · " + formatDateTime(entry.createdAt) +
-      (entry.expiresAt > 0 ? " · 邮件截止 " + formatDateTime(entry.expiresAt) : "") +
-      (entry.claim?.deadline && entry.claim.deadline !== entry.expiresAt ? " · 领取截止 " + formatDateTime(entry.claim.deadline) : "") +
-      (entry.claim?.error ? " · " + entry.claim.error : "") +
-      (entry.items.length ? " · 附件：" + entry.items.map(attachmentLabel).join("、") : "");
-    details.append(node("summary", summary), node("p", entry.content || "（无正文）"), node("p", meta, "muted"));
+      (entry.expired ? t("已过期") : entry.received ? t("已领取") : entry.claim?.expired ? t("附件已过期") : t("未领取"));
+    const meta = [entry.from || t("系统"), formatDateTime(entry.createdAt)];
+    if (entry.expiresAt > 0) meta.push(t("邮件截止 {time}", {time: formatDateTime(entry.expiresAt)}));
+    if (entry.claim?.deadline && entry.claim.deadline !== entry.expiresAt) {
+      meta.push(t("领取截止 {time}", {time: formatDateTime(entry.claim.deadline)}));
+    }
+    if (entry.claim?.error) meta.push(t(entry.claim.error));
+    if (entry.items.length) meta.push(t("附件：{items}", {items: entry.items.map(attachmentLabel).join(t("、"))}));
+    details.append(node("summary", summary), node("p", entry.content || t("（无正文）")), node("p", meta.join(" · "), "muted"));
     if (entry.editable || entry.revocable) {
       const actions = node("div", "", "actions");
       actions.hidden = !player.writable;
-      if (entry.editable) actions.append(actionButton("编辑", () => startEdit(entry)));
-      if (entry.revocable) actions.append(actionButton("撤回", () => inbox.run(selection => revoke(selection, entry), load)));
+      if (entry.editable) actions.append(actionButton(t("编辑"), () => startEdit(entry)));
+      if (entry.revocable) actions.append(actionButton(t("撤回"), () => inbox.run(selection => revoke(selection, entry), load)));
       details.append(actions);
     }
     return details;
@@ -113,20 +117,22 @@ export function createMailPanel(player) {
     const {offset} = pages;
     const nodes = data.entries.map(renderEntry);
     $("mailRows").replaceChildren(...nodes);
-    setText("mailStatus", nodes.length ? "共 " + data.total + " 封 · 第 " + (offset + 1) + "–" + (offset + nodes.length) + " 封" : "暂无已入箱邮件");
+    setText("mailStatus", nodes.length ? t("共 {total} 封 · 第 {first}–{last} 封", {
+      total: numberFormat.format(data.total), first: numberFormat.format(offset + 1), last: numberFormat.format(offset + nodes.length),
+    }) : t("暂无已入箱邮件"));
     pages.update(data.total, data.limit);
   }
 
   function load() {
     clearEntries();
-    setText("mailStatus", "正在读取邮箱…");
+    setText("mailStatus", t("正在读取邮箱…"));
     return inbox.load("/mails/inbox?offset=" + pages.offset, renderInbox);
   }
 
   async function send(uid, pending) {
     const isEdit = pending.id !== undefined;
     const receipt = await inbox.sendOnce(uid, isEdit ? "/mails/update" : "/mails/send", pending);
-    toast((receipt.alreadySent ? "已确认此前操作" : isEdit ? "邮件已更新" : "邮件已发送") + " · #" + receipt.id);
+    toast((receipt.alreadySent ? t("已确认此前操作") : isEdit ? t("邮件已更新") : t("邮件已发送")) + " · #" + receipt.id);
     if (uid === player.selection.uid) {
       resetForm();
       pages.reset();
@@ -139,7 +145,7 @@ export function createMailPanel(player) {
     for (const line of $("mailItems").value.split("\n").map(line => line.trim()).filter(Boolean)) {
       const fields = line.split(/\s+/);
       if (fields.length < 2 || fields.length > 3 || !/^\d+$/.test(fields[1])) {
-        toast("附件每行填写物品 ID、数量和可选的独立过期时间", true);
+        toast(t("附件每行填写物品 ID、数量和可选的独立过期时间"), true);
         return null;
       }
       const item = {id: fields[0], count: Number(fields[1])};
@@ -148,7 +154,7 @@ export function createMailPanel(player) {
         item.expiresAt = /^-?\d+$/.test(time) ? Number(time) :
           /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/i.test(time) ? Math.floor(Date.parse(time) / 1000) : NaN;
         if (!Number.isSafeInteger(item.expiresAt)) {
-          toast("附件过期时间请填写 Unix 秒或带时区的 RFC 3339 时间", true);
+          toast(t("附件过期时间请填写 Unix 秒或带时区的 RFC 3339 时间"), true);
           return null;
         }
       }
@@ -158,11 +164,16 @@ export function createMailPanel(player) {
   }
 
   function draftSummary(normalized) {
-    const attachments = normalized.items.map(attachmentLabel).join("、");
-    return "目标 UID：" + normalized.uid + "\n发件人：" + normalized.senderId +
-      (normalized.collectionId ? "\n原生盖戳：" + normalized.collectionId : "") +
-      "\n标题：" + normalized.subject + "\n有效期：" + normalized.expireDays + " 天" +
-      "\n附件：" + (attachments || "无") + "\n正文：" + (normalized.content || "无");
+    const attachments = normalized.items.map(attachmentLabel).join(t("、"));
+    return [
+      t("目标 UID：{uid}", {uid: normalized.uid}),
+      t("发件人：{sender}", {sender: normalized.senderId}),
+      normalized.collectionId && t("原生盖戳：{id}", {id: normalized.collectionId}),
+      t("标题：{subject}", {subject: normalized.subject}),
+      t("有效期：{days} 天", {days: normalized.expireDays}),
+      t("附件：{items}", {items: attachments || t("无")}),
+      t("正文：{content}", {content: normalized.content || t("无")}),
+    ].filter(Boolean).join("\n");
   }
 
   async function previewMail(selection) {
@@ -183,9 +194,9 @@ export function createMailPanel(player) {
     if (!player.canWrite(selection)) return;
     const summary = draftSummary(preview.draft);
     const isEdit = editId !== null;
-    const message = isEdit ? "替换 #" + editId + "，重新计算有效期。\n" + summary : summary;
-    if (!await confirmAction(isEdit ? "确认编辑邮件" : "确认发送定向邮件", message,
-      isEdit ? "保存修改" : "发送邮件", false) || !player.canWrite(selection)) return;
+    const message = isEdit ? t("替换 #{id}，重新计算有效期。\n{summary}", {id: editId, summary}) : summary;
+    if (!await confirmAction(isEdit ? t("确认编辑邮件") : t("确认发送定向邮件"), message,
+      isEdit ? t("保存修改") : t("发送邮件"), false) || !player.canWrite(selection)) return;
     const pending = {draft, key: operationId(), digest: preview.digest};
     if (isEdit) pending.id = editId;
     await send(uid, pending);

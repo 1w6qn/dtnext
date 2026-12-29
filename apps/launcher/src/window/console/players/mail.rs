@@ -35,28 +35,18 @@ impl Draft {
             .join("\n");
         Self {
             id: entry["id"].as_i64(),
-            subject: cx.new(|c| {
-                InputState::new(w, c)
-                    .placeholder("邮件标题")
-                    .default_value(string(&entry["subject"]).to_owned())
+            subject: localized_input("邮件标题", w, cx, |input| {
+                input.default_value(string(&entry["subject"]).to_owned())
             }),
-            content: cx.new(|c| {
-                InputState::new(w, c)
-                    .auto_grow(3, 7)
-                    .placeholder("正文")
-                    .default_value(string(&entry["content"]).to_owned())
+            content: localized_input("正文", w, cx, |input| {
+                input.auto_grow(3, 7).default_value(string(&entry["content"]).to_owned())
             }),
-            items: cx.new(|c| {
-                InputState::new(w, c)
-                    .auto_grow(2, 5)
-                    .placeholder("附件每行：物品 ID 数量 [独立过期时刻：Unix秒或RFC3339]")
-                    .default_value(items)
+            items: localized_input("附件每行：物品 ID 数量 [独立过期时刻：Unix秒或RFC3339]", w, cx, |input| {
+                input.auto_grow(2, 5).default_value(items)
             }),
             days: cx.new(|c| InputState::new(w, c).default_value(days.to_string())),
-            sender: cx.new(|c| {
-                InputState::new(w, c)
-                    .placeholder("发件人原生ID（空为罗德岛）")
-                    .default_value(string(&entry["senderId"]).to_owned())
+            sender: localized_input("发件人原生ID（空为罗德岛）", w, cx, |input| {
+                input.default_value(string(&entry["senderId"]).to_owned())
             }),
             collection: string(&entry["collectionId"]).to_owned(),
         }
@@ -73,11 +63,11 @@ impl Draft {
             .filter(|v| !v.is_empty())
         {
             let mut fields = line.split_whitespace();
-            let id = fields.next().context("请填写物品 ID")?;
+            let id = fields.next().context(tr("请填写物品 ID"))?;
             let count = fields
                 .next()
                 .and_then(|n| n.parse::<i64>().ok())
-                .context("附件每行填写物品 ID 和数量")?;
+                .context(tr("附件每行填写物品 ID 和数量"))?;
             let expires = fields
                 .next()
                 .map(|value| {
@@ -86,10 +76,10 @@ impl Draft {
                         .or_else(|_| {
                             chrono::DateTime::parse_from_rfc3339(value).map(|date| date.timestamp())
                         })
-                        .context("附件期限填写Unix秒或RFC3339时间")
+                        .context(tr("附件期限填写Unix秒或RFC3339时间"))
                 })
                 .transpose()?;
-            ensure!(fields.next().is_none(), "每行只能填写一项附件");
+            ensure!(fields.next().is_none(), tr("每行只能填写一项附件"));
             items.push(json!({"id":id,"count":count,"expiresAt":expires}));
         }
         let days = self
@@ -98,7 +88,7 @@ impl Draft {
             .value()
             .trim()
             .parse::<i64>()
-            .context("有效期应为 1 至 90 天")?;
+            .context(tr("有效期应为 1 至 90 天"))?;
         Ok(json!({
             "subject":self.subject.read(cx).value().as_str(),
             "content":self.content.read(cx).value().as_str(),
@@ -110,7 +100,7 @@ impl Draft {
 fn attachments(entry: &Value) -> String {
     let items = list(&entry["items"]);
     if items.is_empty() {
-        return "无".to_owned();
+        return tr("无").to_owned();
     }
     items
         .iter()
@@ -126,13 +116,13 @@ fn attachments(entry: &Value) -> String {
                 let expiry = item["expiresAt"]
                     .as_i64()
                     .filter(|end| *end > 0)
-                    .map(|_| format!("（截止{}）", date(&item["expiresAt"])))
+                    .map(|_| tr_format!("（截止{}）", " (expires {})", date(&item["expiresAt"])))
                     .unwrap_or_default();
                 format!("{title} × {}{expiry}", item["count"])
             }
         })
         .collect::<Vec<_>>()
-        .join("、")
+        .join(tr("、"))
 }
 
 impl Console {
@@ -152,7 +142,7 @@ impl Console {
                 bar = bar.child(command(
                     "mail-templates",
                     "mail",
-                    "历史邮件与模板",
+                    tr("历史邮件与模板"),
                     false,
                     p,
                     cx,
@@ -161,7 +151,7 @@ impl Console {
                 bar = bar.child(command(
                     "new-mail",
                     "mail",
-                    "新建邮件",
+                    tr("新建邮件"),
                     false,
                     p,
                     cx,
@@ -174,7 +164,7 @@ impl Console {
         }
         body = body.child(bar);
         if entries.is_empty() {
-            return body.child(empty("暂无已入箱邮件", p));
+            return body.child(empty(tr("暂无已入箱邮件"), p));
         }
         for (i, entry) in entries.iter().enumerate() {
             body = body.child(self.mail_entry(i, entry, pending.is_none(), cx));
@@ -189,12 +179,12 @@ impl Console {
         let limit = v.data["limit"].as_u64().unwrap_or_default();
         let mut bar = row()
             .gap(px(6.))
-            .child(label(format!("共 {total} 封"), 14., p.muted).flex_1());
+            .child(label(tr_format!("共 {total} 封", "{total} messages"), 14., p.muted).flex_1());
         if offset > 0 {
             bar = bar.child(command(
                 "mail-prev",
                 "",
-                "上一页",
+                tr("上一页"),
                 false,
                 p,
                 cx,
@@ -205,7 +195,7 @@ impl Console {
             bar = bar.child(command(
                 "mail-next",
                 "",
-                "下一页",
+                tr("下一页"),
                 false,
                 p,
                 cx,

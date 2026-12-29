@@ -1,40 +1,41 @@
+import { locale, t } from "./i18n.js";
 import { latestRead } from "./api.js";
-import { $, formatUptime, node, putFields, setText } from "./ui.js";
+import { $, formatUptime, node, numberFormat, putFields, setText } from "./ui.js";
 
 export function createBridgePanel() {
   const filesRead = latestRead();
   const bridgeCapabilities = [
-    ["luaPlugins", "Lua 插件"], ["touchOverlay", "触屏浮层"],
-    ["keyboardShortcuts", "键盘快捷键"], ["maaOnlineImport", "MAA 在线导入"],
+    ["luaPlugins", t("Lua 插件")], ["touchOverlay", t("触屏浮层")],
+    ["keyboardShortcuts", t("键盘快捷键")], ["maaOnlineImport", t("MAA 在线导入")],
   ];
-  const bridgeDate = new Intl.DateTimeFormat("zh-CN", {dateStyle: "medium", timeStyle: "medium"});
+  const bridgeDate = new Intl.DateTimeFormat(locale, {dateStyle: "medium", timeStyle: "medium"});
 
   function bridgeSampleFields(ms, readAt) {
-    if (ms == null) return [["采样时间", "未记录，时效未知"]];
+    if (ms == null) return [[t("采样时间"), t("未记录，时效未知")]];
     if (!Number.isSafeInteger(ms) || ms <= 0 || !Number.isFinite(new Date(ms).getTime())) {
-      return [["采样时间", "时间无效，时效未知"]];
+      return [[t("采样时间"), t("时间无效，时效未知")]];
     }
     return [
-      ["采样时间", bridgeDate.format(ms)],
-      ["读取时距采样", ms > readAt ? "采样晚于读取，请核对时钟" : formatUptime((readAt - ms) / 1000)],
+      [t("采样时间"), bridgeDate.format(ms)],
+      [t("读取时距采样"), ms > readAt ? t("采样晚于读取，请核对时钟") : formatUptime((readAt - ms) / 1000)],
     ];
   }
 
   const count = (n) => Number.isSafeInteger(n) && n >= 0;
-  const platformName = (os) => ["windows", "android", "linux", "macos"].includes(os) ? os : "未知";
+  const platformName = (os) => ["windows", "android", "linux", "macos"].includes(os) ? os : null;
 
   function infoSnapshot(data, sample, version) {
     const caps = data.capabilities;
     if (typeof data.domainReady === "boolean" && count(data.apiCount) &&
         count(data.requests) && count(data.uptimeMs) && typeof caps?.platform === "string") {
       const platform = platformName(caps.platform);
-      const arch = ["x86", "x86_64", "aarch64", "arm"].includes(caps.architecture) ? caps.architecture : "未知";
+      const arch = ["x86", "x86_64", "aarch64", "arm"].includes(caps.architecture) ? caps.architecture : t("未知");
       const features = bridgeCapabilities.map(([key]) => typeof caps[key] === "boolean" ? caps[key] : null);
-      return {kind: "info", source: "桥运行状态 · info", platform, features, version, fields: [
-        ["平台 / 架构", platform + " / " + arch], ["桥包版本", version ?? "未知"], ...sample,
-        ["运行域", data.domainReady ? "已就绪" : "未就绪"], ["API 数量", data.apiCount],
-        ...bridgeCapabilities.map(([, label], i) => [label, features[i] === null ? "未知" : features[i] ? "支持" : "不支持"]),
-        ["累计请求", data.requests], ["运行时间", formatUptime(data.uptimeMs / 1000)],
+      return {kind: "info", source: t("桥运行状态 · info"), platform, features, version, fields: [
+        [t("平台 / 架构"), (platform ?? t("未知")) + " / " + arch], [t("桥包版本"), version ?? t("未知")], ...sample,
+        [t("运行域"), data.domainReady ? t("已就绪") : t("未就绪")], [t("API 数量"), numberFormat.format(data.apiCount)],
+        ...bridgeCapabilities.map(([, label], i) => [label, features[i] === null ? t("未知") : features[i] ? t("支持") : t("不支持")]),
+        [t("累计请求"), numberFormat.format(data.requests)], [t("运行时间"), formatUptime(data.uptimeMs / 1000)],
       ]};
     }
     return null;
@@ -45,26 +46,26 @@ export function createBridgePanel() {
         data.plugins.every((p) => typeof p?.name === "string" && ["builtin", "dynamic"].includes(p.kind))) {
       const builtin = data.plugins.filter((p) => p.kind === "builtin").length;
       const platform = platformName(data.platform);
-      return {kind: "plugins", source: "已加载插件 · plugins", platform, version, fields: [
-        ["平台", platform], ["桥包版本", version ?? "未知"], ...sample,
-        ["已加载", data.count],
-        ["内置 / 动态", builtin + " / " + (data.count - builtin)], ["事件容量", data.eventCapacity],
+      return {kind: "plugins", source: t("已加载插件 · plugins"), platform, version, fields: [
+        [t("平台"), platform ?? t("未知")], [t("桥包版本"), version ?? t("未知")], ...sample,
+        [t("已加载"), numberFormat.format(data.count)],
+        [t("内置 / 动态"), numberFormat.format(builtin) + " / " + numberFormat.format(data.count - builtin)], [t("事件容量"), numberFormat.format(data.eventCapacity)],
       ]};
     }
     return null;
   }
 
   function desktopSnapshot(data, sample) {
-    const states = {clean: "原版客户端", registered: "已校验", unverified: "校验未通过"};
+    const states = {clean: t("原版客户端"), registered: t("已校验"), unverified: t("校验未通过")};
     const configured = data.configuredPlugins;
     if (data.found === true && typeof data.running === "boolean" &&
         typeof data.bridgeStatus === "string" && Object.hasOwn(states, data.bridgeStatus) &&
         (configured === null || (Array.isArray(configured) && configured.every((p) => typeof p?.id === "string")))) {
       const clientVersion = typeof data.version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,5}$/.test(data.version);
-      return {kind: "desktop", source: "桌面检测 · client-inspect", fields: [
-        ["桥安装", states[data.bridgeStatus]], ["客户端版本", clientVersion ? data.version : "未识别"],
-        ...sample, ["客户端进程", data.running ? "运行中" : "未运行"],
-        ["插件配置项", configured?.length ?? "未读取"],
+      return {kind: "desktop", source: t("桌面检测 · client-inspect"), fields: [
+        [t("桥安装"), states[data.bridgeStatus]], [t("客户端版本"), clientVersion ? data.version : t("未识别")],
+        ...sample, [t("客户端进程"), data.running ? t("运行中") : t("未运行")],
+        [t("插件配置项"), configured ? numberFormat.format(configured.length) : t("未读取")],
       ]};
     }
     return null;
@@ -88,16 +89,16 @@ export function createBridgePanel() {
     const reports = snapshots.filter((s) => s.kind !== "desktop");
     if (reports.length > 1) {
       const versions = reports.map((s) => s.version).filter(Boolean);
-      if (new Set(versions).size > 1) hints.push("桥包版本不一致，请核对各份快照的版本。");
-      else if (versions.length === reports.length) hints.push("桥包版本号相同，仍无法确认来自同一构建或同一次运行。");
-      if (versions.length < reports.length) hints.push("有快照缺少有效桥包版本号，无法核对全部版本。");
+      if (new Set(versions).size > 1) hints.push(t("桥包版本不一致，请核对各份快照的版本。"));
+      else if (versions.length === reports.length) hints.push(t("桥包版本号相同，仍无法确认来自同一构建或同一次运行。"));
+      if (versions.length < reports.length) hints.push(t("有快照缺少有效桥包版本号，无法核对全部版本。"));
       const plugins = reports.find((s) => s.kind === "plugins");
-      if (plugins && plugins.platform !== "未知" && infos.every((s) => s.platform !== "未知" && s.platform !== plugins.platform)) {
-        hints.push("plugins 与 info 所报平台不同，请分开解读。");
+      if (plugins && plugins.platform && infos.every((s) => s.platform && s.platform !== plugins.platform)) {
+        hints.push(t("plugins 与 info 所报平台不同，请分开解读。"));
       }
     }
     if (reports.length && reports.length < snapshots.length) {
-      hints.push("桌面检测中的 Windows 客户端版本不参与桥包版本对照。配置项数不能代替已加载插件数。");
+      hints.push(t("桌面检测中的 Windows 客户端版本不参与桥包版本对照。配置项数不能代替已加载插件数。"));
     }
     if (infos.length === 2) {
       const windows = infos.find((s) => s.platform === "windows");
@@ -108,11 +109,13 @@ export function createBridgePanel() {
         if (windows.features[i] === null || android.features[i] === null) return;
         compared++;
         if (windows.features[i] !== android.features[i]) {
-          differences.push(label + (windows.features[i] ? "仅 Windows 报告支持" : "仅 Android 报告支持"));
+          differences.push(t("{label}仅 {platform} 报告支持", {label, platform: windows.features[i] ? "Windows" : "Android"}));
         }
       });
-      if (!compared) hints.push("两份 info 缺少可对照的能力声明。");
-      else hints.push("两份 info 有 " + compared + " 项能力可对照，" + (differences.join("，") || "所报支持情况相同") + "。");
+      if (!compared) hints.push(t("两份 info 缺少可对照的能力声明。"));
+      else hints.push(t("两份 info 有 {count} 项能力可对照，{summary}。", {
+        count: compared, summary: differences.join(t("，")) || t("所报支持情况相同"),
+      }));
     }
     return hints;
   }
@@ -129,17 +132,17 @@ export function createBridgePanel() {
 
   function render(snapshots, readAt) {
     if (snapshots.includes(null)) {
-      setText("bridgeStatus", "无法识别快照，请选择成功返回的 info、plugins 或 client-inspect JSON。");
+      setText("bridgeStatus", t("无法识别快照，请选择成功返回的 info、plugins 或 client-inspect JSON。"));
       return;
     }
     const infos = snapshots.filter((s) => s.kind === "info");
     if (infos.length > 1 && (infos.length !== 2 || !infos.some((s) => s.platform === "windows") ||
         !infos.some((s) => s.platform === "android"))) {
-      setText("bridgeStatus", "同时查看两份 info 时，请分别选择 Windows 和 Android 的快照。");
+      setText("bridgeStatus", t("同时查看两份 info 时，请分别选择 Windows 和 Android 的快照。"));
       return;
     }
     if (["plugins", "desktop"].some((kind) => snapshots.filter((s) => s.kind === kind).length > 1)) {
-      setText("bridgeStatus", "plugins 和 client-inspect 各限一份快照。");
+      setText("bridgeStatus", t("plugins 和 client-inspect 各限一份快照。"));
       return;
     }
     const hints = bridgeComparison(snapshots, infos);
@@ -148,10 +151,12 @@ export function createBridgePanel() {
     const ordered = [...infos, ...snapshots.filter((s) => s.kind !== "info")];
     $("bridgeSnapshots").replaceChildren(...ordered.map(({source, fields}) => {
       const list = node("dl", "", "module-fields");
-      putFields(list, [["快照来源", source], ...fields]);
+      putFields(list, [[t("快照来源"), source], ...fields]);
       return list;
     }));
-    setText("bridgeStatus", bridgeDate.format(readAt) + " 读取 " + snapshots.length + " 份独立快照，时间按浏览器本地时区显示。");
+    setText("bridgeStatus", t("{time} 读取 {count} 份独立快照，时间按浏览器本地时区显示。", {
+      time: bridgeDate.format(readAt), count: snapshots.length,
+    }));
   }
 
   function read() {
@@ -159,16 +164,16 @@ export function createBridgePanel() {
     if (!files.length) return;
     reset();
     if (files.length > 4 || files.some((file) => file.size > 1024 * 1024)) {
-      setText("bridgeStatus", "一次最多选择 4 份快照，每份不超过 1 MiB。");
+      setText("bridgeStatus", t("一次最多选择 4 份快照，每份不超过 1 MiB。"));
       return;
     }
     $("bridgeClear").hidden = false;
-    setText("bridgeStatus", "正在读取快照…");
+    setText("bridgeStatus", t("正在读取快照…"));
     const readAt = Date.now();
     return filesRead.run(
       () => Promise.all(files.map(async file => bridgeSnapshot(JSON.parse(await file.text()), readAt))),
       snapshots => render(snapshots, readAt),
-      () => setText("bridgeStatus", "读取失败，请检查文件是否为有效的 UTF-8 JSON。"),
+      () => setText("bridgeStatus", t("读取失败，请检查文件是否为有效的 UTF-8 JSON。")),
     );
   }
 

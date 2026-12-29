@@ -62,7 +62,7 @@ impl Client {
         let dir = if path.try_exists()? {
             backend::read_json(&path, 16384)?["path"]
                 .as_str()
-                .context("游戏安装目录配置缺少路径")?
+                .context(tr("游戏安装目录配置缺少路径"))?
                 .to_owned()
         } else {
             String::new()
@@ -72,7 +72,7 @@ impl Client {
 
     fn inspect_dir(repo: &Path, dir: &str) -> Result<Self> {
         let info = job(repo, "client-inspect", &["-GameDir", dir])?;
-        serde_json::from_value(info).context("客户端检测结果无效")
+        serde_json::from_value(info).context(tr("客户端检测结果无效"))
     }
 
     pub(super) fn select(repo: &Path, dir: &str) -> Result<Self> {
@@ -80,7 +80,7 @@ impl Client {
         ensure!(
             client.found,
             "{}",
-            client.message.as_deref().unwrap_or("未找到客户端")
+            tr(client.message.as_deref().unwrap_or("未找到客户端"))
         );
         tasks::save(
             repo,
@@ -165,7 +165,7 @@ impl Plugins {
             ]);
         }
         let info = job(repo, "client-plugins", &args)?;
-        serde_json::from_value(info).context("插件配置结果无效")
+        serde_json::from_value(info).context(tr("插件配置结果无效"))
     }
 
     pub(super) fn switches(&self) -> impl Iterator<Item = (&str, bool, Option<PluginChange>)> {
@@ -198,12 +198,12 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let (title, build) = match purpose {
-            Inspection::Resources => ("正在检测本机资源版本…", None),
-            Inspection::Components => ("正在检查本地组件…", None),
+            Inspection::Resources => (tr("正在检测本机资源版本…"), None),
+            Inspection::Components => (tr("正在检查本地组件…"), None),
             Inspection::BuildBridge { .. } => {
-                ("正在离线构建客户端桥和插件配置工具…", Some("client-bridge"))
+                (tr("正在离线构建客户端桥和插件配置工具…"), Some("client-bridge"))
             }
-            Inspection::BuildTools => ("正在离线构建本地服务和工具…", Some("tools")),
+            Inspection::BuildTools => (tr("正在离线构建本地服务和工具…"), Some("tools")),
         };
         let dialog = self.dialog.revision;
         self.run(
@@ -243,7 +243,7 @@ impl Desktop {
         } else if self.client.can_edit_plugins() {
             self.plugins(None, w, cx);
         } else {
-            self.notice("请先选择游戏目录并核对客户端桥安装状态", true, cx);
+            self.notice(tr("请先选择游戏目录并核对客户端桥安装状态"), true, cx);
         }
     }
 
@@ -258,9 +258,9 @@ impl Desktop {
         let saving = change.is_some();
         self.run(
             if saving {
-                "正在保存插件配置…"
+                tr("正在保存插件配置…")
             } else {
-                "正在读取插件配置…"
+                tr("正在读取插件配置…")
             },
             move |repo| {
                 let plugins = Plugins::request(repo, &dir, change)?;
@@ -271,11 +271,11 @@ impl Desktop {
                     Ok(client) => app.client = client,
                     Err(error) => {
                         let action = if saving {
-                            "插件配置已提交，请勿重复提交"
+                            tr("插件配置已提交，请勿重复提交")
                         } else {
-                            "已读取插件配置"
+                            tr("已读取插件配置")
                         };
-                        app.notice(format!("{action} · 客户端检测失败 · {error:#}"), true, cx);
+                        app.notice(tr_format!("{action} · 客户端检测失败 · {error:#}", "{action} · Client check failed · {error:#}"), true, cx);
                     }
                 }
                 if app.dialog.revision == dialog {

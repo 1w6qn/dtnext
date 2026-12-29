@@ -13,9 +13,9 @@ impl Desktop {
         let height =
             (f32::from(size.height) - 379.).clamp(260., (available * 0.42).clamp(260., 470.));
         let info = if self.service.is_some() {
-            status("本地服务运行中", p.good)
+            status(tr("本地服务运行中"), p.good)
         } else {
-            status("未发现本地服务", p.muted)
+            status(tr("未发现本地服务"), p.muted)
         };
         let client = self
             .client
@@ -24,11 +24,11 @@ impl Desktop {
             .map(|v| format!("Windows   {v}"))
             .unwrap_or_else(|| {
                 if self.client.pending() {
-                    "检测中…"
+                    tr("检测中…")
                 } else if self.client.path.is_empty() {
-                    "选择安装目录"
+                    tr("选择安装目录")
                 } else {
-                    "版本未知"
+                    tr("版本未知")
                 }
                 .into()
             });
@@ -37,14 +37,14 @@ impl Desktop {
                 .resource_version
                 .as_deref()
                 .map(resource_date)
-                .unwrap_or_else(|| "未检测到".into())
+                .unwrap_or_else(|| tr("未检测到").into())
         } else {
             self.release()
                 .map(|r| resource_date(&r.version))
-                .unwrap_or_else(|| "获取资源包".into())
+                .unwrap_or_else(|| tr("获取资源包").into())
         };
         let addr = if self.official {
-            "官方服务器".to_owned()
+            tr("官方服务器").to_owned()
         } else {
             format!(
                 "127.0.0.1:{}",
@@ -55,7 +55,7 @@ impl Desktop {
         };
         let slot = self
             .slot()
-            .map_or("选择存档", |s| s.name.as_str())
+            .map_or(tr("选择存档"), |s| s.name.as_str())
             .to_owned();
         let mut hero = banner(&self.art.home, height, compact)
             .items_start()
@@ -64,7 +64,7 @@ impl Desktop {
                 "mode",
                 ghost(
                     "server",
-                    if self.official { "官服" } else { "本地服" },
+                    if self.official { tr("官服") } else { tr("本地服") },
                     white(),
                 )
                 .child(icon("down", 17., white())),
@@ -72,7 +72,7 @@ impl Desktop {
                 |a, _, _| a.dialog.show(Dialog::Mode),
             ))
             .child(
-                bold("明日方舟", if compact { 36. } else { 44. }, white())
+                bold(tr("明日方舟"), if compact { 36. } else { 44. }, white())
                     .font_weight(FontWeight::BOLD),
             );
         if !self.official {
@@ -106,7 +106,7 @@ impl Desktop {
                 .h(px(52.))
                 .rounded(px(12.))
                 .child(icon("play", 24., p.on_primary))
-                .child(bold("启动游戏", 21., p.on_primary)),
+                .child(bold(tr("启动游戏"), 21., p.on_primary)),
             cx,
             |a, w, c| a.start(true, w, c),
         ));
@@ -114,7 +114,7 @@ impl Desktop {
         for (i, (key, text, value, page)) in [
             ("monitor", Page::Client.title(), client, Page::Client),
             ("box", Page::Resources.title(), version, Page::Resources),
-            ("server", "服务地址", addr, Page::Server),
+            ("server", tr("服务地址"), addr, Page::Server),
         ]
         .into_iter()
         .enumerate()
@@ -151,7 +151,7 @@ impl Desktop {
                 ))),
             )
             .child(hero)
-            .child(section("启动配置", p))
+            .child(section(tr("启动配置"), p))
             .child(config)
     }
 }

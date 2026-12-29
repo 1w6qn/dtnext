@@ -1,8 +1,11 @@
+import { t } from "./i18n.js";
 import { $, toast } from "./ui.js";
 
 const csrfKey = "dtnext-admin-csrf";
+const languageButtons = document.querySelectorAll("[data-language]");
 let csrf = sessionStorage.getItem(csrfKey) || "";
 let requests = new AbortController();
+let pendingWrites = 0;
 
 export const session = {
   onExpired: null,
@@ -27,8 +30,27 @@ export function get(path) {
   return request(path, "GET");
 }
 
-export function post(path, data) {
-  return request(path, "POST", data instanceof Blob ? data : JSON.stringify(data));
+export async function post(path, data) {
+  // 切换语言会刷新页面，须等所有并发写入都收到回执。
+  pendingWrites++;
+  for (const button of languageButtons) button.disabled = true;
+  try {
+    return await request(path, "POST", data instanceof Blob ? data : JSON.stringify(data));
+  } finally {
+    if (--pendingWrites === 0) {
+      for (const button of languageButtons) button.disabled = false;
+    }
+  }
+}
+
+function errorMessage(message) {
+  const size = /^请求体超过上限 (\d+) 字节$/.exec(message);
+  if (size) return t("请求体超过上限 {max} 字节", {max: size[1]});
+  const missing = /^序号 (\d+) 不在该玩家当前保留的历史中，请刷新时间轴$/.exec(message);
+  if (missing) return t("序号 {seq} 不在该玩家当前保留的历史中，请刷新时间轴", {seq: missing[1]});
+  const omitted = /^序号 (\d+) 的 (.+) 分区变化过大，无法准确还原更早的内容$/.exec(message);
+  if (omitted) return t("序号 {seq} 的 {key} 分区变化过大，无法准确还原更早的内容", {seq: omitted[1], key: omitted[2]});
+  return t(message);
 }
 
 async function request(path, method, body) {
@@ -37,7 +59,7 @@ async function request(path, method, body) {
   if (method === "POST" && csrf) headers.set("X-CSRF-Token", csrf);
   const {signal} = requests;
   const writes = method === "POST" && !path.startsWith("/session/");
-  const unknown = "未收到最终写入回执，结果未知；请刷新核对，不要重复提交。";
+  const unknown = t("未收到最终写入回执，结果未知；请刷新核对，不要重复提交。");
   let response;
   try {
     response = await fetch("/admin/v1" + path, {
@@ -50,7 +72,9 @@ async function request(path, method, body) {
   const payload = await response.json().catch(() => null);
   signal.throwIfAborted();
   if (response.ok && payload?.ok) return payload.data;
-  const error = new Error(payload?.error?.msg || (writes ? unknown : "请求失败（HTTP " + response.status + "）"));
+  const message = payload?.error?.msg;
+  const error = new Error(message ? errorMessage(message)
+    : writes ? unknown : t("请求失败（HTTP {status}）", {status: response.status}));
   error.code = payload?.error?.code;
   error.auth = response.status === 401 || payload?.error?.code === "ADMIN_FORBIDDEN_CSRF";
   throw error;
@@ -59,7 +83,7 @@ async function request(path, method, body) {
 export function handle(error, report = message => toast(message, true)) {
   if (error.name === "AbortError") return;
   if (error.auth) session.onExpired();
-  else report(error.message || "请求失败");
+  else report(error.message || t("请求失败"));
 }
 
 export async function runButton(id, work, report) {

@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 dtnext-data = { path = "../../foundation/data" }
+dtnext-i18n = { path = "../../foundation/i18n" }
 dtnext-ops = { path = "../../engine/ops" }
 zeroize = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }

@@ -64,7 +64,7 @@ impl Capture {
             .child(command(
                 "capture-filter",
                 "search",
-                "筛选",
+                tr("筛选"),
                 true,
                 p,
                 cx,
@@ -85,9 +85,9 @@ impl Capture {
         let Some(items) = self.page["items"].as_array() else {
             return empty(
                 if busy {
-                    "正在读取抓包记录…"
+                    tr("正在读取抓包记录…")
                 } else {
-                    "读取失败，请刷新重试"
+                    tr("读取失败，请刷新重试")
                 },
                 p,
             );
@@ -95,9 +95,9 @@ impl Capture {
         if items.is_empty() {
             return empty(
                 if self.query.is_empty() {
-                    "暂无抓包记录"
+                    tr("暂无抓包记录")
                 } else {
-                    "没有符合筛选条件的请求"
+                    tr("没有符合筛选条件的请求")
                 },
                 p,
             );
@@ -147,10 +147,10 @@ impl Capture {
                 move |app, w, cx| {
                     let route = format!("capture/{seq}");
                     app.run(
-                        "读取请求详情",
+                        tr("读取请求详情"),
                         move |session| {
                             let mut data = session.get(&route)?;
-                            let mut item = data.get_mut("item").context("缺少请求详情")?.take();
+                            let mut item = data.get_mut("item").context(tr("缺少请求详情"))?.take();
                             for key in ["reqBody", "respBody"] {
                                 if let Some(raw) = item[key].as_str()
                                     && let Ok(value) = serde_json::from_str::<Value>(raw)
@@ -170,11 +170,11 @@ impl Capture {
         });
         col()
             .child(columns(
-                header("时间"),
-                header("来源"),
-                header("请求路径"),
-                header("状态"),
-                header("耗时"),
+                header(tr("时间")),
+                header(tr("来源")),
+                header(tr("请求路径")),
+                header(tr("状态")),
+                header(tr("耗时")),
             ))
             .child(
                 col()
@@ -230,18 +230,18 @@ impl Console {
 
     fn clear_capture(&mut self, _: &mut Window, _: &mut Context<Self>) {
         self.confirm(
-            "清空请求记录",
-            "将清空缓冲区中的全部抓包记录，包括未显示的记录。",
-            "清空记录",
+            tr("清空请求记录"),
+            tr("将清空缓冲区中的全部抓包记录，包括未显示的记录。"),
+            tr("清空记录"),
             |app, w, cx| {
                 app.run(
-                    "清空请求记录",
+                    tr("清空请求记录"),
                     |session| session.post("capture/clear", &json!({})),
                     |app, result, w, cx| {
                         app.capture.detail = None;
                         app.capture.page = Value::Null;
                         app.notice(
-                            format!("已清空 {} 条抓包记录", result["cleared"]),
+                            tr_format!("已清空 {} 条抓包记录", "Cleared {} requests", result["cleared"]),
                             false,
                             cx,
                         );
@@ -257,10 +257,10 @@ impl Console {
     fn export_capture(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let repo = self.repo.clone();
         self.run(
-            "导出全部抓包记录",
+            tr("导出全部抓包记录"),
             move |session| {
                 let page = session.get("capture/export")?;
-                let items = page["items"].as_array().context("导出响应缺少抓包记录")?;
+                let items = page["items"].as_array().context(tr("导出响应缺少抓包记录"))?;
                 let dir =
                     crate::backend::subdirs(&repo, &["run", "native-gpui", "reports", "capture"])?;
                 let path = dir.join(
@@ -271,7 +271,7 @@ impl Console {
                 let mut file = BufWriter::new(std::fs::File::create_new(&path)?);
                 for item in items {
                     let at = timestamp(item)
-                        .context("抓包时间无效")?
+                        .context(tr("抓包时间无效"))?
                         .to_rfc3339_opts(SecondsFormat::Millis, true);
                     let mut line = json!({"at": at});
                     for key in [
@@ -297,7 +297,7 @@ impl Console {
             },
             |app, (path, count), _, cx| {
                 cx.reveal_path(Path::new(&crate::path_text(&path)));
-                app.notice(format!("已导出 {count} 条抓包记录"), false, cx);
+                app.notice(tr_format!("已导出 {count} 条抓包记录", "Exported {count} requests"), false, cx);
             },
             w,
             cx,
@@ -311,15 +311,15 @@ impl Console {
         let tools = row()
             .gap(px(8.))
             .child(if c.paused {
-                status("已暂停", p.warning)
+                status(tr("已暂停"), p.warning)
             } else {
-                status("自动刷新", p.good)
+                status(tr("自动刷新"), p.good)
             })
             .child(div().flex_1())
             .child(command(
                 "capture-pause",
                 if c.paused { "play" } else { "pause" },
-                if c.paused { "继续" } else { "暂停" },
+                if c.paused { tr("继续") } else { tr("暂停") },
                 false,
                 p,
                 cx,
@@ -331,7 +331,7 @@ impl Console {
             .child(command(
                 "capture-export",
                 "download",
-                "导出",
+                tr("导出"),
                 false,
                 p,
                 cx,
@@ -340,13 +340,13 @@ impl Console {
             .child(command(
                 "capture-clear",
                 "trash",
-                "清空",
+                tr("清空"),
                 false,
                 p,
                 cx,
                 Self::clear_capture,
             ));
-        let records = card("请求记录", p)
+        let records = card(tr("请求记录"), p)
             .child(
                 col()
                     .px(px(18.))
@@ -355,8 +355,8 @@ impl Console {
                     .child(c.filters(compact, p, cx))
                     .when(!stats.is_null(), |v| {
                         v.child(label(
-                            format!(
-                                "缓冲区 {} / {}　·　已淘汰 {}",
+                            tr_format!(
+                                "缓冲区 {} / {}　·　已淘汰 {}", "Buffer {} / {}  ·  Evicted {}",
                                 stats["stored"], stats["capacity"], stats["dropped"]
                             ),
                             14.,
@@ -397,14 +397,14 @@ fn selector(
             row()
                 .w(px(106.))
                 .justify_between()
-                .child(label(options[selected].1, 15., p.text))
+                .child(label(tr(options[selected].1), 15., p.text))
                 .child(icon("down", 17., p.muted)),
         )
         .dropdown_menu(move |menu, _, _| {
             let mut menu = menu.min_w(px(142.));
             for (i, &(_, name)) in options.iter().enumerate() {
                 let owner = owner.clone();
-                menu = menu.item(PopupMenuItem::new(name).checked(selected == i).on_click(
+                menu = menu.item(PopupMenuItem::new(tr(name)).checked(selected == i).on_click(
                     move |_, w, cx| {
                         let _ = owner.update(cx, |app, cx| {
                             if !app.jobs.busy() {
@@ -429,9 +429,9 @@ fn text(item: &Value, key: &str) -> String {
 
 fn source(item: &Value) -> String {
     match item["source"].as_str() {
-        Some("server") => "本服",
-        Some("official-pc") => "官方客户端",
-        Some("") | None => "外部",
+        Some("server") => tr("本服"),
+        Some("official-pc") => tr("官方客户端"),
+        Some("") | None => tr("外部"),
         Some(other) => other,
     }
     .to_owned()
@@ -457,19 +457,19 @@ fn request_detail(item: &Value, compact: bool, p: Palette, cx: &Context<Console>
     let bodies = if compact { col() } else { row().items_start() }
         .gap(px(14.))
         .children(
-            [("请求体", "req"), ("响应体", "resp")]
+            [(tr("请求体"), "req"), (tr("响应体"), "resp")]
                 .into_iter()
                 .map(|(name, key)| {
                     let bytes = &item[format!("{key}Bytes")];
                     let body = if item[format!("{key}Truncated")] == true {
-                        "正文超限，未记录".to_owned()
+                        tr("正文超限，未记录").to_owned()
                     } else if let Some(raw) = item[format!("{key}Body")]
                         .as_str()
                         .filter(|s| !s.is_empty())
                     {
                         raw.to_owned()
                     } else {
-                        "（无）".to_owned()
+                        tr("（无）").to_owned()
                     };
                     col()
                         .min_w_0()
@@ -479,7 +479,7 @@ fn request_detail(item: &Value, compact: bool, p: Palette, cx: &Context<Console>
                         .child(code_block(body, p))
                 }),
         );
-    card(format!("请求详情 #{}", item["seq"]), p).child(
+    card(tr_format!("请求详情 #{}", "Request #{}", item["seq"]), p).child(
         col()
             .px(px(18.))
             .pb(px(18.))
@@ -503,7 +503,7 @@ fn request_detail(item: &Value, compact: bool, p: Palette, cx: &Context<Console>
                     .child(command(
                         "capture-close",
                         "x",
-                        "关闭",
+                        tr("关闭"),
                         false,
                         p,
                         cx,
@@ -514,10 +514,10 @@ fn request_detail(item: &Value, compact: bool, p: Palette, cx: &Context<Console>
             .child(bodies)
             .child(pairs(
                 [
-                    ("时间".into(), time(item, "%Y-%m-%d %H:%M:%S%.3f")),
+                    (tr("时间").into(), time(item, "%Y-%m-%d %H:%M:%S%.3f")),
                     ("UID".into(), text(item, "uid")),
                     ("UA".into(), text(item, "userAgent")),
-                    ("说明".into(), text(item, "note")),
+                    (tr("说明").into(), text(item, "note")),
                 ],
                 p,
             )),

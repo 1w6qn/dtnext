@@ -56,7 +56,7 @@ impl Filters {
 
     pub(super) fn buttons(&self, p: Palette, cx: &Context<Desktop>) -> Div {
         let button = |id: &'static str, title: &'static str, change: fn(&mut Filters)| {
-            click(id, secondary("", title, p), cx, move |app, _, _| {
+            click(id, secondary("", tr(title), p), cx, move |app, _, _| {
                 let records = &mut app.observation.records;
                 change(&mut records.filters);
                 records.offset = 0;

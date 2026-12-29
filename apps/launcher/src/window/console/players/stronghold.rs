@@ -40,10 +40,10 @@ impl Stronghold {
         p: Palette,
         cx: &Context<Console>,
     ) -> Div {
-        let coin = NumberField::new("roundCoin", "回合金币", 0, 255);
+        let coin = NumberField::new("roundCoin", tr("回合金币"), 0, 255);
         body = body.child(coin.row(&round["coin"], self, writable, p, cx));
         if let Some(max) = round["maxHp"].as_i64() {
-            let hp = NumberField::new("roundHp", "回合生命", 1, max);
+            let hp = NumberField::new("roundHp", tr("回合生命"), 1, max);
             body = body.child(hp.row(&round["hp"], self, writable, p, cx));
         }
         body.child(self.lineup(round, writable, p, cx))
@@ -59,7 +59,7 @@ impl Stronghold {
             let mut entry = row()
                 .min_h(px(32.))
                 .gap(px(10.))
-                .child(label(if deployed { "在场" } else { "替补" }, 13., p.muted))
+                .child(label(if deployed { tr("在场") } else { tr("替补") }, 13., p.muted))
                 .child(bold(name.clone(), 14., p.text).flex_1().truncate());
             if can_swap && deployed {
                 let selected = self.draft == Draft::Swap(i);
@@ -67,9 +67,9 @@ impl Stronghold {
                     ("swap-out", i),
                     "",
                     if selected {
-                        "取消换下"
+                        tr("取消换下")
                     } else {
-                        "选为换下"
+                        tr("选为换下")
                     },
                     selected,
                     p,
@@ -89,11 +89,11 @@ impl Stronghold {
                 let (Some(from), Some(to)) = (out["id"].as_i64(), unit["id"].as_i64()) else {
                     continue;
                 };
-                let detail = format!("换下 {}  #{from}\n换上 {name}", string(&out["label"]));
+                let detail = tr_format!("换下 {}  #{from}\n换上 {name}", "Remove {}  #{from}\nAdd {name}", string(&out["label"]));
                 entry = entry.child(command(
                     ("swap-in", i),
                     "",
-                    "预览换上",
+                    tr("预览换上"),
                     true,
                     p,
                     cx,
@@ -111,11 +111,11 @@ impl Console {
         let p = self.theme.palette();
         let data = &self.players.data;
         let Some(view) = &self.players.stronghold else {
-            return empty("请刷新卫戍协议存档", p);
+            return empty(tr("请刷新卫戍协议存档"), p);
         };
         let seasons = list(&data["seasons"]);
         let Some(season) = seasons.get(view.season) else {
-            return empty("该玩家暂无卫戍协议赛季存档", p);
+            return empty(tr("该玩家暂无卫戍协议赛季存档"), p);
         };
         let tabs = view.season_tabs(seasons, p, cx);
         let round = &data["roundEditor"];
@@ -135,18 +135,18 @@ impl Console {
                     .text_size(px(13.))
                     .text_color(p.muted)
                     .child(if preparing {
-                        "保存后将同步到游戏。若在游戏中进行了操作，请刷新后再编辑。"
+                        tr("保存后将同步到游戏。若在游戏中进行了操作，请刷新后再编辑。")
                     } else {
-                        "暂停期间可调整本回合，继续模拟时生效。"
+                        tr("暂停期间可调整本回合，继续模拟时生效。")
                     }),
             );
         }
 
         if has_editor {
-            let phase = if preparing { "整备中" } else { "已暂停" };
+            let phase = if preparing { tr("整备中") } else { tr("已暂停") };
             body = body.child(bold(
-                format!(
-                    "单人模拟 · 第 {} 回合{phase}　金币 {}　生命 {}/{}",
+                tr_format!(
+                    "单人模拟 · 第 {} 回合{phase}　金币 {}　生命 {}/{}", "Solo · Round {}{phase}  Coins {}  HP {}/{}",
                     round["round"], round["coin"], round["hp"], round["maxHp"]
                 ),
                 15.,
@@ -184,14 +184,14 @@ impl Console {
         if key.starts_with("round") {
             let round = &data["roundEditor"];
             payload["roundRevision"] = round["revision"].clone();
-            preview.push_str(&format!("单人模拟 · 第 {} 回合\n", round["round"]));
+            preview.push_str(&tr_format!("单人模拟 · 第 {} 回合\n", "Solo · Round {}\n", round["round"]));
         }
         preview.push_str(detail);
         let route = self.players.route("stronghold/save");
         self.confirm(
-            "卫戍协议修改预览",
+            tr("卫戍协议修改预览"),
             preview,
-            "确认保存",
+            tr("确认保存"),
             move |app, w, c| app.save_stronghold(uid, route, payload, w, c),
         );
     }
@@ -208,20 +208,20 @@ impl Console {
             || (payload.get("roundRevision").is_some()
                 && payload["roundRevision"] != self.players.data["roundEditor"]["revision"])
         {
-            return self.notice("所选存档已变化，请重新预览", true, cx);
+            return self.notice(tr("所选存档已变化，请重新预览"), true, cx);
         }
         self.run(
-            "正在保存卫戍协议存档",
+            tr("正在保存卫戍协议存档"),
             move |session| {
                 let receipt = session.post(&route, &payload)?;
                 ensure!(
                     receipt["uid"] == uid && receipt["saved"] == true,
-                    "保存结果未确认，请刷新核对"
+                    tr("保存结果未确认，请刷新核对")
                 );
                 let sync = if payload.get("roundRevision").is_some() {
-                    "本回合已保存，整备阶段将自动同步棋盘".to_owned()
+                    tr("本回合已保存，整备阶段将自动同步棋盘").to_owned()
                 } else {
-                    format!("卫戍协议存档已保存，{}", session.sync_save(&uid))
+                    tr_format!("卫戍协议存档已保存，{}", "Stronghold Protocol saved. {}", tr(session.sync_save(&uid)))
                 };
                 Ok((receipt, sync))
             },
