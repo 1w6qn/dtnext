@@ -1,3 +1,9 @@
+mod appearance;
+pub mod equipment;
+pub mod favor;
+mod profile;
+pub mod special;
+
 pub use dtnext_data::tables::{
     CHARACTER_TABLE, CHAR_PATCH_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE, PATCH_CHARS_CONTAINER,
     PATCH_INFOS_CONTAINER, SKINS_CONTAINER, SKIN_TABLE,
@@ -6,11 +12,9 @@ use crate::prelude::*;
 use dtnext_data::List;
 use crate::activity::stage_state;
 use crate::stage::required_state;
-use crate::favor::FAVOR_TABLE;
+use favor::FAVOR_TABLE;
 
-mod appearance;
 pub use appearance::{require_skin_inventory, resolve_owned_skin};
-mod profile;
 pub use profile::{char_row, clear_skill_training, ProfileRef, ProfileRow, ProfileSlot, SkillEdit};
 
 pub const AMIYA: &str = "char_002_amiya";

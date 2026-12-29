@@ -127,12 +127,18 @@ def _source_index(routes):
 
 
 def _source_domains(name):
+    # 共享数据、战斗基础规则和奖励发放供多个域调用，不能按叶子文件名缩小范围。
+    if name.startswith(("foundation/data/src/resources/", "rules/core/src/combat/",
+                        "rules/game/src/economy/grant/")):
+        return
     layer, package, *parts = name.removesuffix(".rs").split("/")
     if layer == "rules" and package not in ("game", "core"):
         parts.append(package)
     # 路径组合优先于同名叶子，如 sandbox/v3/recruit 属于沙盒而非公开招募。
     domains = {
         "account/character": "operators",
+        "act12side/mission": "act12side",
+        "act20side/social": "act20side",
         "activities/battle": "activity_battle",
         "activities/missions": "activity_missions",
         "activities/shop": "default_activity",
@@ -145,6 +151,14 @@ def _source_domains(name):
         "story/collection": "story_collection_legacy",
         "story/review": "story_review",
     }
+    if name.startswith("rules/game/src/"):
+        domains.update({
+            "battle/start": "combat",
+            "mission/activity_claims": "mission",
+            "mission/coop_claims": "mission",
+            "progress/sources": "medal",
+            "social/profile": "social",
+        })
     if name.startswith("engine/net/src/server/"):
         domains.update({
             "activities/events": "event_routes",

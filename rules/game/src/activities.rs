@@ -1,33 +1,9 @@
-pub(super) mod attendance {
-    pub mod checkin;
-    pub mod backflow;
-    pub mod open_server;
-}
+pub(super) mod attendance;
 pub(super) mod events;
 pub(crate) mod missions;
-pub(crate) mod shared {
-    pub(super) mod content;
-    pub(crate) mod battle;
-    pub(crate) mod medals;
-    pub(crate) mod stages;
-    pub(crate) mod favor;
-    pub(crate) mod currency;
-    pub(crate) mod side_story;
-    pub(crate) use side_story::battle::SingleEditionCurrency;
-    pub(crate) use dtnext_rules_core::activity::tables;
-    pub mod template_trap;
-    pub(super) use dtnext_rules_core::activity::window;
-    mod native_settlement;
-    pub(crate) use native_settlement::{apply_native_settlement, require_native_settlement};
-}
+pub(crate) mod shared;
 pub(super) mod side_story;
-pub(super) mod standalone {
-    pub mod april_fool;
-    pub mod arcade;
-    pub mod arkodc;
-    pub mod default;
-    pub mod halfidle;
-}
+pub(super) mod standalone;
 
 fn activity_seed(state: &mut dtnext_state::PlayerState, id: &str, salt: u64) -> u64 {
     activity_seed_from(state, id, crate::random::FNV_OFFSET ^ salt)

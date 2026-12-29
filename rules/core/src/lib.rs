@@ -1,26 +1,23 @@
 pub mod activity;
 pub mod backflow;
-pub mod battle_stats;
-pub mod gallery;
 pub mod calendar;
-pub mod reset;
 pub mod character;
-pub mod equipment;
+mod combat;
 pub mod ext;
-pub mod favor;
 pub mod gamedata;
-pub mod tables;
 pub mod item;
-pub mod medal;
-pub mod mission;
 pub mod prelude;
+mod progression;
 pub mod random;
-#[cfg(feature = "battle-report")]
-pub mod report;
 pub mod reward;
-pub mod special_operator;
-pub mod squad;
-pub mod stage;
+pub mod tables;
+
+pub use calendar::reset;
+pub use character::{equipment, favor, special as special_operator};
+#[cfg(feature = "battle-report")]
+pub use combat::report;
+pub use combat::{squad, stage, stats as battle_stats};
+pub use progression::{gallery, medal, mission};
 
 /// 启动时装配的单个配置分区，键已去掉分区前缀。
 pub type ConfigBlobs = std::collections::BTreeMap<String, Vec<u8>>;

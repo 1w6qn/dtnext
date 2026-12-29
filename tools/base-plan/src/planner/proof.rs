@@ -1,4 +1,17 @@
 //! 固定布局的联合排班证明。迭代遍历决策树，不预先展开人员排列或跨班笛卡尔积。
+
+mod cell;
+mod certificate;
+mod cursor;
+mod envelope;
+mod gold_requirement;
+mod guide;
+mod journal;
+mod seed_seat;
+mod session;
+mod trade_opening;
+mod work;
+
 use super::*;
 use std::{
     cell::{Cell, RefCell},
@@ -6,14 +19,6 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
-
-include!("proof/receipts.rs");
-mod cursor;
-mod envelope;
-mod guide;
-include!("proof/resource_bounds.rs");
-mod session;
-mod work;
 
 use self::cell::CellBounds;
 pub(crate) use cell::RootCell;

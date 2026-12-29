@@ -6,7 +6,6 @@ use std::sync::{Arc, RwLock};
 
 use anyhow::{ensure, Context, Result};
 
-mod custom_content;
 pub mod enums;
 pub mod fbo;
 pub mod index;
@@ -15,16 +14,16 @@ mod projection;
 pub mod record;
 pub mod resources;
 pub mod schema;
-pub mod shop_schedule;
-mod table_reader;
 pub mod tables;
-pub use custom_content::{
+
+pub use resources::custom::{
     read_custom_content_bytes, CustomContent, CustomContentEntry, CUSTOM_CONTENT_MAX_BYTES,
 };
 pub use index::Index;
 pub use record::{List, Record};
 pub use schema::{FieldType, Kind, Schema};
-pub use table_reader::{Container, Table};
+pub use resources::shop as shop_schedule;
+pub use tables::reader::{Container, Table};
 
 pub struct Package {
     pub root: PathBuf,
@@ -33,7 +32,7 @@ pub struct Package {
     pub release: Option<resources::ReleaseIdentity>,
     tables: HashMap<String, Table>,
     pub schema: Schema,
-    custom_content: Option<custom_content::CustomContent>,
+    custom_content: Option<CustomContent>,
     custom_rlv2_rules: bool,
     prefix_stage_ids: RwLock<HashMap<&'static str, Arc<[String]>>>,
     projections: projection::ProjectionCache,
@@ -181,7 +180,7 @@ impl Package {
     /// 使用调用方已读取的清单，使校验和导出使用相同的字节。
     pub fn with_custom_content_bytes(mut self, bytes: &[u8]) -> Result<Self> {
         ensure!(self.custom_content.is_none(), "内容包已加载自定义内容");
-        let content = custom_content::CustomContent::load(&self, bytes)?;
+        let content = CustomContent::load(&self, bytes)?;
         self.custom_content = Some(content);
         self.prefix_stage_ids = RwLock::default();
         self.projections = projection::ProjectionCache::default();

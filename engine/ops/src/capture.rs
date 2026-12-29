@@ -1,3 +1,5 @@
+pub mod official;
+
 use serde::Serialize;
 
 #[derive(Debug, Clone, Default, serde::Deserialize)]

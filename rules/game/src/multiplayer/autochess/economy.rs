@@ -1,3 +1,14 @@
+mod board;
+mod bonds;
+mod catalog;
+mod characters;
+mod editor;
+mod equipment;
+mod lineup;
+mod offers;
+mod restock;
+mod stock;
+
 use super::{
     effects::{
         is_coin_jar, is_round_projection, miracle_refresh, round_equipment_bonus,
@@ -9,22 +20,6 @@ use super::{
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-
-mod editor {
-    mod equips;
-    mod shop;
-    mod units;
-}
-
-mod board;
-mod bonds;
-mod catalog;
-mod characters;
-mod equipment;
-mod lineup;
-mod offers;
-mod restock;
-mod stock;
 
 use board::solo_boss_cells;
 use catalog::{equipment_candidates, offer, Shop};

@@ -1,0 +1,93 @@
+use super::grant_reward;
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
+use dtnext_rules_core::gallery::{initialize, item_definition, leaf_definition};
+use dtnext_rules_core::reward::RewardDecodeError;
+
+const MAX_PACK_DEPTH: usize = 8;
+
+pub(crate) fn rewards_from_list(package: &Package, list: List<'_>) -> RuleResult<Vec<RewardBundle>> {
+    let out = RewardBundle::try_from_list(package, list).map_err(|error| {
+        RuleError::internal(match error {
+            RewardDecodeError::InvalidRecord => "形艺奖励记录损坏",
+            RewardDecodeError::MissingId => "形艺奖励 id 缺失",
+            RewardDecodeError::InvalidCount => "形艺奖励数量无效",
+            RewardDecodeError::InvalidType => "形艺奖励类型无效",
+        })
+    })?;
+    RuleError::internal_if(out.is_empty(), "形艺奖励配置为空")?;
+    Ok(out)
+}
+
+fn expand_reward(
+    package: &Package,
+    reward: &RewardBundle,
+    depth: usize,
+    out: &mut Vec<RewardBundle>,
+) -> RuleResult {
+    if depth > MAX_PACK_DEPTH || reward.count <= 0 || reward.count > i32::MAX as i64 || reward.id.is_empty() {
+        return Err(RuleError::internal("形艺奖励数量或礼包嵌套无效"));
+    }
+    if !reward.opens_on_grant(Some(package))? {
+        out.push(reward.clone());
+        return Ok(());
+    }
+    for nested in reward.unpack(package)? {
+        expand_reward(package, &nested, depth + 1, out)?;
+    }
+    Ok(())
+}
+
+#[track_caller]
+pub(crate) fn grant_bundles(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    rewards: &[RewardBundle],
+) -> RuleResult<Vec<RewardBundle>> {
+    let mut expanded = Vec::new();
+    for reward in rewards {
+        expand_reward(package, reward, 0, &mut expanded)?;
+    }
+    let mut granted = Vec::new();
+    for reward in expanded {
+        RuleError::internal_if(!grant_reward(state, Some(package), now, &reward)?, "形艺奖励未实际发放")?;
+        dtnext_rules_core::reward::merge_item(&mut granted, reward);
+    }
+    Ok(granted)
+}
+
+// 重复授予唯一物品时不能重置获得时间或版本。
+pub(super) fn grant_gallery_item(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    reward: &crate::RewardBundle,
+) -> RuleResult {
+    RuleError::internal_if(reward.count != 1, "特辑封面和收藏贴是唯一物品")?;
+    let package = package.or_internal("形艺唯一物品发放缺少内容包")?;
+    state.try_update(|draft| {
+        initialize(draft)?;
+        match reward.item_type.as_str() {
+            "MAGAZINE_LEAF" => {
+                leaf_definition(package, &reward.id, now)?;
+                if draft.get(&["gallery", "leafMap", &reward.id]).is_none() {
+                    draft.set_value(
+                        &["gallery", "leafMap", &reward.id],
+                        json!({
+                            "leafId": reward.id, "decorList": [], "charSkin": null, "getTs": now, "version": 0,
+                        }),
+                    )?;
+                }
+            }
+            "STICKER" => {
+                RuleError::internal_if(item_definition(package, "STICKER", &reward.id).is_none(), "形艺收藏贴配置无效")?;
+                if draft.get(&["gallery", "stickerMap", &reward.id]).is_none() {
+                    draft.set_i64(&["gallery", "stickerMap", &reward.id], now)?;
+                }
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    })
+}

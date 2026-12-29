@@ -1,6 +1,8 @@
-use crate::read_timing::PartitionTiming;
-
+pub mod progress;
 pub mod timeline;
+pub mod timing;
+
+use timing::PartitionTiming;
 pub use timeline::{TimelineQuery, TimelineResult, TimelineSource};
 
 #[derive(Debug, Clone, serde::Serialize)]

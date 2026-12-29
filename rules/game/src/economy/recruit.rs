@@ -1,5 +1,5 @@
-mod slot_profiles;
-use slot_profiles::{slot_rules, recruit_only};
+mod guarantee;
+mod slots;
 
 // 招募开始时固定结果，结束后才公开 selectTags.pick。HIRE 撤员后仍可使用已积累的人脉。
 
@@ -16,7 +16,7 @@ use dtnext_state::ObjectRow;
 use serde::{Deserialize, Serialize};
 use crate::char_grant::{grant_char, CharGetOutcome};
 
-pub use recruit_only::{
+pub use guarantee::{
     has_open_entry as recruit_only_entry_open, refresh as refresh_recruit_only,
 };
 
@@ -450,10 +450,10 @@ pub fn sync_normal_gacha(
 ) -> RuleResult<bool> {
     let mut changed = false;
     if let Some(package) = package {
-        let rules = slot_rules::rules(package);
+        let rules = slots::rules(package);
         let gates = rules.as_ref().as_deref().unwrap_or_default();
         let initial_gate = match gates.first() {
-            Some(slot_rules::Gate::StagePassed { id })
+            Some(slots::Gate::StagePassed { id })
                 if crate::ext::ext_get_i64(state, INITIAL_TAGS_PENDING) == Some(1) => Some(id.as_str()),
             _ => None,
         };
@@ -461,7 +461,7 @@ pub fn sync_normal_gacha(
             let id = i64::try_from(index).ok()?;
             (matches!(RecruitSlot::read(state, id).and_then(|slot| slot.status()), None | Some(LOCKED))
                 && check_recruit_slot_unlock(state, package, gate, id).is_ok())
-                .then_some((id, matches!(gate, slot_rules::Gate::StagePassed { id }
+                .then_some((id, matches!(gate, slots::Gate::StagePassed { id }
                     if Some(id.as_str()) == initial_gate)))
         }).collect();
         if !unlocked.is_empty() {
@@ -524,7 +524,7 @@ pub fn buy_recruit_slot(
             return Ok(slot.tags());
         }
     }
-    let rules = slot_rules::rules(package);
+    let rules = slots::rules(package);
     let slots = rules.as_ref().as_ref().or_internal("内容包缺少可确认的公开招募槽位解锁条件")?;
     let gate = usize::try_from(slot_id).ok().and_then(|index| slots.get(index))
         .ok_or_else(|| RuleError::bad_request(format!("未知招募位: {slot_id}")))?;
@@ -550,11 +550,11 @@ fn draw_empty_slot(
 fn check_recruit_slot_unlock(
     state: &mut PlayerState,
     package: &Package,
-    gate: &slot_rules::Gate,
+    gate: &slots::Gate,
     slot_id: i64,
 ) -> RuleResult {
     match gate {
-        slot_rules::Gate::StagePassed { id } => {
+        slots::Gate::StagePassed { id } => {
             if !stage_cleared(state, id) {
                 let code = package.stage(id)
                     .and_then(|stage| stage.str("Code"))
@@ -562,7 +562,7 @@ fn check_recruit_slot_unlock(
                 return Err(RuleError::bad_request(format!("通关 {code} 后解锁招募位: {slot_id}")));
             }
         }
-        slot_rules::Gate::OfficeCompletedLevel { level: need } => {
+        slots::Gate::OfficeCompletedLevel { level: need } => {
             let level = crate::construction::highest_level(state, "HIRE");
             if level < *need {
                 return Err(RuleError::bad_request(format!(
@@ -712,14 +712,14 @@ pub fn finish_normal_gacha(
 pub struct RefreshOutcome {
     /// Some(扣减后的剩余次数) 表示确实消耗了一次人脉；None 表示未刷新。
     pub stock: Option<i64>,
-    recruit_only: Option<recruit_only::GuaranteeUse>,
+    recruit_only: Option<guarantee::GuaranteeUse>,
 }
 
 impl RefreshOutcome {
     pub fn guaranteed_tag(&self) -> Option<i64> {
         self.recruit_only
             .as_ref()
-            .map(recruit_only::GuaranteeUse::tag_id)
+            .map(guarantee::GuaranteeUse::tag_id)
     }
 }
 
@@ -779,7 +779,7 @@ fn refresh_normal_tags_impl(
     let data = load(package)?;
     let mut rng = Rng::from_state(seed);
     let mut tags = refresh_tags(&data, &mut rng)?;
-    let recruit_only = recruit_only::guarantee(state, package, now, &data, &mut rng, &mut tags);
+    let recruit_only = guarantee::guarantee(state, package, now, &data, &mut rng, &mut tags);
     state.set_i64(&stock_path, current - 1)?;
     state.set_value(&["recruit", "normal", "slots", &slot_id.to_string(), "tags"], json!(tags))?;
     if let Some(used) = &recruit_only {

@@ -1,25 +1,14 @@
-mod production;
-use production::{elapsed, hire};
+//! Elapsed work and office capacity use the same accrual boundaries, but separate accumulators.
+
+mod clock;
+mod elapsed;
+mod hire;
 
 use std::collections::{HashMap, HashSet};
 use dtnext_rules_core::tables::BUILDING_TABLE;
 use anyhow::Result;
 use dtnext_rules_core::prelude::*;
 use crate::timeline::ProductionTables;
-
-mod clock {
-    use crate::timeline::ActivationFlag;
-    use crate::ext::ext_get_i64;
-    use dtnext_state::PlayerState;
-
-    pub const CLOCK: &[&str] = &["building", "elapsedThrough"];
-    pub const HIRE_IDLE_MOOD: ActivationFlag = ActivationFlag(&["building", "hireIdleMoodSince"]);
-    pub const HIRE_TIRED_WORK: ActivationFlag = ActivationFlag(&["building", "hireTiredWorkSince"]);
-
-    pub fn building_clock(state: &mut PlayerState) -> Option<i64> {
-        ext_get_i64(state, CLOCK)
-    }
-}
 
 pub use clock::*;
 

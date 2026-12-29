@@ -5,26 +5,11 @@ mod building;
 mod combat;
 mod commit;
 mod control;
-mod economy {
-    pub(crate) mod gacha;
-    pub(crate) mod pay;
-}
+mod economy;
 mod execution;
 mod mail;
-mod modes {
-    pub(crate) mod rlv2;
-    mod rune;
-    mod sandbox;
-}
-mod multiplayer {
-    pub(crate) mod arkhub;
-    pub(crate) mod autochess;
-    mod enemy_duel;
-    mod interlock;
-    mod multiplay;
-    pub(crate) mod team_quest;
-    pub(crate) mod vec_break;
-}
+mod modes;
+mod multiplayer;
 mod persist;
 mod player;
 pub mod player_ops;

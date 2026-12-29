@@ -1,9 +1,8 @@
 //! 多索雷斯假日的标志物、调查手册和荣誉陈列区。
 
-mod battle_rules;
-use battle_rules::battle;
-use battle_rules::content;
-use battle_rules::mission;
+mod battle;
+mod content;
+mod mission;
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;

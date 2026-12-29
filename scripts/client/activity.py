@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from battle_checks import battle_report
+from battle.checks import battle_report
 from common import ROOT, elapsed, read_json, require, write_json
 from game_http import GameHTTP
 

@@ -1,23 +1,20 @@
-pub(crate) use mission::progress::char_growth as account;
-pub use gallery::cg_gallery;
 pub mod earned;
 pub mod equipment_mission;
-pub(crate) use dtnext_rules_core::favor;
 pub mod gallery;
 pub mod mainline_bp;
 pub mod medal;
 pub mod mission;
-pub use gallery::performance_story;
 pub mod receipts;
 pub mod retro;
-pub use retro::retro_pass;
 pub mod sp_char;
 pub mod special_operator;
-pub(super) mod story {
-    pub mod collection;
-    pub mod review;
-}
+pub(super) mod story;
 
+pub(crate) use mission::progress::char_growth as account;
+pub use gallery::cg as cg_gallery;
+pub(crate) use dtnext_rules_core::favor;
+pub use gallery::performance_story;
+pub use retro::pass as retro_pass;
 
 fn highest_specialization(row: &dtnext_state::ObjectRow<'_>) -> Option<i64> {
     specialization_levels(*row).max()

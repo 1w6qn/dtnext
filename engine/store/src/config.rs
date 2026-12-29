@@ -3,7 +3,7 @@ use std::path::Path;
 use anyhow::Result;
 use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition};
 
-use crate::redb::{open_database, RowTable};
+use crate::backend::redb::{open_database, RowTable};
 
 const CONFIG: RowTable = TableDefinition::new("config");
 

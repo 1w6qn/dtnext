@@ -1,20 +1,16 @@
 pub mod building;
-pub use building::room as building_room;
-pub mod save {
-    pub mod backup;
-    pub mod edit;
-    pub mod overview;
-}
-pub use save::{backup, edit as save_edit, overview as save_overview};
-pub mod squad;
-pub mod stronghold;
 pub mod capture;
-pub mod read_timing;
 pub mod control;
-pub mod official_observation;
 pub mod gold;
 pub mod mail;
-pub mod earned_progress;
+pub mod save;
+pub mod squad;
+pub mod stronghold;
+
+pub use building::room as building_room;
+pub use capture::official as official_observation;
+pub use control::{progress as earned_progress, timing as read_timing};
+pub use save::{backup, edit as save_edit, overview as save_overview};
 
 // mod 指向分片 control 下的处理模块。借用参数标出入队时的拥有类型。
 // 最后一项在入队前区分只读预览与实际提交，业务结果由所属分片决定。

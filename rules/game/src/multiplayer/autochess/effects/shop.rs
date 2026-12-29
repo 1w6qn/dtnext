@@ -15,7 +15,7 @@ use super::{
 use dtnext_rules_core::prelude::*;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 
-use super::super::market_inputs::garrison_pools;
+use super::super::market::garrison as garrison_pools;
 
 pub(crate) struct EffectContext<'a> {
     pub data: &'a AutoChessData,

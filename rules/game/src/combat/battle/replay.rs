@@ -1,0 +1,105 @@
+use super::*;
+use crate::act20side;
+
+pub const BATTLE_REPLAYS: &str = "replays";
+
+pub use dtnext_rules_core::ext::LAST_BATTLE;
+
+pub fn replay_stage_for_battle(state: &mut PlayerState, battle_id: &str) -> Option<String> {
+    for key in [PENDING_BATTLE, LAST_BATTLE] {
+        if state.get_str(&[EXT, "battle", key, "battleId"]).as_deref() != Some(battle_id) {
+            continue;
+        }
+        return state.get_str(&[EXT, "battle", key, "stageId"]);
+    }
+    None
+}
+
+pub fn save_battle_replay(
+    state: &mut PlayerState,
+    battle_id: &str,
+    replay: &str,
+) -> RuleResult<Option<String>> {
+    RuleError::reject_if(replay.trim().is_empty(), "无法保存空战斗录像")?;
+    let Some(stage_id) = replay_stage_for_battle(state, battle_id) else {
+        return Ok(None);
+    };
+    let pending = ext_get(state, &["battle", PENDING_BATTLE])
+        .filter(|pending| pending["battleId"].as_str() == Some(battle_id));
+    // 联锁和剿灭有独立的凭证/录像流程，不采用普通三星存档规则。
+    if !crate::multiplayer::interlock::stage_belongs(&stage_id)
+        && !stage_id.starts_with("camp_")
+        && !pending.as_ref().is_some_and(|pending| {
+            pending["settled"].as_i64() == Some(1)
+                && pending["replaySaveEligible"].as_bool() == Some(true)
+        })
+    {
+        return Ok(None);
+    }
+    archive::validate_save(state, &stage_id, replay)?;
+    if crate::multiplayer::interlock::stage_belongs(&stage_id)
+        && !crate::multiplayer::interlock::save_replay_setup(state, &stage_id, battle_id)?
+    {
+        return Ok(None);
+    }
+    if act20side::stage_belongs(&stage_id) {
+        let parts = ext_get(state, &["battle", PENDING_BATTLE]).and_then(|pending| {
+            (pending["battleId"].as_str() == Some(battle_id)).then(|| pending["cartParts"].clone())
+        });
+        if let Some(parts) = parts.filter(Value::is_array) {
+            ext_set(state, &["act20side", "replayParts", &stage_id], parts)?;
+        }
+    }
+    archive::record(state, &stage_id, battle_id, replay)?;
+    write_replay(state, &stage_id, replay)?;
+    if let Some(pending) = ext_get(state, &["battle", PENDING_BATTLE])
+        .filter(|pending| pending.field_str("battleId") == Some(battle_id))
+    {
+        crate::act12side::record_replay_charms(state, &stage_id, &pending)?;
+        crate::act24side::record_replay(state, &stage_id, &pending)?;
+    }
+    crate::act17side::battle::save_replay(state, &stage_id, battle_id)?;
+    Ok(Some(stage_id))
+}
+
+pub fn load_battle_replay(state: &mut PlayerState, stage_id: &str) -> String {
+    if state.get_i64(&[DUNGEON, "stages", stage_id, "hasBattleReplay"]) != Some(1) {
+        return String::new();
+    }
+    state
+        .get_str(&[EXT, "battle", BATTLE_REPLAYS, stage_id])
+        .filter(|replay| !replay.trim().is_empty())
+        .or_else(|| {
+            state
+                .get_str(&[DUNGEON, "battleReplays", stage_id])
+                .filter(|replay| !replay.trim().is_empty())
+        })
+        .unwrap_or_default()
+}
+
+// 客户端看到回放标志会索取旧 BattleLog，悬空标志会阻止保存面板弹出。
+pub(super) fn clear_missing_replay_flag(state: &mut PlayerState, stage_id: &str) -> RuleResult {
+    if state.dungeon_stage(stage_id, DungeonStageField::HasBattleReplay) == Some(1)
+        && load_battle_replay(state, stage_id).is_empty()
+    {
+        state.set_dungeon_stage(stage_id, DungeonStageField::HasBattleReplay, 0)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn retire_replay(state: &mut PlayerState, stage_id: &str) -> RuleResult {
+    archive::retire(state, stage_id)?;
+    crate::ext::ext_remove(state, &["battle", BATTLE_REPLAYS, stage_id])?;
+    Ok(())
+}
+
+fn write_replay(state: &mut PlayerState, stage_id: &str, replay: &str) -> RuleResult {
+    state.set_value(
+        &[EXT, "battle", BATTLE_REPLAYS, stage_id],
+        Value::String(replay.to_string()),
+    )?;
+    if state.get(&[DUNGEON, "stages", stage_id]).is_some() {
+        state.set_dungeon_stage(stage_id, DungeonStageField::HasBattleReplay, 1)?;
+    }
+    Ok(())
+}

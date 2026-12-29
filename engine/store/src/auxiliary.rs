@@ -4,8 +4,8 @@ use anyhow::Result;
 use redb::{Database, ReadableDatabase};
 
 use crate::{
+    backend::redb::{commit, get, open_database, scan_rows, AUX},
     player::WriteBatch,
-    redb::{commit, get, open_database, scan_rows, AUX},
 };
 
 pub struct AuxStore {

@@ -1,7 +1,10 @@
+//! Training reduction variants share eligibility but keep their own receipts and storage.
+
+mod assistance;
 mod completion;
 mod room;
-mod training_reductions;
 mod upgrade;
+mod wisdom;
 
 use crate::skills::Operator;
 use dtnext_rules_core::character::{char_key, char_row, ProfileRow, SkillEdit};
@@ -10,7 +13,6 @@ use room::{
     is_dispersed, room_chars, trainee_inst, trainee_state, trainer_inst, training_rooms,
     SEAT_TRAINING,
 };
-use training_reductions::{assistance, wisdom};
 
 pub(crate) use completion::clear_stale_completed_training;
 pub use completion::complete_upgrade_specialization;

@@ -15,7 +15,7 @@ use crate::{
 };
 
 pub fn import_channel(repo: &Path) -> Result<usize> {
-    let script = repo.join("scripts/import-rhodes-channel.ps1");
+    let script = repo.join("scripts/portal/import-channel.ps1");
     ensure!(
         script.is_file() && os::plain(&script),
         "未找到本机动态频道导入器"

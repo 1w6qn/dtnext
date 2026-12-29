@@ -1,5 +1,5 @@
 use super::{
-    catalogue,
+    catalog,
     inventory::Inventory,
     print_json, rift_orders,
     text::{header_title, story_text, transcript, valid_id},
@@ -28,7 +28,7 @@ struct Script {
     name: String,
     hash: String,
     source: String,
-    review: catalogue::Review,
+    review: catalog::Review,
     unique: bool,
 }
 
@@ -60,7 +60,7 @@ impl Request {
         let lookup_review = self.package.is_some();
         let mut matches = BTreeMap::new();
         let mut named_versions = BTreeSet::new();
-        let mut review = catalogue::Review::default();
+        let mut review = catalog::Review::default();
         for (name, current) in inventory.ordered() {
             let selected = bundle.is_none_or(|wanted| wanted == name);
             if !selected && !lookup_review {

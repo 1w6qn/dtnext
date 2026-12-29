@@ -1,21 +1,19 @@
+pub mod april_fool;
+pub mod boss_rush;
+pub mod dyn_act;
+mod events;
+pub mod retro;
+mod side_story;
+pub mod story_collection;
+pub mod tables;
+pub mod wallet;
+pub mod window;
+
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-pub mod april_fool;
-pub mod retro;
-pub mod act9d0;
-pub mod act13d5;
-pub mod act25side;
-pub mod act38side;
-pub mod act42side;
-pub mod act44side;
-pub mod act46side;
-pub mod boss_rush;
-pub mod dyn_act;
-pub mod wallet;
-pub mod window;
-pub mod tables;
-pub mod story_collection;
+pub use events::{act9d0, act13d5};
+pub use side_story::{act25side, act38side, act42side, act44side, act46side};
 
 pub const MAIN_ENTRY: &str = "main_01-10";
 pub const STAGE_3_8: &str = "main_03-08";

@@ -1,5 +1,6 @@
 mod assets;
-include!("custom_content/emission.rs");
+mod native;
+mod publish;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};

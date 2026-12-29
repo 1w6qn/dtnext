@@ -1,7 +1,7 @@
 mod endpoint;
 mod plan;
 
-use crate::navigation::{handler_path, operations};
+use crate::navigation::{handler_path, operations, rule_path};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use contract_gen::Contracts;
@@ -68,11 +68,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     let mut registration =
         String::from("// 按目标文件合并片段。已有模块或处理器只作参考，避免重复注册。\n");
     plan.register_operation(&ops, &mut registration)?;
-    let rules = plan
-        .registered
-        .map(|op| op.rule_path(&plan.action))
-        .transpose()?
-        .flatten()
+    let rules = rule_path(&plan.domain, &plan.action, plan.registered.is_some())?
         .unwrap_or_else(|| register_rules(&mut registration, &plan.domain, plan.group));
     let mut rule = format!("// {rules}\nuse dtnext_rules_core::prelude::*;\n");
     if let Some(id) = &plan.activity_id

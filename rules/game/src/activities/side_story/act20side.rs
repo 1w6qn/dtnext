@@ -1,7 +1,7 @@
-mod battle_rules;
-pub(crate) use battle_rules::battle;
+pub(crate) mod battle;
+mod content;
+pub(crate) mod mission_rules;
 mod competition;
-use battle_rules::content;
 mod exhibition;
 
 pub(crate) use exhibition::VOTE_EVENT_KIND;
@@ -552,5 +552,3 @@ pub fn recycle(
 fn items_response(items: &[RewardBundle]) -> Value {
     json!({"items": items.iter().map(RewardBundle::to_json).collect::<Vec<_>>()})
 }
-
-pub(crate) use battle_rules::mission_rules;

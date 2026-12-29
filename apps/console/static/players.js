@@ -1,8 +1,8 @@
 import { get, handle, latestRead, post, runButton, session } from "./api.js";
-import { createBackupPanel } from "./player-backup.js";
-import { createMailPanel } from "./player-mail.js";
-import { playerPath } from "./player-panel.js";
-import { createTimelinePanel, renderPartition } from "./player-timeline.js";
+import { createBackupPanel } from "./players/backup.js";
+import { createMailPanel } from "./players/mail.js";
+import { playerPath } from "./players/panel.js";
+import { createTimelinePanel, renderPartition } from "./players/timeline.js";
 import {
   $, actionCell, cell, confirmAction, formatBytes, node, numberFormat, onRow, onSubmit,
   renderRows, selectRow, setText, tableRow, toast,

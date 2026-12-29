@@ -16,27 +16,22 @@ use crate::host::{Arg, FieldInfo, FieldValue, Host, HostInfo, InvokeResult, Meth
 use crate::ops::{decode_scalar, hex_encode};
 
 #[cfg(target_os = "android")]
-#[path = "arm64_hook.rs"]
 pub(crate) mod arm64_hook;
 
 #[cfg(any(windows, target_os = "android"))]
-#[path = "owned_thread.rs"]
 mod owned_thread;
 
 #[cfg(windows)]
-#[path = "windows/hgsdk.rs"]
 pub mod hgsdk;
 #[cfg(target_os = "android")]
-#[path = "runtime_unsupported_capture.rs"]
+#[path = "runtime/unsupported.rs"]
 pub mod hgsdk;
 #[cfg(any(windows, target_os = "android"))]
-#[path = "windows/lua.rs"]
 pub(crate) mod lua;
 #[cfg(windows)]
-#[path = "windows/tcp.rs"]
 pub(crate) mod tcp;
 #[cfg(target_os = "android")]
-#[path = "runtime_unsupported_capture.rs"]
+#[path = "runtime/unsupported.rs"]
 pub(crate) mod tcp;
 
 /// Kept for existing PC consumers; new code should use `RuntimeHost`.

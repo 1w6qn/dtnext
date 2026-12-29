@@ -11,12 +11,12 @@ mod catalog;
 mod details;
 mod draw;
 mod history;
-mod native_text;
 mod pity;
 mod published;
+mod text;
 
 pub use catalog::{PoolDiagnostics, TicketSource};
-use details::kernel_target;
+use details::kernel;
 pub use draw::{draw, Draw};
 use draw::{incomplete_pool_detail, validate_pool_window, Rng};
 use pity::guarantee;
@@ -124,7 +124,7 @@ struct PoolRules {
     published_kind: Option<published::Kind>,
     scope: published::Scope,
     six_star: SixStarRule,
-    kernel_target: Option<kernel_target::Rule>,
+    kernel_target: Option<kernel::Rule>,
 }
 
 impl fmt::Debug for GachaTables {
@@ -601,7 +601,7 @@ fn ensure_pool_rule_detail(pool: &PoolInfo, detail: &mut Value) {
         .iter()
         .any(|entry| entry.field_str("gachaObject") == Some("ATTAIN_CHAR"));
     if !has_attain {
-        list.push(native_text::attain_char());
+        list.push(text::attain_char());
     }
 }
 

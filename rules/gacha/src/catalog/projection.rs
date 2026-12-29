@@ -1,7 +1,7 @@
 use crate::{
     avail_chars,
-    details::{generated_detail, kernel_target},
-    native_text, pity,
+    details::{generated, kernel},
+    pity, text,
     published::{self, HistoricalRules, Published},
     selection_container, validate_detail, GachaTables, PoolInfo, PoolRules, SixStarRule,
     FIVE_STAR, SIX_STAR, SPECIFIED_SIX,
@@ -33,10 +33,10 @@ impl GachaTables {
         let published_kind = audited.map(|facts| facts.kind);
         let kernel_target = match published_kind {
             Some(published::Kind::Double) => {
-                kernel_target::with_thresholds(package, pool, &detail, 150, 300)
+                kernel::with_thresholds(package, pool, &detail, 150, 300)
             }
             Some(_) => None,
-            None => kernel_target::from_capture(package, pool, &detail),
+            None => kernel::from_capture(package, pool, &detail),
         };
         if matches!(pool.guarantee_name.as_str(), "标准选调" | "中坚选调")
             && matches!(pool.rule_type.as_str(), "DOUBLE" | "CLASSIC_DOUBLE")
@@ -104,7 +104,7 @@ fn source(
     let id = &pool.pool_id;
     let authored = authored.cloned().or_else(|| {
         (pool.rule_type == "NORMAL")
-            .then(|| native_text::from_standard_text(package, id))
+            .then(|| text::from_standard_text(package, id))
             .flatten()
     });
 
@@ -112,7 +112,7 @@ fn source(
         return Some((row, None));
     }
     if pool.rule_type == "NEWBEE" {
-        return Some((native_text::from_newbee_text(package, id)?, None));
+        return Some((text::from_newbee_text(package, id)?, None));
     }
     let (row, facts) = history?.detail(package, pool, pool.open_time)?;
     Some((row, Some(facts)))
@@ -125,7 +125,7 @@ fn six_star_rule(
     audited: bool,
 ) -> Option<SixStarRule> {
     if pool.rule_type == SPECIFIED_SIX
-        && !generated_detail::matches_specified_six(package, &pool.pool_id, detail)
+        && !generated::matches_specified_six(package, &pool.pool_id, detail)
     {
         return None;
     }

@@ -1,5 +1,11 @@
 //! changeScale 以 raw AP/秒计，1 点/时对应 100。官服三人制造站实测为 -55，扣除人数减免 +10 后基础值为 -65。
 //! 基建时钟启用后，中枢全员恢复按持有者求和，不能重复计入 global 的最大单份值。
+
+mod control;
+mod cost;
+mod dorm;
+mod projection;
+
 use super::skill_text::{character_name, room_has_name, stat_values, term_member_names};
 pub use crate::skills::{active_buffs, buff_group_key, ActiveBuff};
 use crate::skills::{Operator, BUFFS_CONTAINER, BUILDING_TABLE};
@@ -7,11 +13,6 @@ use crate::timeline::ActivationFlag;
 use crate::room::RoomSlot;
 use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
-
-mod control;
-mod dorm;
-mod projection;
-mod room_cost;
 
 pub(super) use control::control_trade_limit;
 pub use control::matches_described_faction;

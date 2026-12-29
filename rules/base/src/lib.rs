@@ -22,25 +22,23 @@ macro_rules! activation_switch {
 
 pub mod accrue;
 pub mod clue;
-
 pub mod formula;
-pub use formula::formula_unlock;
-
 pub mod intimacy;
 pub mod manufacture;
-pub mod meeting_board;
 pub mod mood;
 pub mod recycle;
 pub mod report;
-pub mod resource_points;
 pub mod room;
-pub use room::policy::{construction, diy, historical};
 pub mod skills;
-pub use skills::skill_text;
 pub mod specialization;
 pub mod timeline;
 pub mod trading;
 pub mod workshop;
+
+pub use clue::board as meeting_board;
+pub use formula::unlock as formula_unlock;
+pub use room::{construction, diy, historical};
+pub use skills::{points as resource_points, text as skill_text};
 
 use accrue::BuildingConstants;
 use clue::ClueConstants;

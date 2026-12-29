@@ -1,10 +1,7 @@
 mod artifacts;
 mod build;
 mod check;
-mod client {
-    pub(super) mod bridge;
-    pub(super) mod restore;
-}
+mod client;
 mod command;
 mod gui;
 mod maintenance;

@@ -20,7 +20,7 @@ pub(super) fn validate_config_shape(key: &str, value: &Value) -> Result<()> {
         }
         "shop/AllProductList.json" => products(value),
         "shop/shop-schedule.json" => {
-            crate::shop_schedule::ShopSchedule::deserialize(value)?;
+            super::shop::ShopSchedule::deserialize(value)?;
             Ok(())
         }
         "shop/credit-shop-rows.json" => credit_rows(value),

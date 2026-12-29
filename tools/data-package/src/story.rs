@@ -1,6 +1,6 @@
 //! 只读本机安装的 AVG 文本，不启动客户端。
 
-mod catalogue;
+mod catalog;
 mod inventory;
 mod listing;
 mod read;

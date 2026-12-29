@@ -1,5 +1,7 @@
 //! 发布清单只列出表文件和顶层索引。根类型由客户端表定义指定，不能从文件名拼出。
 
+pub(crate) mod reader;
+
 macro_rules! catalog {
     ($($id:ident: $name:literal $(=> $root:literal)?,)*) => {
         $(pub const $id: &str = $name;)*

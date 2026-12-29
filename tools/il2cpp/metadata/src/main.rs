@@ -1,9 +1,11 @@
 mod compare;
-include!("inspection.rs");
+mod coverage;
+mod diagnostics;
 mod export;
 mod members;
 mod relations;
 mod session;
+mod stats;
 mod values;
 
 use anyhow::{bail, Context, Result};

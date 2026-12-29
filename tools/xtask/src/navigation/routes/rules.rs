@@ -1,6 +1,6 @@
 use super::{
-    BTreeMap, BTreeSet, File, Report, Result, Token, Trace, action_arm, context, exports, function,
-    path, source, walk, word,
+    BTreeMap, BTreeSet, File, Report, Result, Token, Trace, action_arm, context, export_entries,
+    exports, function, path, source, walk, word,
 };
 use anyhow::Context;
 
@@ -27,18 +27,22 @@ fn rule_file<'a>(
         let file = format!("/{module}.rs");
         rules.clone().find(|f| f.path.ends_with(&file))
     };
-    let resolve = |path: &str| {
-        find(path).or_else(|| {
-            let (parent, nested) = path.rsplit_once("::")?;
-            find(parent).filter(|f| f.text.contains(&format!("pub mod {nested} {{")))
-        })
-    };
-    let mut module = resolve(target);
+    let mut module = find(target);
+    if module.is_none()
+        && let Some((parent, name)) = target.rsplit_once("::")
+        && let Some(owner) = find(parent)
+        && let Some(path) = exports(owner.tokens()?, false).get(name)
+    {
+        module = find(path);
+    }
     if module.is_none() {
+        // Rust 允许同名模块和函数分别导出，按名称合并会丢失其中一个路径。
         let alias = format!(" as {domain}");
         for file in rules.clone().filter(|f| f.text.contains(&alias)) {
-            if let Some(path) = exports(file.tokens()?, false).get(domain)
-                && let Some(source) = resolve(path)
+            if let Some(source) = export_entries(file.tokens()?, false)
+                .into_iter()
+                .filter(|(name, _)| name == domain)
+                .find_map(|(_, path)| find(&path))
             {
                 module = Some(source);
                 break;
@@ -75,17 +79,14 @@ fn rule_file<'a>(
     Ok(module)
 }
 
-impl source::Operation {
-    pub(crate) fn rule_path(&self, action: &str) -> Result<Option<String>> {
-        let Some(domain) = self.domain.as_deref() else {
-            return Ok(None);
-        };
-        let files = source::files(&[RULES], &[])?;
-        Ok(
-            rule_file(&files, &rule_exports(&files)?, domain, action)?
-                .map(|file| file.path.clone()),
-        )
+pub(crate) fn rule_path(domain: &str, action: &str, registered: bool) -> Result<Option<String>> {
+    let files = source::files(&[RULES], &[])?;
+    let aliases = rule_exports(&files)?;
+    // 手写处理器的域名可能恰好是私有子模块名，只有公开导出才能用作绑定入口。
+    if !registered && !aliases.contains_key(domain) {
+        return Ok(None);
     }
+    Ok(rule_file(&files, &aliases, domain, action)?.map(|file| file.path.clone()))
 }
 
 impl Trace {

@@ -1,0 +1,89 @@
+use dtnext_rules_core::tables::CLUE_TABLE;
+use crate::ext::{ext_get, ext_get_i64, ext_set};
+use dtnext_rules_core::prelude::*;
+
+pub fn apply(
+    state: &mut PlayerState,
+    package: &Package,
+    uid: &str,
+    now: i64,
+    action: &str,
+    args: &Value,
+) -> RuleResult<Option<Value>> {
+    match action {
+        "buildingVisitors" => Ok(Some(crate::meeting_board::building_visitors(state, now))),
+        "startShare" => {
+            crate::credit_shop::settle_daily_carryover(state, package, now)?;
+            crate::social_credit::refresh_daily(state, package, now)?;
+            crate::meeting_board::start_info_share_session(state, package, now)?;
+            Ok(Some(Value::Null))
+        }
+        "shareReward" => {
+            let share = args.field_i64("share").or_bad_request("缺少情报分享会话")?;
+            crate::credit_shop::settle_daily_carryover(state, package, now)?;
+            crate::social_credit::refresh_daily(state, package, now)?;
+            let claimed = crate::meeting_board::claim_info_share_reward(state, package, now, share)?;
+            Ok(Some(json!({"claimed":claimed})))
+        }
+        "receive" if args.field_str("kind") == Some("visit") => {
+            receive_visit(state, package, uid, now, args)?;
+            Ok(Some(Value::Null))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn receive_visit(
+    state: &mut PlayerState,
+    package: &Package,
+    uid: &str,
+    now: i64,
+    event: &Value,
+) -> RuleResult {
+    let id = event.field_str("id").filter(|id| !id.is_empty())
+        .or_bad_request("缺少访问事件标识")?;
+    if ext_get(state, &["socialReceipts", id]).is_some() {
+        return Ok(());
+    }
+    let payload = event.get("payload").unwrap_or(&Value::Null);
+    let visitor = payload.field_str("uid")
+        .filter(|visitor| !visitor.is_empty() && *visitor != uid).or_bad_request("访问者无效")?;
+    let ts = event.field_i64("ts")
+        .filter(|ts| *ts > 0 && *ts <= now).or_bad_request("访问时间无效")?;
+    if let Some(card) = payload.get("boardCard") {
+        if crate::reset::game_week_key(ts) < crate::reset::game_week_key(now).saturating_sub(1) {
+            return Ok(());
+        }
+        crate::social::queue::prune_board_receipts(state, now)?;
+        crate::meeting_board::record_board_visit(state, package, now, ts, visitor, card)?;
+    }
+    crate::social_credit::refresh_daily(state, package, now)?;
+    let previous = ext_get_i64(state, &["socialRelations", "visitors", visitor]).unwrap_or(0);
+    ext_set(state, &["socialRelations", "visitors", visitor], json!(previous.max(ts)))?;
+    if let Some(slot) = state.object_keys(&["building", "rooms", "MEETING"])
+        .and_then(|slots| slots.into_iter().next())
+    {
+        let share = state.get_i64_or_zero(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"]);
+        let duration = package.root(CLUE_TABLE)
+            .and_then(|root| root.i64("CommunicationDuration"))
+            .filter(|value| *value > 0);
+        // 原始访问时刻决定会话归属；迟到投递不计入后续新分享。
+        if share > 0 && ts < share && duration.is_some_and(|seconds| ts >= share.saturating_sub(seconds))
+            && payload.field_i64("share") == Some(share)
+        {
+            if ext_get_i64(state, &["socialRelations", "shareVisitors", "share"]) != Some(share) {
+                ext_set(state, &["socialRelations", "shareVisitors"], json!({"share":share,"visitors":{}}))?;
+            }
+            let previous = ext_get_i64(state, &["socialRelations", "shareVisitors", "visitors", visitor]).unwrap_or(0);
+            ext_set(state, &["socialRelations", "shareVisitors", "visitors", visitor], json!(previous.max(ts)))?;
+            let mut visitors = state.get(&["building", "rooms", "MEETING", &slot, "visitedUser"])
+                .and_then(|value| value.as_array().cloned()).unwrap_or_default();
+            if !visitors.iter().any(|value| value.as_str() == Some(visitor)) {
+                visitors.push(json!(visitor));
+                state.set_value(&["building", "rooms", "MEETING", &slot, "visitedUser"], Value::Array(visitors))?;
+            }
+        }
+    }
+    ext_set(state, &["socialReceipts", id], json!(ts))?;
+    Ok(())
+}

@@ -26,26 +26,18 @@ impl<'a> PlayerEdit<'a> {
     }
 }
 
-mod save {
-    pub mod edit;
-    pub mod repair;
-    pub(crate) mod template;
-}
+mod save;
 pub use save::{edit as save_edit, repair as save_repair};
 pub mod web_portal;
 pub use web_portal::rhodes_channel;
 pub mod mail;
 pub mod social;
 pub use social::{
-    building_events, credit as social_credit, events as social_events,
-    social_ops, social_profile, social_sort,
+    building_events, credit as social_credit, events as social_events, ops as social_ops,
+    profile as social_profile, sort as social_sort,
 };
 
-mod sync {
-    pub mod notices;
-    pub mod push;
-    pub mod refresh;
-}
+mod sync;
 pub use sync::{notices as system_push, push as push_refresh, refresh as sync_refresh};
 pub use sync_refresh::{refresh_sync, SyncRefresh};
 
@@ -99,7 +91,9 @@ pub use multiplayer::multiplay::{v3 as multiplay_v3, verify2 as multiplay_verify
 pub use invite::switch_invite_accept;
 
 mod account;
-pub use account::{birthday, business_card, checkin, home, onboarding, settings, share, user_profile};
+pub use account::{
+    birthday, business_card, checkin, home, onboarding, profile as user_profile, settings, share,
+};
 pub use account::character::{
     equip, grant as char_grant, growth as char_growth, ops as char_ops, rotation as char_rotation,
 };

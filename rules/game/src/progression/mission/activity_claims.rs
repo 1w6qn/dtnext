@@ -1,149 +1,15 @@
+mod act11d0;
+mod act5d0;
+mod default;
+mod halfidle;
+
 use dtnext_rules_core::some_or;
 use dtnext_rules_core::activity::{is_boss_rush, main_entry_cleared};
 use dtnext_rules_core::mission::{claim_status, ClaimGate, MissionStatus};
 use super::*;
 use crate::reward_claim::Selection;
-use crate::activities::missions::{act11d0, halfidle};
+use crate::activities::missions;
 use crate::medal_progress::settle_claim_medals;
-
-mod act11d0_claims {
-    use super::*;
-    use crate::activities::missions::act11d0::{inherited_diary, unlocked};
-
-    pub(super) fn claim(
-        state: &mut PlayerState,
-        pkg: &Package,
-        now: i64,
-        meta: &MissionDef,
-        group: &GroupDef,
-        out: &mut MissionOutcome,
-    ) -> RuleResult {
-        if !unlocked(state) || !activity_reward_window_open(state, pkg, now, meta, group) {
-            return Ok(());
-        }
-        if inherited_diary(meta)
-            .is_some_and(|original| state_of(state, ACTIVITY_MISSION_TYPE, &original) == MISSION_STATE_CLAIMED)
-        {
-            return Ok(());
-        }
-        if !claimable_progress(state, pkg, meta) {
-            return Ok(());
-        }
-        let rewards = activity_rewards(state, pkg, meta)?;
-        grant_mission_rewards(state, pkg, now, &rewards, out, ACTIVITY_MISSION_TYPE)?;
-        mark_claimed(state, ACTIVITY_MISSION_TYPE, &meta.id)?;
-        complete_rewardless_activity_group(state, &meta.mission_group, group)?;
-        out.changed = true;
-        Ok(())
-    }
-}
-
-mod act5d0_claims {
-    use super::*;
-    use crate::act5d0::{accessible, edition_at, token_id};
-
-    pub(super) fn claim(
-        state: &mut PlayerState,
-        pkg: &Package,
-        now: i64,
-        meta: &MissionDef,
-        group: &GroupDef,
-        out: &mut MissionOutcome,
-    ) -> RuleResult {
-        let id = &meta.mission_group;
-        if edition_at(pkg, now, true) != Some(id.as_str())
-            || !accessible(state)
-            || !group.mission_ids.contains(&meta.id)
-            || !group_unlocked(state, group)
-            || !claimable_progress(state, pkg, meta)
-        {
-            return Ok(());
-        }
-        let [reward] = meta.rewards.as_slice() else {
-            return Err(RuleError::internal("喧闹法则评定奖励配置无效"));
-        };
-        if token_id(id) != Some(reward.id.as_str()) || reward.item_type != "ACTIVITY_ITEM" {
-            return Err(RuleError::internal("喧闹法则评定奖励不是当期终极企鹅勋章"));
-        }
-        crate::act5d0::add_points(state, id, reward.count)?;
-        mark_claimed(state, ACTIVITY_MISSION_TYPE, &meta.id)?;
-        complete_rewardless_activity_group(state, id, group)?;
-
-        crate::grant::record_item(&mut out.items, &mut out.reward_items, reward.clone());
-        out.changed = true;
-        Ok(())
-    }
-}
-
-mod default_activity_claims {
-    use super::*;
-    use crate::default_activity as event;
-
-    pub(super) fn confirm(
-        state: &mut PlayerState,
-        package: &Package,
-        now: i64,
-        claim: ActivityClaim<'_>,
-    ) -> RuleResult<MissionOutcome> {
-        let mut out = MissionOutcome::default();
-        if !event::rewarding(package, now) || !event::entered(state) {
-            return Ok(out);
-        }
-        let Some((group, missions)) = activity_missions(package, event::ID) else {
-            return Ok(out);
-        };
-        let mut next = state.fork();
-        event::refresh(&mut next, package, now)?;
-        let playing = event::playing(package, now);
-        for meta in requested_missions(event::ID, claim, &group, &missions) {
-            out.changed |= act9d0::update_mission(&mut next, package, meta, playing, None)?;
-            confirm_loaded_activity_mission(&mut next, package, now, meta, &group, &mut out)?;
-        }
-        *state = next;
-        Ok(out)
-    }
-}
-
-mod halfidle_claims {
-    use super::*;
-    pub(super) fn claim_refreshed(
-        state: &mut PlayerState,
-        pkg: &Package,
-        now: i64,
-        meta: &MissionDef,
-        group: &GroupDef,
-        out: &mut MissionOutcome,
-    ) -> RuleResult<bool> {
-        if !claimable_progress(state, pkg, meta)
-            || !activity_reward_window_open(state, pkg, now, meta, group)
-        {
-            return Ok(false);
-        }
-
-        let mut rewards = Vec::new();
-        for reward in &meta.rewards {
-            if reward.id == crate::halfidle::ELITE_PACK {
-                rewards.extend(crate::halfidle::elite_pack_contents(pkg, reward)?);
-            } else {
-                rewards.push(reward.clone());
-            }
-        }
-        let granted = crate::grant::grant_rewards_with_chars(state, pkg, now, &rewards)?;
-        if rewards.iter().any(|reward| {
-            !granted
-                .items
-                .iter()
-                .any(|item| item.id == reward.id && item.item_type == reward.item_type && item.count >= reward.count)
-        }) {
-            return Err(RuleError::internal("次生预案任务奖励未完整发放"));
-        }
-        mark_claimed(state, &meta.ty, &meta.id)?;
-        merge_items(&mut out.items, granted.items);
-        out.reward_items.extend(granted.reward_items);
-        out.changed = true;
-        Ok(true)
-    }
-}
 
 fn activity_rewards(
     state: &mut PlayerState,
@@ -187,7 +53,7 @@ fn claim_activity_missions(
         activity.open_edition(state, pkg, now, true) == Some(activity_id)
     } else {
         match activity_id {
-            crate::default_activity::ID => return default_activity_claims::confirm(state, pkg, now, claim),
+            crate::default_activity::ID => return default::confirm(state, pkg, now, claim),
             mission_only::ID => match claim {
                 ActivityClaim::Group(mission_only::ID) => return mission_only::confirm_group(state, pkg, now),
                 ActivityClaim::Group(_) => return Ok(MissionOutcome::default()),
@@ -198,7 +64,7 @@ fn claim_activity_missions(
             crate::multiplayer::interlock::ID => return interlock::claim(state, pkg, now, claim),
             crate::multiplay::ID => crate::multiplay::mission_reward_activity(state, pkg, now).is_some(),
             crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
-                crate::act11d0::edition_at(pkg, now, true) == Some(activity_id) && act11d0::unlocked(state)
+                crate::act11d0::edition_at(pkg, now, true) == Some(activity_id) && missions::act11d0::unlocked(state)
             }
             id if act19side::is_edition(id) => act19side::claim_open(state, pkg, now, id),
             id if act20side::is_edition(id) => main_entry_cleared(state),
@@ -257,16 +123,16 @@ fn claim_activity_missions(
             }
             refresh_wolumonde(state, pkg, now)?;
         }
-        crate::halfidle::ID => halfidle::refresh_group(state, pkg, &group, &missions)?,
+        crate::halfidle::ID => missions::halfidle::refresh_group(state, pkg, &group, &missions)?,
         _ => {}
     }
     for meta in requested {
         match activity_id {
             crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
-                act11d0_claims::claim(state, pkg, now, meta, &group, &mut out)?;
+                act11d0::claim(state, pkg, now, meta, &group, &mut out)?;
             }
             crate::halfidle::ID => {
-                halfidle_claims::claim_refreshed(state, pkg, now, meta, &group, &mut out)?;
+                halfidle::claim_refreshed(state, pkg, now, meta, &group, &mut out)?;
             }
             crate::multiplay::ID => multiplay::claim_one(state, pkg, now, meta, &group, &mut out)?,
             main_buff::ID => main_buff::claim_one(state, pkg, now, meta, &group, &mut out)?,
@@ -274,7 +140,7 @@ fn claim_activity_missions(
         }
     }
     if activity_id == crate::halfidle::ID && out.changed {
-        halfidle::refresh_group(state, pkg, &group, &missions)?;
+        missions::halfidle::refresh_group(state, pkg, &group, &missions)?;
     }
     Ok(out)
 }
@@ -350,7 +216,7 @@ fn confirm_loaded_activity_mission(
 ) -> RuleResult {
     let id = meta.mission_group.as_str();
     if matches!(id, crate::act5d0::ORIGINAL | crate::act5d0::RERUN) {
-        return act5d0_claims::claim(state, pkg, now, meta, group, out);
+        return act5d0::claim(state, pkg, now, meta, group, out);
     }
     if is_boss_rush(pkg, id) {
         return boss_rush::confirm_mission(state, pkg, now, meta, group, out);

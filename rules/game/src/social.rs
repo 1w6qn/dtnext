@@ -1,13 +1,12 @@
 //! dtnext-social 持有跨账号关系，玩家分片维护本账号的提醒。
 
+pub mod building_events;
 pub mod credit;
 pub mod events;
-mod projection;
-mod transaction;
-
-pub use projection::{social_profile, social_sort};
-pub use transaction::{building_events, social_ops};
-pub(crate) use transaction::queue;
+pub mod ops;
+pub mod profile;
+pub(crate) mod queue;
+pub mod sort;
 
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};

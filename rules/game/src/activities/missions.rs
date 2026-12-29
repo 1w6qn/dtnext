@@ -1,3 +1,7 @@
+pub(crate) mod act53side;
+pub(crate) mod mainss;
+pub(crate) mod stage;
+
 pub(super) use dtnext_data::Package;
 pub(super) use dtnext_rules_core::activity::stage_cleared;
 pub(super) use dtnext_rules_core::mission::{
@@ -25,17 +29,11 @@ pub(crate) use crate::activities::events::act3d0::mission_rules as act3d0_daily;
 pub(crate) use crate::activities::side_story::act42side::mission_rules as act42side;
 pub(crate) use crate::activities::side_story::act44side::mission_rules as act44side;
 pub(crate) use crate::activities::side_story::act45side::mission_rules as act45side;
-pub(crate) mod act53side;
 use crate::activities::events::act5d0::mission_rules as act5d0;
 pub(crate) use crate::activities::events::act9d0::mission_rules as act9d0;
 use crate::activities::side_story::act17side::mission_rules as deepsea;
 pub(crate) use crate::activities::standalone::default::mission_rules as default_activity;
 pub(crate) use crate::activities::standalone::halfidle::mission_rules as halfidle;
-pub(crate) mod mainss;
-pub(crate) mod stage {
-    pub(crate) mod clear;
-    pub(crate) mod records;
-}
 pub(super) use stage::records::edition_progress;
 pub use stage::records::{refresh_act32side_missions, refresh_act55side_missions};
 pub(crate) use stage::records::{advance_act55side_missions, refresh_act36side_missions, refresh_act54side_missions};

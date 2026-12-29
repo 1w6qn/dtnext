@@ -448,7 +448,7 @@ pub(super) fn write_dorm_projection(
         .filter(|(inst, _)| !dorm.exclude_other.contains(*inst))
         .map(|(&inst, &value)| (inst, points_to_scale(value)))
         .collect();
-    super::room_cost::write_personal_ap_cost(state, "DORMITORY", slot_id, &personal)?;
+    super::cost::write_personal_ap_cost(state, "DORMITORY", slot_id, &personal)?;
 
     let single = |field| ["building", "rooms", "DORMITORY", slot_id, "buff", "apCost", "single", field];
     let target = dorm.single_target.map_or(Value::Null, |inst| Value::String(inst.to_string()));

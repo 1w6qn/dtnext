@@ -4,7 +4,7 @@ use serde::Serialize;
 use super::{Kind, Members, Projection, Published, Scope};
 use crate::{
     character_rarity,
-    native_text::{attain_char, rate_up_six, render, text},
+    text::{attain_char, rate_up_six, render, text},
     PoolInfo, FIVE_STAR, SIX_STAR,
 };
 

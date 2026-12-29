@@ -1,6 +1,8 @@
+mod capture;
 mod mail;
 mod player;
 mod save;
+mod stronghold;
 
 use super::console::console;
 use super::params::path_segments;

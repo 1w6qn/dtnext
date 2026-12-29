@@ -1,52 +1,10 @@
 mod bundles;
 mod custom_content;
-mod hex {
-    pub(crate) fn encode(bytes: &[u8]) -> String {
-        let mut s = String::with_capacity(bytes.len() * 2);
-        for b in bytes {
-            s.push_str(&format!("{b:02x}"));
-        }
-        s
-    }
-
-    pub(crate) fn prefix(bytes: &[u8], n: usize) -> String {
-        encode(&bytes[..bytes.len().min(n)])
-    }
-}
+mod hex;
 mod official;
 mod package;
 mod story;
-mod tables {
-    use std::collections::{BTreeMap, HashMap};
-
-    #[derive(serde::Deserialize)]
-    pub(crate) struct TableSchema {
-        pub root: String,
-        pub tables: dtnext_data::schema::ClassSpecs,
-        #[serde(default)]
-        pub enums: HashMap<String, BTreeMap<String, i64>>,
-    }
-
-    pub(crate) use dtnext_data::tables::TABLE_NAMES;
-
-    pub(crate) fn canonical_table(name: &str) -> Option<&'static str> {
-        if !name.is_ascii() {
-            return None;
-        }
-        const HEX_SUFFIX_LEN: usize = 6;
-        let base = if name.len() > HEX_SUFFIX_LEN {
-            let (table, suffix) = name.split_at(name.len() - HEX_SUFFIX_LEN);
-            if suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
-                table
-            } else {
-                name
-            }
-        } else {
-            name
-        };
-        TABLE_NAMES.iter().find(|t| **t == base).copied()
-    }
-}
+mod tables;
 mod update;
 
 use std::path::PathBuf;
@@ -59,8 +17,8 @@ use clap::{Parser, Subcommand};
     name = "data-package",
     about = "DoctorateNext · Forge 数据包工具",
     after_help = "资源历史脚本（在仓库根目录独立运行）\n  \
-                  python tools/data-package/history/resource_history.py --help\n  \
-                  python tools/data-package/history/register_cdn_snapshot.py --help"
+                  python tools/data-package/history/resources.py --help\n  \
+                  python tools/data-package/history/register.py --help"
 )]
 struct Args {
     #[command(subcommand)]

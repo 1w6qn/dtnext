@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 
-from battle_checks import battle_report
+from battle.checks import battle_report
 from common import elapsed, read_json, require, write_json
 from game_http import GameHTTP
 from cli import Admin

@@ -1,10 +1,12 @@
 //! 下载到缓存 -> 构建暂存发布 -> 全量校验 -> 原子切 current；任何中途失败均不动 current。
+
 mod candidate;
+pub(crate) mod installed;
 mod native_schema;
-pub(crate) use native_schema::reindex;
-include!("update/local_installation.rs");
 mod transfer;
 mod trust;
+
+pub(crate) use native_schema::reindex;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -556,7 +558,7 @@ fn valid_bundle(path: &Path, size: u64, stamp: &str) -> Result<bool> {
     {
         return Ok(false);
     }
-    let identity = installed_index::stamp(&file);
+    let identity = installed::stamp(&file);
     if identity.is_some() && saved["fileStamp"].as_str() == identity.as_deref() {
         return Ok(true);
     }
@@ -567,7 +569,7 @@ fn valid_bundle(path: &Path, size: u64, stamp: &str) -> Result<bool> {
         return Ok(false);
     }
     if let Some(identity) = identity {
-        if installed_index::stamp(&file).as_ref() != Some(&identity) {
+        if installed::stamp(&file).as_ref() != Some(&identity) {
             return Ok(false);
         }
         saved["fileStamp"] = Value::String(identity);

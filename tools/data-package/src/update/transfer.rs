@@ -135,7 +135,7 @@ pub(super) fn download(
             }
             fs::rename(&part, dest).context("提交已校验的下载缓存")?;
             let _ = fs::remove_file(&tag);
-            Ok((resources::sha256(&bytes), super::installed_index::stamp(&file)))
+            Ok((resources::sha256(&bytes), super::installed::stamp(&file)))
         })();
         match result {
             Ok(result) => return Ok(result),

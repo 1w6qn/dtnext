@@ -9,7 +9,7 @@ use super::dorm::{
     dorm_bonuses, dorm_census, dorm_control, dorm_scale, write_dorm_projection, DormControl,
     DormInfo,
 };
-use super::room_cost::write_room_ap_cost;
+use super::cost::write_room_ap_cost;
 use super::{
     manufacture_self_cost_elimination_fix_enabled, points_to_scale, read_building_ap,
     work_consumes, MoodOutcome, MoodProjection, MAX_AP, STANDARD_WORK_COST,

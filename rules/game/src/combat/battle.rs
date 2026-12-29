@@ -1,3 +1,14 @@
+pub(crate) mod activity;
+mod admission;
+pub mod archive;
+pub mod continuous;
+pub mod drop_patterns;
+mod finish;
+pub mod journey;
+pub(crate) mod permit;
+mod replay;
+mod start;
+
 use dtnext_rules_core::prelude::*;
 use dtnext_state::DungeonStageField;
 use super::stage_progress;
@@ -8,13 +19,8 @@ use crate::act32side;
 use crate::act3d0::battle as obsidian;
 use crate::ext::{ext_get, ext_set, EXT};
 
-mod admission;
 use admission::stage;
-mod finish;
 use finish::battle_finish_checked;
-mod start;
-mod replays;
-use replays::replay;
 pub use crate::activities::shared::stages::stage_not_open_yet;
 pub(crate) use crate::activities::shared::stages::{
     resolve_player_stage_at, resolve_stage_at, stage_record_at,
@@ -28,9 +34,6 @@ pub(crate) use start::start_interlock;
 use start::{ApMode, battle_fee, quest_start};
 pub(crate) use replay::retire_replay;
 pub use replay::{BATTLE_REPLAYS, LAST_BATTLE, load_battle_replay, replay_stage_for_battle, save_battle_replay};
-
-pub(crate) mod activity;
-pub mod continuous;
 
 use admission::policy;
 use admission::compatibility;
@@ -48,10 +51,6 @@ pub(super) fn complete_gain_bonus(package: &Package) -> RuleResult<f64> {
     }).0.or_bad_request("当前原包缺少三星作战基础结算倍率（CompleteGainBonus）")
 }
 pub use policy::battle_policy_diagnostics;
-pub mod drop_patterns;
-pub(crate) mod permit;
-pub use replays::archive;
-pub mod journey;
 
 pub use obsidian::{BattleEdition as ObsidianEdition, BattleEntry as ObsidianBattleEntry};
 

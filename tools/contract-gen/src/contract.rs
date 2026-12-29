@@ -1,5 +1,7 @@
-include!("contract/bindings.rs");
-include!("contract/audit.rs");
+mod query;
+mod render;
+mod report;
+mod validate;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

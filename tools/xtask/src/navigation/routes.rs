@@ -7,6 +7,7 @@ use super::source::{self, File, Token, walk, word};
 use super::{BTreeMap, BTreeSet, Path, Report, Result, ensure};
 use anyhow::Context;
 use contract_gen::{Contracts, Route};
+pub(crate) use rules::rule_path;
 use std::fs;
 
 // 同一清单的相似端点共享一次行号索引。源文件按 path 字段定位，路径不存在时只显示文件。
@@ -232,7 +233,11 @@ struct Trace {
 }
 
 fn exports(ts: &[Token], include_restricted: bool) -> BTreeMap<String, String> {
-    let mut names = BTreeMap::new();
+    export_entries(ts, include_restricted).into_iter().collect()
+}
+
+fn export_entries(ts: &[Token], include_restricted: bool) -> Vec<(String, String)> {
+    let mut names = Vec::new();
     for (i, token) in ts.iter().enumerate() {
         if token.word != "pub" {
             continue;
@@ -261,7 +266,7 @@ fn exports(ts: &[Token], include_restricted: bool) -> BTreeMap<String, String> {
                 .chain(target)
                 .map(|t| t.word.as_str())
                 .collect();
-            names.insert(name.word.clone(), path);
+            names.push((name.word.clone(), path));
         }
     }
     names

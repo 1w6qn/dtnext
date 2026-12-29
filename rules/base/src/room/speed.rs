@@ -1,5 +1,10 @@
 //! 官服贸易站 slot_14 的加成为 0.90 + 3 × 0.01，训练室 slot_13 为 0.60 + 0.05。
 //! 条件技能无法求值时保留整间房的原值，以免用部分结果覆盖导入数据。
+
+mod manufacture;
+mod projection;
+mod trade;
+
 use crate::timeline::ActivationFlag;
 use crate::room::{RoomSlot, DORMITORY_ROOM};
 use crate::specialization::seat_path;
@@ -16,15 +21,13 @@ use crate::skills::{
 };
 use crate::mood::{parse_percent_values, MAX_AP};
 
-mod ceiling;
-mod mixed_manufacture;
-pub use mixed_manufacture::MixedManufactureRate;
-mod projection;
+pub use manufacture::{
+    conditioned_manufacture_opening_base, manufacture_speed_ceiling, GoldCrewBound,
+    ManufactureSpeedCeiling, MixedManufactureRate,
+};
 pub(crate) use projection::write_from_active;
-mod trade_ceiling;
-pub use trade_ceiling::{conditioned_trade_opening_base, trade_opening_base_with_required_center};
-pub(crate) use trade_ceiling::{long_order_rate_bound, TradeRates};
-pub use ceiling::{conditioned_manufacture_opening_base, manufacture_speed_ceiling, GoldCrewBound, ManufactureSpeedCeiling};
+pub use trade::{conditioned_trade_opening_base, trade_opening_base_with_required_center};
+pub(crate) use trade::{long_order_rate_bound, TradeRates};
 
 pub const MANUFACTURE_PARTNER_PRESENCE: ActivationFlag =
     ActivationFlag(&["building", "manufacturePartnerPresence"]);

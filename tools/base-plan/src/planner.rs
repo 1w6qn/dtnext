@@ -1,3 +1,19 @@
+mod boost;
+mod candidates;
+mod daily;
+mod history;
+mod model;
+mod operations;
+mod orundum;
+pub(crate) mod proof;
+mod reference;
+mod replay;
+mod report;
+pub(crate) mod resume;
+mod schedule;
+mod search;
+mod timeline;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
@@ -13,18 +29,9 @@ use serde_json::{Value, json};
 
 use dtnext_rules_base::timeline::{self as building, BuildingTickResources, CURRENT_VERSION};
 
-mod boost;
-include!("planner/planning.rs");
-include!("planner/continuation.rs");
 pub use daily::DailyOptions;
 use history::History;
-mod model;
-include!("planner/trace.rs");
-mod orundum;
-pub(crate) mod proof;
-mod reference;
 pub use orundum::OrundumPlan;
-mod report;
 pub(crate) use report::SolvedPlan;
 use report::{ShiftActions, ShiftDetail, Step};
 use schedule::Shift;

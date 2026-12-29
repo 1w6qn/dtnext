@@ -18,7 +18,7 @@ use crate::{act17side, act42side};
 mod rewards;
 use rewards::drops;
 pub(crate) use drops::{DropRound, Drops};
-mod settlement_hooks;
+mod settlement;
 
 pub(super) struct Start {
     deep_sea: Option<Value>,

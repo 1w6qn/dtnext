@@ -2,7 +2,8 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use super::{codec, redb::RedbPlayer, sqlite::Sqlite};
+use super::backend::{redb::RedbPlayer, sqlite::Sqlite};
+use super::codec;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum SnapshotDurability {

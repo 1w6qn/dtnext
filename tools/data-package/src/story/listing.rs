@@ -1,5 +1,5 @@
 use super::{
-    catalogue,
+    catalog,
     inventory::Inventory,
     print_json,
     text::{header_title, story_text},
@@ -26,7 +26,7 @@ pub(super) fn list(game_dir: &Path, package: Option<&Path>, search: Option<Strin
     let inventory = Inventory::open(game_dir)?;
     let query = search.unwrap_or_default().trim().to_ascii_lowercase();
     let mut stories = BTreeMap::new();
-    let mut review = catalogue::Review::default();
+    let mut review = catalog::Review::default();
     let mut unreadable_bundles = 0;
     for (name, bundle) in inventory.ordered() {
         match inventory.assets(bundle) {

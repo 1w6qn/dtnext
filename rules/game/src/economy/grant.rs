@@ -1,8 +1,7 @@
-mod sources;
-use sources::activity;
-pub(crate) use sources::gallery;
-
+mod activity;
+pub(crate) mod gallery;
 mod standard;
+
 pub(crate) use standard::unlock_name_card_skin;
 
 use dtnext_rules_core::prelude::*;

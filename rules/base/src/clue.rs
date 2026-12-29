@@ -1,5 +1,8 @@
 //! 上板线索仍在库存中，以 inUse 标记。定时搜集受技能影响，每日线索均匀抽取。
 
+pub mod board;
+pub(crate) mod tendency;
+
 use crate::timeline::ActivationFlag;
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -10,7 +13,6 @@ use crate::room::room_members;
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::workshop::synthesis::load_char_names;
 
-pub(crate) mod tendency;
 pub use tendency::{enable as enable_tendency, enabled as tendency_enabled, TENDENCY_SCOPE};
 
 pub use dtnext_rules_core::tables::CLUE_TABLE;

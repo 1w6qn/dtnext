@@ -1,9 +1,8 @@
-mod stage_content;
-use stage_content::content;
+mod content;
+mod stages;
 mod course;
 mod processing;
 mod shop;
-use stage_content::stages;
 
 pub(crate) use stages::{live_zone, player_stage_open, stage_open};
 

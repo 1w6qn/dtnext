@@ -1,3 +1,10 @@
+pub(crate) mod availability;
+pub mod buy;
+mod catalog;
+pub(crate) mod history;
+mod recurring;
+pub mod template;
+
 // GP 分组沿用客户端字段拼写 condtionTriggerGroup。
 
 use std::collections::{BTreeMap, HashMap};
@@ -11,14 +18,8 @@ use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::SHOP_CLIENT_TABLE as SHOP_TABLE;
 
-pub(crate) mod availability;
-pub mod buy;
-pub mod template;
-mod catalog;
-pub(crate) mod history;
 pub(crate) use history::PurchaseHistory;
-mod recurring;
-pub use catalog::{credit_shop, limited_shop};
+pub use catalog::{credit as credit_shop, limited as limited_shop};
 use catalog::{
     describe_rename_expiry, gp_good_known, level_gp_series, low_local, supplement_local_level_gp,
 };

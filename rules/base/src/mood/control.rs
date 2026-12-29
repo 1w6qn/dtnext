@@ -1,8 +1,8 @@
 pub(super) mod ceiling;
 mod coefficient;
 mod production;
+mod products;
 mod recovery;
-mod room_products;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -16,8 +16,8 @@ pub(super) use coefficient::{
     control_coefficient_value, control_target_room, resource_scaled_control_value,
 };
 pub(super) use recovery::{control_aegir_personal_rate, control_room_mood_penalty};
-pub(super) use room_products::{control_room_products, room_product_family};
-pub(crate) use room_products::{control_trade_limit, ControlRoomProducts};
+pub(super) use products::{control_room_products, room_product_family};
+pub(crate) use products::{control_trade_limit, ControlRoomProducts};
 
 /// 控制中枢线格式投影值（心情类已换算为 ×100 的整数；生产系数为小数比例）。
 #[derive(Debug, Clone, Default, PartialEq)]

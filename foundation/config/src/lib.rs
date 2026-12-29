@@ -1,22 +1,23 @@
+mod accounts;
+mod assets;
 pub mod clock;
-mod error {
-    use std::fmt;
+mod error;
+mod management;
+mod multiplayer;
+mod payments;
+mod storage;
 
-    #[derive(Debug, thiserror::Error)]
-    pub enum Error {
-        #[error("config: {0}")]
-        Config(String),
-    }
-
-    impl Error {
-        pub fn config(msg: impl fmt::Display) -> Self {
-            Error::Config(msg.to_string())
-        }
-    }
-
-    pub type Result<T> = std::result::Result<T, Error>;
-}
+pub use accounts::UserAccountsConfig;
+pub use assets::{
+    AssetConflictPolicy, AssetDistributionConfig, AssetMode, AssetPatch, AssetPlatform, AssetRegion,
+    AssetSnapshot, PluginDeliveryConfig, ResourceUpdateConfig, SystemContentConfig,
+};
+pub use dtnext_log::Config as LogConfig;
 pub use error::{Error, Result};
+pub use management::{CaptureConfig, ManageConfig};
+pub use multiplayer::MultiplayPolicy;
+pub use payments::{AlipayConfig, ExternalPayConfig, PurchaseRestrictions, WechatPayConfig};
+pub use storage::{ShardDatabase, StorageConfig};
 
 use serde::Deserialize;
 
@@ -92,237 +93,6 @@ pub struct Config {
     pub client_lua_console: bool,
     /// 同客户端本地导入的动态频道目录；未提供时不开放此离线频道。
     pub communication_channel_dir: Option<std::path::PathBuf>,
-}
-
-/// 玩家分片数据库；独立业务库仍使用 redb。
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ShardDatabase {
-    #[default]
-    Redb,
-    Sqlite,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct StorageConfig {
-    pub shard_database: ShardDatabase,
-    pub config_cache_mib: usize,
-    pub shard_cache_mib: Option<usize>,
-    pub require_shard_storage_on_start: bool,
-}
-
-impl Default for StorageConfig {
-    fn default() -> Self {
-        Self {
-            shard_database: ShardDatabase::Redb,
-            config_cache_mib: 8,
-            shard_cache_mib: None,
-            require_shard_storage_on_start: false,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct CaptureConfig {
-    pub capacity: usize,
-    pub max_body_bytes: usize,
-}
-
-impl Default for CaptureConfig {
-    fn default() -> Self {
-        Self {
-            capacity: 200,
-            max_body_bytes: 16 * 1024,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct SystemContentConfig {
-    pub notice_path: std::path::PathBuf,
-    pub marquee_path: std::path::PathBuf,
-    pub switch_releases_path: std::path::PathBuf,
-}
-
-impl Default for SystemContentConfig {
-    fn default() -> Self {
-        Self {
-            notice_path: "data/system/server-notice.json".into(),
-            marquee_path: "data/system/marquee.json".into(),
-            switch_releases_path: "data/activity/switch-releases.json".into(),
-        }
-    }
-}
-
-/// Public read-only endpoint for a pre-signed declarative catalog.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PluginDeliveryConfig {
-    #[serde(default)]
-    pub catalog: String,
-    pub public_key: String,
-    pub repository: Option<String>,
-}
-
-/// Independent of the server's gameplay package and app authentication.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct AssetDistributionConfig {
-    pub platform: AssetPlatform,
-    pub region: AssetRegion,
-    pub mode: AssetMode,
-    pub conflict_policy: AssetConflictPolicy,
-    pub history_root: String,
-    pub current_version: Option<String>,
-    pub historical_version: Option<String>,
-    pub snapshots: std::collections::BTreeMap<String, AssetSnapshot>,
-    pub patches: Vec<AssetPatch>,
-    /// Optional pre-signed HTTP bootstrap document. It is served byte-for-byte.
-    pub network_config: Option<String>,
-}
-
-impl Default for AssetDistributionConfig {
-    fn default() -> Self {
-        Self {
-            platform: AssetPlatform::Windows,
-            region: AssetRegion::Cn,
-            mode: AssetMode::Current,
-            conflict_policy: AssetConflictPolicy::Auto,
-            history_root: "data/resource-cache/resource-history".into(),
-            current_version: None,
-            historical_version: None,
-            snapshots: Default::default(),
-            patches: Vec::new(),
-            network_config: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AssetPlatform {
-    Windows,
-    Android,
-    Ios,
-}
-
-impl AssetPlatform {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Windows => "Windows",
-            Self::Android => "Android",
-            Self::Ios => "IOS",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AssetRegion {
-    Cn,
-    En,
-    Jp,
-    Kr,
-    Tc,
-}
-
-impl AssetRegion {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Cn => "CN",
-            Self::En => "EN",
-            Self::Jp => "JP",
-            Self::Kr => "KR",
-            Self::Tc => "TC",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AssetMode {
-    Current,
-    Historical,
-    Patch,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AssetConflictPolicy {
-    Auto,
-    Strict,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AssetSnapshot {
-    pub manifest: Option<String>,
-    pub asset_dir: Option<String>,
-    pub client_version: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AssetPatch {
-    pub version: String,
-    /// 空列表按当前分发清单自动挑选可安全映射的同名差异。
-    #[serde(default)]
-    pub bundles: Vec<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ResourceUpdateConfig {
-    pub config: String,
-    pub root: String,
-    pub on_start: bool,
-    pub updater: Option<String>,
-}
-
-impl Default for ResourceUpdateConfig {
-    fn default() -> Self {
-        Self {
-            config: "config/resources.toml".to_string(),
-            root: "data/resources".to_string(),
-            on_start: true,
-            updater: None,
-        }
-    }
-}
-
-pub use dtnext_log::Config as LogConfig;
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ManageConfig {
-    pub listen: Option<String>,
-    pub readonly: bool,
-    pub token_file: Option<String>,
-    pub session_ttl_sec: u64,
-    pub allowed_origins: String,
-    pub enable_console: bool,
-    pub lua_console_write: bool,
-    pub max_body_bytes: usize,
-    pub health_public: bool,
-}
-
-impl Default for ManageConfig {
-    fn default() -> Self {
-        Self {
-            listen: None,
-            readonly: true,
-            token_file: None,
-            session_ttl_sec: 3600,
-            allowed_origins: String::new(),
-            enable_console: true,
-            lua_console_write: false,
-            max_body_bytes: 65_536,
-            health_public: true,
-        }
-    }
 }
 
 impl Default for Config {
@@ -473,87 +243,5 @@ impl Config {
             ));
         }
         Ok(config)
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UserAccountsConfig {
-    pub store_path: String,
-    pub pepper_env: String,
-    #[serde(default)]
-    pub provisioned_only: bool,
-    #[serde(default)]
-    pub gateway_url: String,
-    #[serde(default)]
-    pub gateway_token_env: String,
-    pub agreement_version: u64,
-    #[serde(default = "managed_identity_required")]
-    pub require_identity: bool,
-}
-fn managed_identity_required() -> bool {
-    true
-}
-
-#[derive(Debug, Clone, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExternalPayConfig {
-    pub notify_base_url: String,
-    pub access_token_env: String,
-    /// 键为商品位 ID；值为经营者明确核准的 CNY 分。
-    pub prices_cents: std::collections::BTreeMap<String, i64>,
-    pub wechat: Option<WechatPayConfig>,
-    pub alipay: Option<AlipayConfig>,
-}
-
-#[derive(Debug, Clone, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WechatPayConfig {
-    pub app_id: String,
-    pub mch_id: String,
-    pub merchant_serial: String,
-    pub private_key_file: String,
-    pub platform_key_id: String,
-    pub platform_public_key_file: String,
-    pub api_v3_key_env: String,
-}
-
-#[derive(Debug, Clone, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlipayConfig {
-    pub app_id: String,
-    pub seller_id: String,
-    pub private_key_file: String,
-    pub alipay_public_key_file: String,
-    #[serde(default)]
-    pub sandbox: bool,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct PurchaseRestrictions {
-    pub shop: std::collections::BTreeSet<String>,
-    pub gacha: std::collections::BTreeSet<String>,
-}
-
-/// 2021 罗德岛防御协议的服务端运营开关。
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct MultiplayPolicy {
-    pub close: bool,
-    pub match_close: bool,
-    /// 按账号配置停用组队的截止时间（Unix 秒）。
-    pub forbidden_until: std::collections::BTreeMap<String, i64>,
-    /// 非空时在该专用目录保存最近的客户端诊断包。
-    pub client_log_dir: Option<std::path::PathBuf>,
-}
-
-impl MultiplayPolicy {
-    pub fn forbidden_for(&self, uid: &str, now: i64) -> i64 {
-        self.forbidden_until
-            .get(uid)
-            .copied()
-            .filter(|until| *until > now)
-            .unwrap_or(0)
     }
 }

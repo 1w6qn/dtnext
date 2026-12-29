@@ -1,20 +1,18 @@
 mod auxiliary;
+mod backend;
 mod codec;
 mod config;
-mod format;
 mod player;
-mod redb;
-mod sqlite;
 pub mod wal;
 
 pub use auxiliary::AuxStore;
 pub use codec::validate_snapshot_extensions;
 pub use config::{ConfigStore, ConfigWrite};
-pub use format::{
+pub use backend::{
     validate_player_store_directory, validate_player_store_root, Backend as PlayerBackend,
 };
 pub use player::{PlayerSnapshot, PlayerStore, SQLITE_SHARD_FILE};
-pub use redb::{
+pub use backend::redb::{
     committed_local_backup, committed_local_player, read_player_snapshot, PlayerSnapshotReader,
     SnapshotPartition, PLAYER_DB_FILE,
 };

@@ -1,5 +1,4 @@
 mod access;
-mod capture;
 mod commands;
 mod console;
 mod gold;
@@ -7,7 +6,6 @@ mod params;
 mod protocol;
 mod queries;
 mod routes;
-mod stronghold;
 
 use crate::backend::{Backend, BackendResult};
 use crate::token::rand_hex;

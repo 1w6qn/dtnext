@@ -420,7 +420,7 @@ fn pull_one_v3(
     // 共享值只用于本次稀有度判定。历史未知时沿用本池计数，首次实际六星后立即建立共享基线。
     let DrawProgress { shared, pity, target } = progress;
     let ordinal = pity.cnt.checked_add(1).or_internal("寻访累计次数溢出")?;
-    let kernel_draw = kernel_target::before(state, draw.rules.kernel_target.as_ref(), pool, pity.cnt)?;
+    let kernel_draw = kernel::before(state, draw.rules.kernel_target.as_ref(), pool, pity.cnt)?;
     let mut linkage = draw
         .linkage
         .as_ref()

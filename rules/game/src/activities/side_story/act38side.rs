@@ -1,7 +1,6 @@
-mod stage_rules;
-use stage_rules::battle;
-use stage_rules::content;
-use stage_rules::progress;
+mod battle;
+mod content;
+mod progress;
 pub mod workshop;
 
 use crate::activities::missions::StageMissionActivity;

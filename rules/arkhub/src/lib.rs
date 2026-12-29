@@ -5,14 +5,12 @@ use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 mod dex;
 mod hall;
 mod invitation;
-mod npc_pixel;
 mod pixel;
 mod progress;
 
 pub use dex::{apply_exchange, prepare_exchange, DuelLineup};
-pub use npc_pixel::grant_npc_duel_pixel;
 pub use pixel::{
-    pixel_public, pixel_publish_period, pixel_status, review_pixel_art, PIXEL_BYTES,
+    grant_npc_duel_pixel, pixel_public, pixel_publish_period, pixel_status, review_pixel_art, PIXEL_BYTES,
     PIXEL_PUBLISH_LIMIT,
 };
 

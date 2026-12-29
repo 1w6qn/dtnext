@@ -205,7 +205,7 @@ def check_state(snapshot, expected, label):
 
 def run_step(client, admin, op, params, deadline, report):
     if op == "battle":
-        from battle import run_battle
+        from battle.runner import run_battle
         run_battle(client, admin, params, deadline, report)
     elif op == "request":
         report["steps"][-1]["path"] = params["path"]
@@ -411,7 +411,7 @@ def load_plan(path, args):
             if op == "goto":
                 require(params in navigation.scenes, f"未知导航目标 {params}")
             elif op == "battle":
-                from battle import prepare_battle
+                from battle.runner import prepare_battle
                 prepare_battle(params, path.parent)
             elif op in UI_STEPS:
                 step[op] = navigation.expand(params)

@@ -1,3 +1,6 @@
+mod npc;
+
+pub use npc::grant_npc_duel_pixel;
 use super::*;
 
 pub const PIXEL_BYTES: usize = 24 * 24 * 3;
