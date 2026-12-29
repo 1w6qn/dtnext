@@ -6,6 +6,7 @@ player_operation! {
         match command {
             Act24SideCommand::BattleStart {
                 stage_id,
+                start_ts,
                 use_practice_ticket,
                 squad,
                 assist_friend,
@@ -15,7 +16,7 @@ player_operation! {
             } => {
                 worker.quest_battle_start(uid, now, crate::combat::quest::StartEntry {
                     stage: &stage_id,
-                    start_ts: None,
+                    start_ts,
                     squad: &squad,
                     options: dtnext_rules::BattleStartOptions {
                         use_practice_ticket,

@@ -4,6 +4,7 @@ mod items;
 mod quests;
 
 use choices::Selection;
+pub(super) use items::can_award_pig;
 pub(in super::super) use choices::choose;
 pub(in crate::modes::sandbox::v2) use expeditions::settle_expeditions;
 pub(in super::super) use expeditions::start_mission;

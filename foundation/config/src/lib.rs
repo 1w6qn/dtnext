@@ -228,11 +228,6 @@ impl Config {
         {
             return Err(crate::Error::config("原包模式不读取外部玩法配置；使用自创玩法请显式设置 custom_gameplay_inputs=true，或删除外部游戏数据路径"));
         }
-        if config.rune_archive_day.is_some() && config.custom_rune_catalog_path.is_none() {
-            return Err(crate::Error::config(
-                "rune_archive_day requires an explicit custom_rune_catalog_path",
-            ));
-        }
         if config
             .custom_content_path
             .as_ref()

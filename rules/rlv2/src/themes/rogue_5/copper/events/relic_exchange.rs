@@ -98,6 +98,11 @@ pub(crate) fn resolve(
     let mut candidate = state.fork();
     let current = candidate.get(&["rlv2", "current"]).unwrap_or_default();
     let event = &current["player"]["pending"][0];
+    if event["type"] == "SACRIFICE" && event["content"]["sacrifice"]["type"] == 2 {
+        let pushes = exchange::resolve(&mut candidate, pkg, now, choice, leave)?;
+        *state = candidate;
+        return Ok(pushes);
+    }
     let context = ext_get(&mut candidate, EXCHANGE)
         .filter(|trade| {
             event["type"].as_str() == Some("SACRIFICE")

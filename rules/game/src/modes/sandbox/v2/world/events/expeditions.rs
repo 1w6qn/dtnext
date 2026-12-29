@@ -15,7 +15,7 @@ pub(in super::super::super) fn start_mission(ctx: &mut Context<'_>, req: &Value)
         .context("sandbox event choice has no expedition")?;
     let expedition = &ctx.data["expeditionData"][id];
     let field = |key: &str| expedition[key].as_i64().with_context(|| format!("派遣配置 {id}.{key} 无效"));
-    expedition_items(ctx, expedition)
+    expedition_items(ctx, expedition, list(&ctx.save["mission"]["squad"]).len())
         .context("原始资源包未明确给出本次派遣的物资奖励")?;
     let chars = req["charList"]
         .as_array()
@@ -113,7 +113,7 @@ pub(in crate::modes::sandbox::v2) fn settle_expeditions(ctx: &mut Context<'_>, r
     let mut returned = Vec::new();
     let mut remaining = Vec::new();
     let squads = std::mem::take(array_mut(&mut ctx.save["mission"]["squad"]));
-    for mut squad in squads {
+    for (slot, mut squad) in squads.into_iter().enumerate() {
         let days = number(&squad["day"]);
         if !recall && days > 1 {
             squad["day"] = json!(days - 1);
@@ -122,7 +122,7 @@ pub(in crate::modes::sandbox::v2) fn settle_expeditions(ctx: &mut Context<'_>, r
         }
         if let Some(id) = squad["id"].as_str() {
             // Do not finish historical orders that can no longer be settled from the loaded package.
-            let Some(items) = expedition_items(ctx, &ctx.data["expeditionData"][id]) else {
+            let Some(items) = expedition_items(ctx, &ctx.data["expeditionData"][id], slot) else {
                 ensure!(!recall, "缺少险途召回远征队 {id} 的带回物资配置");
                 remaining.push(squad);
                 continue;

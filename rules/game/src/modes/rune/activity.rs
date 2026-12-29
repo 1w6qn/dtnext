@@ -5,8 +5,10 @@ use super::{archive_root, effects, record_best, Rotation, Rune, Stage, StageKind
 use super::{ACTIVITY_ID, LAST_BATTLE_DAY};
 
 mod missions;
+mod native;
 mod shop;
 pub use missions::claim;
+pub(super) use native::Window;
 pub(super) use missions::{Challenge, Progression};
 pub(super) use shop::Good;
 pub use shop::{buy_goods, goods_list};
@@ -24,7 +26,6 @@ const RUNE_AVAILABLE: i64 = 2;
 pub(super) struct Economy {
     goods: Vec<Good>,
     missions: Vec<missions::Mission>,
-    unlock_costs: [i64; 3],
 }
 
 impl Economy {
@@ -40,13 +41,8 @@ impl Economy {
             progression.unlock_costs.iter().all(|&cost| cost > 0),
             "初代危机合约解锁价格非法"
         );
-        let unlock_costs = progression.unlock_costs;
         let missions = missions::build(stages, rotations, challenges, progression)?;
-        Ok(Self {
-            goods,
-            missions,
-            unlock_costs,
-        })
+        Ok(Self { goods, missions })
     }
 }
 
@@ -123,11 +119,12 @@ fn can_unlock(bits: Option<ObjectRow<'_>>, stage: &Stage, rune: &Rune, day: u8) 
 pub fn buy_rune(
     state: &mut PlayerState,
     tables: &Tables,
+    now: i64,
     activity_id: &str,
     stage_id: &str,
     rune_id: &str,
 ) -> RuleResult {
-    let day = tables.battle_day()?;
+    let day = tables.battle_day(now)?;
     check_entry(state, activity_id)?;
     let stage = tables
         .stages
@@ -139,7 +136,7 @@ pub fn buy_rune(
     let bits = rune_bits(state, stage);
     RuleError::reject_if(is_unlocked(bits, stage, rune), "该合约已解锁")?;
     RuleError::reject_if(!can_unlock(bits, stage, rune, day), "该合约尚未开放或前置合约尚未解锁")?;
-    let cost = tables.economy.unlock_costs[(rune.score - 1) as usize];
+    let cost = rune.price;
     let points = balance(state, "pt");
     RuleError::reject_if(points < cost, "行动协议不足")?;
     set_balance(state, "pt", points - cost)?;
@@ -148,11 +145,11 @@ pub fn buy_rune(
         RUNE_UNLOCKED | RUNE_AVAILABLE,
     )?;
     missions::record_unlock(state, tables, stage, day)?;
-    refresh(state, tables)
+    refresh(state, tables, now)
 }
 
-pub fn refresh(state: &mut PlayerState, tables: &Tables) -> RuleResult {
-    let day = some_or!(tables.day().filter(|_| main_entry_cleared(state)), return Ok(()));
+pub fn refresh(state: &mut PlayerState, tables: &Tables, now: i64) -> RuleResult {
+    let day = some_or!(tables.day_at(now).filter(|_| main_entry_cleared(state)), return Ok(()));
     let root = archive_root(state)?;
     let [activity, kind, id] = ACTIVITY_PATH;
     for currency in ["coin", "pt"] {
@@ -163,10 +160,12 @@ pub fn refresh(state: &mut PlayerState, tables: &Tables) -> RuleResult {
     }
     for stage in tables.stages.values() {
         let enemies = [activity, kind, id, "stageEnemy", stage.stage_id.as_str()];
-        state.set_if_missing(&enemies, || json!(stage.enemy_ids))?;
+        if !stage.enemy_ids.is_empty() {
+            state.set_if_missing(&enemies, || json!(stage.enemy_ids))?;
+        }
         let period = tables.period(day, &stage.stage_id).ok();
         let score_period = if stage.kind == StageKind::Permanent {
-            Some("season")
+            tables.period(day.min(LAST_BATTLE_DAY), &stage.stage_id).ok()
         } else {
             period
         };
@@ -195,7 +194,9 @@ pub fn refresh(state: &mut PlayerState, tables: &Tables) -> RuleResult {
             }
         }
         let seed_bits = bits.is_none() && stage.runes.is_empty();
-        let schedule = period.map(schedule_id).unwrap_or_default();
+        let schedule = period.map(|id| {
+            if tables.native.is_some() { id.to_string() } else { schedule_id(id) }
+        }).unwrap_or_default();
         state.set_value_with_delta_root(&path, &["schedule"], json!(schedule))?;
         state.set_value_with_delta_root(&path, &["available"], json!(if period.is_some() { STAGE_OPEN } else { 0 }))?;
         state.set_value_with_delta_root(&path, &["scores"], json!(score))?;
@@ -229,11 +230,26 @@ pub fn info(
     tables: &Tables,
     now: i64,
     activity_id: &str,
-    _keys: &[String],
+    keys: &[String],
 ) -> RuleResult<Value> {
-    let day = tables.enabled_day()?;
+    let day = tables.enabled_day(now)?;
     check_entry(state, activity_id)?;
-    let day_one = projected_day_one(day, now);
+    let day_one = match (tables.day, tables.window) {
+        (None, Some(window)) => window.first,
+        _ => projected_day_one(day, now),
+    };
+    let mut data = match &tables.native {
+        Some(data) => native::detail(data, day_one - tables.window.expect("native window").first),
+        None => archive_detail(tables, day_one),
+    };
+    if !keys.is_empty() {
+        data.as_object_mut().or_internal("初代危机合约详情格式错误")?
+            .retain(|name, _| keys.contains(name));
+    }
+    Ok(data)
+}
+
+fn archive_detail(tables: &Tables, day_one: i64) -> Value {
     let stage_common: Vec<_> = tables
         .stages
         .values()
@@ -265,9 +281,7 @@ pub fn info(
                 }));
                 purchases.push(json!({
                     "runeId": rune.id,
-                    "priceItem": currency_bundle(PT_ID, if rune.needs_purchase {
-                        tables.economy.unlock_costs[(rune.score - 1) as usize]
-                    } else { 0 }),
+                    "priceItem": currency_bundle(PT_ID, rune.price),
                     "runeName": rune.label, "runeDesc": rune.description,
                     "bgPic": "", "sortId": index, "iconId": rune.key,
                 }));
@@ -287,7 +301,7 @@ pub fn info(
     }
     let (mission_data, mission_groups, support_missions) =
         missions::detail(&tables.economy.missions, day_one);
-    Ok(json!({
+    json!({
         "stageCommonData": stage_common, "runeStageData": schedules,
         "runeUnlockDict": unlocks, "runeReleaseData": releases,
         "missionData": mission_data, "missionGroup": mission_groups,
@@ -295,7 +309,7 @@ pub fn info(
         "showRuneMissionList": [missions::RUNE_MISSION_TEMPLATE],
         "shopData": {"shopGoods": shop::detail_goods(tables), "progressGoods": {}},
         "coinItemId": COIN_ID, "ptItemId": PT_ID, "stageRune": stage_runes,
-    }))
+    })
 }
 
 fn schedule(stage: &Stage, period: &str, first: u8, last: u8, slot: u8, day_one: i64) -> Value {

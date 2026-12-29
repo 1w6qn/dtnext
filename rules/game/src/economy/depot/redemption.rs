@@ -98,13 +98,33 @@ pub fn use_material_voucher(
     count: i64,
     mut seed: u64,
 ) -> RuleResult<Option<GrantOutcome>> {
-    let pool = some_or!(
-        redemption_pool(package, table, id, GachaKind::Material, now)?,
-        return Ok(None)
-    );
+    // PRTS「罗德岛迎春红包」「庆典礼盒」各自首次固定 800，批量使用只保底第一份。
+    let opened = ["dnExt", "depot", "openedEnvelopes", id];
+    let first = material_gacha::envelope(id)
+        && material_gacha::native(package, id)
+        && table.is_none_or(|table| !table.raw.contains_key(id))
+        && package.contains_key(ITEM_TABLE, "ItemTimeLimit", id) == Some(false)
+        && item_type_name(package, "4003").as_deref() == Some("DIAMOND_SHD")
+        && state.get_i64_or_zero(&opened) == 0;
+    let pool = if first && count == 1 {
+        None
+    } else {
+        Some(some_or!(
+            redemption_pool(package, table, id, GachaKind::Material, now)?,
+            return Ok(None)
+        ))
+    };
     redeem_voucher(state, id, inst, now, count, |next| {
-        let picks = (0..count).map(|_| pool.draw(&mut seed));
-        grant_voucher_rewards(next, package, now, picks)
+        let guaranteed = first.then(|| RewardBundle::new("4003", 800, "DIAMOND_SHD"));
+        let mut picks = Vec::with_capacity(count as usize);
+        if let Some(item) = &guaranteed {
+            picks.push(item);
+            next.set_i64(&opened, 1)?;
+        }
+        if let Some(pool) = &pool {
+            picks.extend((picks.len()..count as usize).map(|_| pool.draw(&mut seed)));
+        }
+        grant_voucher_rewards(next, package, now, picks.into_iter())
     })
 }
 

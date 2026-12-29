@@ -1,4 +1,5 @@
 mod details;
+mod material_gacha;
 mod material_vouchers;
 mod pool;
 mod redemption;

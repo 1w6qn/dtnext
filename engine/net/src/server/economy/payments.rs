@@ -9,9 +9,16 @@ crate::server::bindings::forward_commands! {
     payments;
     [pay] {
         get_unconfirmed as PayGetUnconfirmedOrderIdList,
-        poll_unconfirmed_orders as PayPollUnconfirmedOrders,
         confirm_order as PayConfirmOrder,
     }
+}
+
+pub(crate) async fn poll_unconfirmed_orders(
+    ctx: PostContext<'_>,
+    _: request::PayPollUnconfirmedOrdersRequest,
+) -> PlayerResponse {
+    let platform = gateway::poll(ctx.state, &ctx.uid, ctx.now).await;
+    ctx.player().execute(pay::PayPollUnconfirmedOrders { platform }).await
 }
 
 pub(crate) async fn create_order(

@@ -199,7 +199,11 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
     if (!stage.drop_entries.is_empty() || stage.first_rewards.iter().any(|reward| reward.count == 0))
         && view["issue"].is_null()
     {
-        view["issue"] = json!("原包仅展示部分掉落项目，缺少结算数量或概率的项目不会发放。");
+        view["issue"] = if dtnext_rules_drops::allow_estimates(package) {
+            json!("部分掉落按同关或同类样本估算，缺少同类样本时在已知候选中等权抽取。")
+        } else {
+            json!("未开启掉落估算，缺少结算数量或概率的项目不会发放。")
+        };
     }
     let charged = fee.ap_charged.max(0);
     view["cost"] = json!(charged);

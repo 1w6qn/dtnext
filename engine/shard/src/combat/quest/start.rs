@@ -32,10 +32,8 @@ impl ShardWorker {
         entry.stage = entry.stage.trim();
         entry.start_ts = entry.start_ts.filter(|ts| *ts > 0);
         let start_key = entry.receipt_key();
-        if let Some(key) = &start_key {
-            if let Some(reply) = self.previous_quest_start(uid, &entry, key)? {
-                return Ok(reply);
-            }
+        if let Some(reply) = self.previous_quest_start(uid, &entry, &start_key)? {
+            return Ok(reply);
         }
         let mut prepared = self.prepare_quest_start(uid, &entry)?;
         let outcome = entry.start(&mut prepared, package.as_deref(), now, &battle_id)?;

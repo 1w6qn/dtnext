@@ -16,7 +16,7 @@ const ACCOUNT_ERROR_MESSAGE: &str = "本地账户请求未通过：请核对凭�
 fn rejected(handler: Sdk, message: &str, code: &str) -> PlayerResponse {
     // 拒绝回执沿用各客户端响应类声明的说明字段。
     json_value(match handler {
-        Sdk::UserAuthenticateIdentity | Sdk::UserCheckIdCard => {
+        Sdk::UserAuthenticateIdentity | Sdk::UserCheckIdCard | Sdk::UserGuestLogin => {
             json!({"result": SDK_ERROR, "message": message})
         }
         Sdk::UserSendSmsCode => json!({"result": SDK_ERROR, "code": code}),
@@ -67,12 +67,12 @@ pub(crate) async fn user_auth(ctx: PostContext<'_>, req: request::UserAuthReques
     let Some(token) = req.token else {
         return unauthorized();
     };
-    // sdk_uid 允许兼容回退，验证本机会话必须检查实际凭据。
-    if ctx.state.authenticate(Some(&ctx.state.uid), Some(&token)).is_none() {
+    let Some(uid) = ctx.state.guests.uid(&token)
+        .or_else(|| ctx.state.authenticate(Some(&ctx.state.uid), Some(&token))) else {
         return unauthorized();
-    }
+    };
     json_value(json!({
-        "uid": ctx.state.uid, "isAuthenticate": false, "isMinor": false,
+        "uid": uid, "isAuthenticate": false, "isMinor": false,
         "isGuest": true, "needAuthenticate": false,
         "isLatestUserAgreement": false, "localOnly": true,
     }))
@@ -100,22 +100,15 @@ pub(crate) async fn user_login(ctx: PostContext<'_>, req: request::UserLoginRequ
 
 pub(crate) async fn user_guest_login(
     ctx: PostContext<'_>,
-    _: request::UserGuestLoginRequest,
+    req: request::UserGuestLoginRequest,
 ) -> PlayerResponse {
     if ctx.state.auth_mode == AuthMode::Managed {
-        return if ctx.state.accounts.is_some() {
-            json_value(json!({"result": SDK_ERROR}))
-        } else {
-            service_unavailable()
-        };
+        return managed(ctx, Sdk::UserGuestLogin, |accounts| accounts.guest_login(req)).await;
     }
-    let now = ctx.now;
-    json_value(json!({
-        "result": 0, "message": "仅本地开发会话", "uid": ctx.state.uid,
-        "role": 1, "token": ctx.state.secret, "issueAt": now,
-        "expiresIn": now.saturating_add(2_592_000), "isLatestUserAgreement": false,
-        "captchaTips": "", "localOnly": true,
-    }))
+    match ctx.state.guests.issue(ctx.state, req) {
+        Ok(response) => json_value(response),
+        Err(_) => rejected(Sdk::UserGuestLogin, ACCOUNT_ERROR_MESSAGE, "LOCAL_ACCOUNT_REQUEST_FAILED"),
+    }
 }
 
 pub(crate) async fn user_send_sms_code(

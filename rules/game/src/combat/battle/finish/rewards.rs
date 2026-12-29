@@ -51,11 +51,22 @@ impl Settlement<'_, Cost> {
                 // 固定龙门币已含基础收益。
                 let gold = if !outcome.override_rewards.is_empty() && stage.stage_id == self.stage.stage_id {
                     native_gold
-                } else if matches!(stage.complete_drops, dtnext_rules_core::stage::NativeDropGroups::Absent) {
-                    drop_patterns::fixed(
-                        package, drop_patterns::sample_zone(package, stage), &stage.stage_id,
-                        complete_state, false, GOLD_ID,
-                    ).unwrap_or(native_gold)
+                } else if matches!(drop_patterns::native_groups(stage, complete_state), dtnext_rules_core::stage::NativeDropGroups::Absent) {
+                    let zone = drop_patterns::sample_zone(package, stage);
+                    let total = |rank| drop_patterns::fixed(package, zone, &stage.stage_id, rank, false, GOLD_ID);
+                    if let Some(n) = total(complete_state) {
+                        n
+                    } else if let Some(complete_gold) = total(COMPLETE_STATE).filter(|_| {
+                        complete_state == dtnext_rules_core::stage::PASS_STATE
+                            && dtnext_rules_drops::allow_estimates(package)
+                    }) {
+                        // 同关三星总额含基础奖励的三星加成，二星只沿用额外掉落部分。
+                        let base = (stage.gold_gain as f64 * complete_gain_bonus(package)?).floor() as i64;
+                        outcome.evidence.hit("按同关三星龙门币定额扣除基础加成");
+                        native_gold + (complete_gold - base).max(0)
+                    } else {
+                        native_gold
+                    }
                 } else {
                     native_gold
                 };

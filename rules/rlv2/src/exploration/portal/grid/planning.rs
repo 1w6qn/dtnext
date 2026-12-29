@@ -167,6 +167,7 @@ pub(super) fn prepare_route(
     pkg: &Package,
     current: &Value,
     route: &Value,
+    quest: bool,
 ) -> RuleResult<MovePlan> {
     let ids = route_nodes(route)?;
     let player = current.get("player").or_bad_request("当前没有进行中的集成战略对局")?;
@@ -204,10 +205,15 @@ pub(super) fn prepare_route(
         .or_bad_request("目标网格节点类型无效")?;
     RuleError::reject_if(!can_land(&grid_nodes[requested], requested_kind), "不能再次进入已解决的网格节点")?;
 
-    let mut vehicle = plan_vehicle(
-        state, pkg, current, &map_key, &origin, position, &ids, map_nodes, grid_nodes, &occupied,
-    )?;
-    let (route, cost) = if let Some(vehicle) = &vehicle {
+    let mut vehicle = if quest {
+        None
+    } else {
+        plan_vehicle(state, pkg, current, &map_key, &origin, position, &ids, map_nodes, grid_nodes, &occupied)?
+    };
+    let (route, cost) = if quest {
+        // 剧情 MOVE 只给出直接目的地，未指定徒步路径、行动力价格或载具消耗。
+        (ids, 0)
+    } else if let Some(vehicle) = &vehicle {
         (vec![vehicle.destination.clone()], vehicle.cost)
     } else {
         validate_walk(&origin, &ids, map_nodes, grid_nodes, &occupied)?;

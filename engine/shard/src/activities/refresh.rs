@@ -260,8 +260,8 @@ impl ShardWorker {
         )?;
         self.request(uid, now, OP_RUNE_ARCHIVE_COMMIT).commit_refresh(
             "rules::rune::refresh",
-            resources.rune_archive.as_deref().filter(|tables| tables.day().is_some()),
-            |player, tables| Ok(rules::rune::refresh(&mut player.player, tables)?),
+            resources.rune_archive.as_deref().filter(|tables| tables.day_at(now).is_some()),
+            |player, tables| Ok(rules::rune::refresh(&mut player.player, tables, now)?),
         )?;
         self.refresh_group(
             uid,

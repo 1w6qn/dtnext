@@ -1,10 +1,7 @@
 use super::*;
 
 impl StartEntry<'_> {
-    pub(super) fn receipt_key(&self) -> Option<Value> {
-        if self.act24_id.is_some() {
-            return None;
-        }
+    pub(super) fn receipt_key(&self) -> Value {
         let key = json!([
             self.start_ts,
             self.stage,
@@ -17,7 +14,7 @@ impl StartEntry<'_> {
             self.six_star_tags,
         ]);
         // 代理首战丢包可重取原战斗号，模式或场数变化不能命中。续战另建凭证，不沿用首战回执。
-        Some(match self.auto_deploy {
+        match self.auto_deploy {
             None => key,
             Some(AutoDeploy::Continuous(times)) => {
                 Value::Array(vec![key, "continuous".into(), times.into()])
@@ -25,7 +22,7 @@ impl StartEntry<'_> {
             Some(AutoDeploy::Multiple(times)) => {
                 Value::Array(vec![key, "multiple".into(), times.into()])
             }
-        })
+        }
     }
 
     fn same_assist(&self, pending: &Value) -> bool {
@@ -43,23 +40,15 @@ impl StartEntry<'_> {
         state: &mut PlayerState,
         outcome: &Outcome,
         battle_id: &[u8],
-        key: Option<Value>,
+        key: Value,
     ) -> ShardResult {
-        let Some(key) = key else {
-            return Ok(ShardWorker::start_reply(
-                outcome,
-                battle_id,
-                true,
-                &state.take_delta_fields(&[]),
-            ));
-        };
         // 回执只写 dnExt，缓存和本次响应可以共用同一份客户端增量。
         let delta = state.take_delta_json();
         let part = delta
             .as_deref()
             .and_then(player::delta_fields_from_envelope)
             .unwrap_or(r#""modified":{},"deleted":{}"#);
-        let reply = ShardWorker::start_reply(outcome, battle_id, false, part);
+        let reply = ShardWorker::start_reply(outcome, battle_id, self.act24_id.is_some(), part);
         set_pending(state, "startKey", key)?;
         set_pending(state, "startOutcome", json!(outcome))?;
         set_pending(
@@ -89,25 +78,26 @@ impl ShardWorker {
         let Some(pending) =
             ext_get(&mut player.player, &["battle", "pendingBattle"]).filter(|pending| {
                 pending["entry"].as_str() == Some("quest")
-                    && pending.pointer("/act24side/activityId").is_none()
                     && pending["loginTime"].as_i64() == Some(login_time)
             })
         else {
             return Ok(None);
         };
         let settled = pending["settled"].as_i64() == Some(1);
-        let same_start = pending.get("startKey") == Some(key) && entry.same_assist(&pending);
+        let same_start = pending.pointer("/act24side/activityId").and_then(Value::as_str) == entry.act24_id
+            && pending.get("startKey") == Some(key)
+            && entry.same_assist(&pending);
         if !settled && same_start {
             let outcome: Outcome = serde::Deserialize::deserialize(&pending["startOutcome"])
                 .map_err(|err| ShardError::internal(err.to_string()))?;
             let delta = pending["startDelta"].as_str();
             return self
-                .quest_battle_start_receipt(uid, &outcome, delta)
+                .quest_battle_start_receipt(uid, &outcome, entry.act24_id.is_some(), delta)
                 .map(Some);
         }
         if !entry.stale_assist() && (!settled || (same_start && entry.start_ts.is_some())) {
             return self
-                .quest_battle_start_receipt(uid, &rejected(), None)
+                .quest_battle_start_receipt(uid, &rejected(), entry.act24_id.is_some(), None)
                 .map(Some);
         }
         Ok(None)
@@ -117,11 +107,12 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         outcome: &Outcome,
+        act24: bool,
         cached_delta: Option<&str>,
     ) -> ShardResult {
         let battle_id = serde_json::to_vec(&outcome.battle_id)?;
         let part = self.quest_reply_delta(uid, cached_delta)?;
-        Ok(Self::start_reply(outcome, &battle_id, false, &part))
+        Ok(Self::start_reply(outcome, &battle_id, act24, &part))
     }
 
     pub(super) fn start_reply(

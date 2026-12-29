@@ -265,6 +265,7 @@ impl QuestBattle<'_, Finished<'_>> {
                 tracing::info!(
                     stage = outcome.stage_id.as_deref().unwrap_or_default(),
                     sampled = stats.sampled,
+                    estimated = stats.estimated,
                     unconfigured = stats.unconfigured,
                     unavailable = stats.unavailable,
                     uncovered = stats.uncovered,

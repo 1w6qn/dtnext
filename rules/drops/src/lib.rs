@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod catalog;
@@ -7,7 +8,17 @@ type FixedDrops = BTreeMap<(String, String, i64, bool, String), (i64, bool)>;
 type ModePools = BTreeMap<String, BTreeMap<String, Vec<(u64, Option<String>, i64)>>>;
 type Bundles = BTreeMap<String, BTreeMap<String, Vec<(u64, Vec<(String, i64)>)>>>;
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LuckyFurniture {
+    theme: String,
+    start: i64,
+    end: Option<i64>,
+    edition: Option<String>,
+}
+
 pub struct Window {
+    pub rank: i64,
     pub zone: String,
     pub start: i64,
     pub end: Option<i64>,
@@ -19,6 +30,8 @@ pub struct Window {
 
 pub struct DropPatterns {
     releases: BTreeSet<(String, String)>,
+    estimate_missing_weights: bool,
+    lucky_furniture: Vec<LuckyFurniture>,
     permanent_stage_releases: BTreeSet<(String, String)>,
     minimum: u64,
     stages: BTreeMap<String, Vec<Window>>,
@@ -31,6 +44,7 @@ pub struct DropPatterns {
 #[derive(Debug, Clone, Default)]
 pub struct DropCoverage {
     pub sampled: u64,
+    pub estimated: u64,
     pub unconfigured: u64,
     pub unavailable: u64,
     pub uncovered: u64,
@@ -63,6 +77,12 @@ impl DropPatterns {
 
     pub fn sample_minimum(&self) -> u64 {
         self.minimum
+    }
+
+    pub fn furniture_themes<'a>(&'a self, edition: Option<&'a str>, now: i64) -> impl Iterator<Item = &'a str> + 'a {
+        self.lucky_furniture.iter().filter(move |row| {
+            row.edition.as_deref() == edition && row.start <= now && row.end.is_none_or(|end| now < end)
+        }).map(|row| row.theme.as_str())
     }
 
     pub fn fixed_count(
@@ -126,6 +146,17 @@ impl DropPatterns {
         zone: &str,
         now: i64,
     ) -> Result<&Window, &'static str> {
+        self.ranked_window(pkg, stage_id, zone, now, 3)
+    }
+
+    pub fn ranked_window(
+        &self,
+        pkg: &Package,
+        stage_id: &str,
+        zone: &str,
+        now: i64,
+        rank: i64,
+    ) -> Result<&Window, &'static str> {
         // 关卡与区域表相同的热更只复用主线与资源关样本，不放行活动定额和其他奖池。
         let permanent = (stage_id.starts_with("main_") && zone.starts_with("main_"))
             || (stage_id.starts_with("wk_") && zone.starts_with("weekly_"));
@@ -134,16 +165,27 @@ impl DropPatterns {
         }
         let windows = self.stages.get(stage_id).ok_or("missingSamples")?;
         let t = now.checked_mul(1000).ok_or("outsideWindow")?;
-        let w = windows
-            .iter()
-            .find(|w| w.zone == zone && w.start <= t && w.end.is_none_or(|e| t < e))
-            .ok_or("zoneOrWindowMismatch")?;
-        // 已核对单项统计的历史窗口可单独配置门槛，不把单项统计计入逐局频数。
-        if w.samples < w.minimum_samples.unwrap_or(self.minimum) {
-            return Err("insufficientSamples");
+        let mut reason = "zoneOrWindowMismatch";
+        let mut estimate = None;
+        for w in windows.iter().filter(|w| w.zone == zone && w.start <= t && w.end.is_none_or(|e| t < e)) {
+            if w.rank == rank {
+                if w.samples >= w.minimum_samples.unwrap_or(self.minimum) {
+                    return Ok(w);
+                }
+                reason = "insufficientSamples";
+            } else if rank == 2 && w.rank == 3 && self.estimate_missing_weights && self.same_release(pkg)
+                && w.samples >= w.minimum_samples.unwrap_or(self.minimum)
+            {
+                estimate = Some(w);
+            }
         }
-        Ok(w)
+        estimate.ok_or(reason)
     }
+}
+
+pub fn allow_estimates(pkg: &Package) -> bool {
+    pkg.rule_input::<DropPatterns>()
+        .is_some_and(|catalog| catalog.estimate_missing_weights && catalog.same_release(pkg))
 }
 
 pub fn fixed(

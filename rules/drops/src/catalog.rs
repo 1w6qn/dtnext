@@ -1,4 +1,4 @@
-use super::{Bundles, DropPatterns, FixedDrops, ModePools, Window};
+use super::{Bundles, DropPatterns, FixedDrops, LuckyFurniture, ModePools, Window};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,6 +14,10 @@ struct Document {
     #[serde(default)]
     permanent_stage_releases: Vec<(String, String)>,
     minimum_samples: u64,
+    #[serde(default)]
+    estimate_missing_weights: bool,
+    #[serde(default)]
+    lucky_furniture: Vec<LuckyFurniture>,
     windows: Vec<WindowData>,
     fixed: Vec<Fixed>,
     #[serde(default)]
@@ -38,6 +42,7 @@ struct Fixed {
 #[serde(deny_unknown_fields)]
 struct WindowData {
     stage: String,
+    rank: Option<i64>,
     zone: String,
     start: i64,
     end: Option<i64>,
@@ -74,8 +79,17 @@ impl DropPatterns {
         let fixed = fixed_drops(data.fixed, data.event_tokens)?;
         validate_modes(&data.mode_pools, data.minimum_samples)?;
         validate_bundles(&data.bundles)?;
+        for row in &data.lucky_furniture {
+            if !ident(&row.theme) || row.start < 0 || row.end.is_some_and(|end| end <= row.start)
+                || row.edition.as_ref().is_some_and(|id| !ident(id))
+            {
+                bail!("data/drop.json: 幸运掉落主题或有效期无效");
+            }
+        }
         Ok(Self {
             releases,
+            estimate_missing_weights: data.estimate_missing_weights,
+            lucky_furniture: data.lucky_furniture,
             permanent_stage_releases: release_index(data.permanent_stage_releases)?,
             minimum: data.minimum_samples,
             stages,
@@ -103,7 +117,7 @@ fn stage_windows(rows: Vec<WindowData>) -> Result<BTreeMap<String, Vec<Window>>>
         let (stage, window) = row.decode()?;
         let list = stages.entry(stage).or_default();
         if list.iter().any(|w| {
-            w.zone == window.zone
+            w.rank == window.rank && w.zone == window.zone
                 && window.end.is_none_or(|end| w.start < end)
                 && w.end.is_none_or(|end| window.start < end)
         }) {
@@ -117,7 +131,10 @@ fn stage_windows(rows: Vec<WindowData>) -> Result<BTreeMap<String, Vec<Window>>>
 
 impl WindowData {
     fn decode(self) -> Result<(String, Window)> {
+        // 旧样本均由三星代理采集。二星样本须明确标记评级。
+        let rank = self.rank.unwrap_or(3);
         if !ident(&self.stage)
+            || !matches!(rank, 2 | 3)
             || !ident(&self.zone)
             || self.start < 0
             || self.end.is_some_and(|t| t <= self.start)
@@ -163,6 +180,7 @@ impl WindowData {
         Ok((
             self.stage,
             Window {
+                rank,
                 zone: self.zone,
                 start: self.start,
                 end: self.end,

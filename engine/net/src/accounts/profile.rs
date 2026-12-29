@@ -34,7 +34,8 @@ impl Accounts {
     }
 
     pub(crate) fn change_phone_check(&self, req: request::UserChangePhoneCheckRequest) -> Result<Value> {
-        let (_inner, _, _) = self.authenticated_account(req.token, now())?;
+        let (_inner, account, _) = self.authenticated_account(req.token, now())?;
+        account.phone_login()?;
         Ok(json!({"result":0,"errMsg":""}))
     }
 
@@ -44,12 +45,13 @@ impl Accounts {
         let new = Zeroizing::new(required(req.new_password, 16)?);
         ensure!(pw_format(&new), "invalid password");
         let code = sms(req.phone_code)?;
-        let proof = self.code_digest(account.phone, 102, &code);
-        let code_key = (account.phone, 102);
+        let login = account.phone_login()?;
+        let proof = self.code_digest(login.phone, 102, &code);
+        let code_key = (login.phone, 102);
         ensure!(inner.challenge(code_key, &proof, at), "invalid SMS proof");
         inner.codes.remove(&code_key);
-        let old_salt = account.salt;
-        let old_phone = account.phone;
+        let old_salt = login.salt;
+        let old_phone = login.phone;
         let salt = random();
         drop(inner);
         let password = unlock_password(&salt, &new);
@@ -58,12 +60,13 @@ impl Accounts {
             .lock()
             .map_err(|_| anyhow::anyhow!("account service unavailable"))?;
         let mut account = self.session_account(&inner, &key, now())?;
+        let login = account.phone_login_mut()?;
         ensure!(
-            account.salt == old_salt && account.phone == old_phone,
+            login.salt == old_salt && login.phone == old_phone,
             "credentials changed"
         );
-        account.salt = salt;
-        account.password = password;
+        login.salt = salt;
+        login.password = password;
         self.db.save(&account)?;
         inner.codes.retain(|(phone, _), _| *phone != old_phone);
         self.refresh_sessions(&mut inner, &account, Some(&key));
@@ -76,7 +79,7 @@ impl Accounts {
         let new = required(req.new_phone, 11)?;
         ensure!(phone_format(&new), "invalid new phone");
         let phone = self.phone(&new);
-        let old = account.phone;
+        let old = account.phone_login()?.phone;
         ensure!(
             old != phone && self.db.by_phone(phone)?.is_none(),
             "phone already bound"
@@ -95,7 +98,7 @@ impl Accounts {
                 ),
             "invalid SMS proof"
         );
-        account.phone = phone;
+        account.phone_login_mut()?.phone = phone;
         self.db.change_phone(&account, old)?;
         inner
             .codes

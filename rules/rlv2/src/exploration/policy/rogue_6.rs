@@ -18,7 +18,7 @@ pub(super) const RULES: ExplorationRules = ExplorationRules {
     },
     node: NodeRules {
         extra_shop: |kind| matches!(kind, mercenary::NODE | shop::ROGUE_6_SCRAP_SHOP),
-        shop: shop_override, scene: scene_id, filter_scene, before_queue,
+        shop: shop_override, scene: scene_id, filter_scene, before_queue, custom_event,
         rest_heal: true, ..NodeRules::BASE
     },
     portal: PortalRules { blocked_return: "请先完成黑潭当前节点", hunt: Some(HuntRules { waiting: rogue_6_mechanics::hunt_waiting, start: start_hunt }), ..PortalRules::BASE },
@@ -79,6 +79,15 @@ fn enter_grid(f: &mut NextFloor<'_, '_, '_>) -> RuleResult<Vec<Value>> {
     Ok(pushes)
 }
 
+
+fn custom_event(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<Value>> {
+    if v.landing.kind != event_kind::RESIDENT {
+        return Ok(None);
+    }
+    let stage = v.landing.node.field_str("stage").or_internal("居民据点缺少关卡")?;
+    v.detail.dict_record("Stages", stage).or_internal("居民据点关卡不在原包中")?;
+    Ok(Some(crate::common::pending_event("BATTLE", v.index, json!({"battle":{"state":0}}))))
+}
 
 fn shop_override(v: &mut NodeVisit<'_, '_, '_>, closed: bool) -> RuleResult<Option<Value>> {
     let previous = if !closed {

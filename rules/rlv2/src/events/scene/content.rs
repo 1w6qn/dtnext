@@ -95,7 +95,7 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
         // 岁兽残识的专属节点由 portal::sky 按类型指定，普通不期而遇没有对应的烛火状态。
         if theme == "rogue_5"
             && node_type == 32
-            && ["scene_ro5_lokk", "scene_ro5_heaven", "scene_ro5_market", "scene_ro5_trash"]
+            && ["scene_ro5_lokk", "scene_ro5_heaven", "scene_ro5_market", "scene_ro5_trash", "scene_ro5_swpp"]
                 .iter()
                 .any(|family| key.starts_with(family))
         {
@@ -367,6 +367,7 @@ pub(crate) fn build_scene_content(
         } else {
             Vec::new()
         };
+        let enabled = enabled && (choice.id != "choice_bottle3_2" || rewards.len() == 1);
         menu.insert(choice.id.clone(), enabled, rewards);
     }
     if theme == "rogue_6"

@@ -7,15 +7,7 @@ use dtnext_rules::rune::{self, StartRequest};
 impl ShardWorker {
     fn rune_archive_tables(&self) -> Result<std::sync::Arc<rune::Tables>, ShardError> {
         self.resources.rune_archive.clone().ok_or_else(|| {
-            let present = self.resources.package.as_deref().and_then(|pkg|
-                pkg.root("activity_table")?
-                    .table("Activity")?.dict_record("TypeAct5d1Data", rune::ACTIVITY_ID)
-            ).is_some();
-            ShardError::unavailable(if present {
-                "原包有初代危机合约目录，尚不支持其原生格式；没有套用归档模拟数据"
-            } else {
-                "当前原包的 Activity.TypeAct5d1Data 没有初代危机合约关卡与奖励目录"
-            })
+            ShardError::unavailable("当前内容包缺少初代危机合约活动或货币数据")
         })
     }
 
@@ -29,8 +21,10 @@ impl ShardWorker {
             }
             Act5D1Action::GetGoodsList { activity_id } => {
                 let player = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
-                let goods = rune::goods_list(player, &tables, &activity_id)?;
-                Ok(ShardReply::plain(response::event_routes_act5d1_get_goods_list_body(&encode(&goods)?)))
+                let (goods, progress) = rune::goods_list(player, &tables, now, &activity_id)?;
+                Ok(ShardReply::plain(response::event_routes_act5d1_get_goods_list_body(
+                    &encode(&goods)?, &encode(&progress)?,
+                )))
             }
             Act5D1Action::BuyRune {
                 activity_id,
@@ -40,6 +34,7 @@ impl ShardWorker {
                 rune::buy_rune(
                     &mut staged.player,
                     &tables,
+                    now,
                     &activity_id,
                     &stage_id,
                     &rune_id,
@@ -60,7 +55,7 @@ impl ShardWorker {
                     &good_id,
                     count,
                 )?;
-                rune::refresh(&mut staged.player, &tables)?;
+                rune::refresh(&mut staged.player, &tables, now)?;
                 let delta = staged.take_delta_part();
                 Ok(ShardReply::plain(response::event_routes_act5d1_buy_goods_body(
                     &encode(&item)?,
@@ -79,7 +74,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let tables = self.rune_archive_tables()?;
         self.request(uid, now, persist::OP_RUNE_ARCHIVE_COMMIT).commit_rune_archive(|staged, _| {
-            let items = rune::claim(&mut staged.player, &tables, claim)?;
+            let items = rune::claim(&mut staged.player, &tables, now, claim)?;
             let delta = staged.take_delta_part();
             Ok(ShardReply::plain(response(&encode(&items)?, delta.as_bytes())))
         })

@@ -237,10 +237,10 @@ pub fn material_info_json_with_table(
     id: &str,
 ) -> Option<Value> {
     let package = package?;
-    // VoucherRelateList links candidates, but does not encode the group/order,
-    // quantity or odds of an unrelated random-material preview.
     let mut info = if let Some(info) = random_info(package, table, id, GachaKind::Material) {
         info.clone()
+    } else if let Some(info) = material_gacha::preview(package, id) {
+        info
     } else {
         let rolls = observed_material_pool(package, id)?;
         let pool = rolls.items.iter().map(|(entry, _)| {

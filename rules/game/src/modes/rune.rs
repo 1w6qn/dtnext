@@ -1,4 +1,4 @@
-//! 2019 年初代危机合约的归档规则。活动日历由服务配置选择。
+//! 初代危机合约。原包决定开放期，显式选择历史日时只替换此活动的时钟。
 
 use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{bail, Context};
@@ -19,6 +19,8 @@ pub const LAST_SHOP_DAY: u8 = 21;
 #[derive(Debug, Clone)]
 pub struct Tables {
     day: Option<u8>,
+    window: Option<activity::Window>,
+    native: Option<Value>,
     stages: BTreeMap<String, Stage>,
     periods: BTreeMap<String, BTreeMap<u8, String>>,
     rotations: Vec<Rotation>,
@@ -80,6 +82,8 @@ struct Rune {
     assist: bool,
     #[serde(default)]
     needs_purchase: bool,
+    #[serde(skip)]
+    price: i64,
 }
 
 #[derive(Debug)]
@@ -89,25 +93,28 @@ struct Selection {
 }
 
 impl Tables {
-    /// 只解析管理员显式提供的自定义目录，不替代所选原包。
     pub fn from_custom(bytes: &[u8], day: Option<u8>) -> anyhow::Result<Self> {
+        Self::from_catalog(bytes, day, "custom")
+    }
+
+    fn from_catalog(bytes: &[u8], day: Option<u8>, key_kind: &str) -> anyhow::Result<Self> {
         if day.is_some_and(|day| !(1..=LAST_SHOP_DAY).contains(&day)) {
             bail!("初代危机合约归档日必须为 1..={LAST_SHOP_DAY}");
         }
         let catalog: Catalog = dtnext_json::from_slice(bytes).context("解析初代危机合约归档目录")?;
         if catalog.schema_version != 2
             || catalog.activity_id != ACTIVITY_ID
-            || catalog.key_kind != "custom"
+            || catalog.key_kind != key_kind
         {
-            bail!("初代合约自创目录须使用匹配活动、schemaVersion 2 与 keyKind=custom");
+            bail!("初代合约目录须使用匹配活动、schemaVersion 2 与 keyKind={key_kind}");
         }
         let mut stages = BTreeMap::new();
-        for stage in catalog.stages {
+        for mut stage in catalog.stages {
             if stage.stage_id.is_empty() || !valid_days(&stage.days) || stage.runes.is_empty() {
                 bail!("初代危机合约归档关卡配置非法：{}", stage.stage_id);
             }
             let mut ids = BTreeSet::new();
-            for rune in &stage.runes {
+            for rune in &mut stage.runes {
                 if !rune.id.starts_with("archive:")
                     || !ids.insert(rune.id.as_str())
                     || !(0..=3).contains(&rune.score)
@@ -120,6 +127,9 @@ impl Tables {
                     || effects::packed_runes(rune).is_empty()
                 {
                     bail!("初代危机合约归档合约配置非法：{}", rune.id);
+                }
+                if rune.needs_purchase {
+                    rune.price = catalog.progression.unlock_costs[(rune.score - 1) as usize];
                 }
             }
             let stage_id = stage.stage_id.clone();
@@ -185,6 +195,8 @@ impl Tables {
         )?;
         Ok(Self {
             day,
+            window: None,
+            native: None,
             stages,
             periods,
             rotations: catalog.rotations,
@@ -192,18 +204,20 @@ impl Tables {
         })
     }
 
-    pub fn day(&self) -> Option<u8> {
-        self.day
+    pub fn day_at(&self, now: i64) -> Option<u8> {
+        self.day.or_else(|| self.window?.day_at(now))
     }
 
-    fn enabled_day(&self) -> RuleResult<u8> {
-        self.day
-            .or_bad_request("初代危机合约当前不可用；需显式启用历史归档日")
+    fn enabled_day(&self, now: i64) -> RuleResult<u8> {
+        self.day_at(now).or_bad_request("初代危机合约不在活动或兑换期内")
     }
 
-    fn battle_day(&self) -> RuleResult<u8> {
-        let day = self.enabled_day()?;
-        RuleError::reject_if(day > LAST_BATTLE_DAY, "初代危机合约作战阶段已结束")?;
+    fn battle_day(&self, now: i64) -> RuleResult<u8> {
+        let day = self.enabled_day(now)?;
+        RuleError::reject_if(
+            day > LAST_BATTLE_DAY || (self.day.is_none() && self.window.is_some_and(|w| now > w.play_end)),
+            "初代危机合约作战阶段已结束",
+        )?;
         Ok(day)
     }
 
@@ -231,9 +245,7 @@ impl Tables {
                 .runes
                 .iter()
                 .find(|rune| &rune.id == id)
-                .ok_or_else(|| {
-                    RuleError::bad_request("未知归档合约；须使用目录中的 archive: 别名")
-                })?;
+                .or_bad_request("未知初代合约，须使用当前关卡的合约标识")?;
             RuleError::reject_if(day < rune.unlock_day || !rune.days.contains(&day), "所选归档合约尚未解锁或不在当日组合中")?;
             RuleError::reject_if(!groups.insert(rune.group.as_str()), "不能同时选择互斥的归档合约")?;
             score = score
@@ -287,13 +299,14 @@ pub fn battle_start(
     request: StartRequest<'_>,
     battle_id: &str,
 ) -> RuleResult {
-    let day = tables.battle_day()?;
+    let day = tables.battle_day(now)?;
     activity::check_entry(state, ACTIVITY_ID)?;
     let stage_id = request
         .stage_id
         .filter(|stage_id| !stage_id.is_empty()).or_bad_request("初代危机合约归档开局缺少 stageId")?;
     RuleError::internal_if(battle_id.is_empty(), "初代危机合约归档开局未分配 battleId")?;
-    RuleError::reject_if(request.is_replay || request.use_practice_ticket, "初代危机合约归档不支持回放或消耗演习券")?;
+    // RuneSquadHomeState.ParseRequest 固定关闭两个通用开关，免费演习另用 isPractice。
+    RuleError::reject_if(request.is_replay || request.use_practice_ticket, "初代合约不开放代理或消耗演习券，演习请使用 isPractice")?;
     RuleError::reject_if(
         (!request.squad.is_object() && !request.squad.is_null())
             || (!request.assist_friend.is_object() && !request.assist_friend.is_null()),
@@ -331,7 +344,7 @@ pub fn battle_start(
         }),
     );
     ext_set(state, &[ARCHIVE], Value::Object(root))?;
-    refresh(state, tables)
+    refresh(state, tables, now)
 }
 
 fn required_str<'a>(value: &'a Value, key: &str) -> RuleResult<&'a str> {
@@ -356,7 +369,7 @@ pub fn battle_finish(
     now: i64,
     data: Option<&str>,
 ) -> RuleResult<Finish> {
-    tables.enabled_day()?;
+    tables.enabled_day(now)?;
     let mut root = archive_root(state)?;
     let pending = root
         .remove(PENDING).filter(Value::is_object).or_bad_request("没有可结算的初代危机合约归档战斗")?;
@@ -372,7 +385,8 @@ pub fn battle_finish(
     .map_err(|_| RuleError::internal("初代危机合约归档凭证 runes 形状非法"))?;
     let selection = tables.selection(day, stage_id, &runes)?;
     let period = tables.period(day, stage_id)?;
-    if required_i64(&pending, "score")? != selection.score
+    if required_str(&pending, "period")? != period
+        || required_i64(&pending, "score")? != selection.score
         || pending.field_bool("hasAssist") != Some(selection.has_assist)
     {
         return Err(RuleError::internal("初代危机合约归档凭证与目录不一致"));
@@ -432,7 +446,7 @@ pub fn battle_finish(
         )?;
     }
     ext_set(state, &[ARCHIVE], Value::Object(root))?;
-    refresh(state, tables)?;
+    refresh(state, tables, now)?;
     Ok(finish)
 }
 

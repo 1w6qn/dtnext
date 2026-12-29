@@ -71,7 +71,7 @@ pub(super) fn emergency<'a>(ctx: &Context<'a>, dungeon: &str) -> Option<&'a str>
         .then_some(home)
 }
 
-fn paths_to_home(dungeon: &Value, home: &str) -> BTreeMap<String, Vec<String>> {
+pub(super) fn paths_to_home(dungeon: &Value, home: &str) -> BTreeMap<String, Vec<String>> {
     let nodes = &dungeon["map"]["node"];
     let mut paths = BTreeMap::from([(home.to_string(), vec![home.to_string()])]);
     let mut queue = VecDeque::from([home.to_string()]);
@@ -170,6 +170,21 @@ fn spawn(
         .entry(key)
         .or_insert_with(|| entry(group, path, kind, source, steps));
     Ok(())
+}
+
+pub(super) fn rift_entry(
+    ctx: &Context<'_>,
+    group_id: &str,
+    kind: &str,
+    path: Vec<String>,
+    goal: &str,
+) -> Result<Value> {
+    let group = group(ctx.data, group_id)
+        .with_context(|| format!("陌域缺少敌袭编组 {group_id}"))?;
+    let mut raid = entry(group, path, RushKind::named(ctx.package, kind)?, goal, 0);
+    raid["badge"] = json!(4);
+    raid["src"]["type"] = json!(3);
+    Ok(raid)
 }
 
 fn entry(group: &Value, path: Vec<String>, kind: RushKind<'_>, source: &str, delay: usize) -> Value {
@@ -740,7 +755,7 @@ pub(super) fn settle(
                     0,
                     id,
                 );
-                for (item, count) in loot(ctx.package, ctx.topic, &group_id, roll, gold) {
+                for (item, count) in super::rewards::raid(ctx, &group_id, roll, gold)? {
                     *result.rewards.entry(item).or_default() += count;
                 }
                 for boss in bosses {
@@ -752,17 +767,4 @@ pub(super) fn settle(
         }
     }
     Ok(result)
-}
-
-fn loot(package:&Package, topic: &str, group:&str, seed:u64, stolen:i64)->Vec<(String,i64)> {
-    let key=format!("{topic}.{group}");
-    let mut out=crate::battle::drop_patterns::mode_bundle(package,"sandbox.raid",&key,seed).unwrap_or_default().to_vec();
-    if dtnext_rules_drops::lacks_weights(package,"sandbox.raid",&key){
-        tracing::debug!(group,"敌袭候选只有数量档而无权重，不抽无法确认的奖励");
-    }
-    if stolen>0 && matches!(group,"thief_group1" | "thief_group2") {
-        // The gold this group actually stole is retained in the raid state, not rolled again.
-        out.push((format!("{topic}_gold"),stolen));
-    }
-    out
 }

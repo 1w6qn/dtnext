@@ -4,7 +4,8 @@ use dtnext_rules_core::prelude::*;
 use crate::runtime::profile::choice::{ChoiceRules, SceneStyle};
 
 type NativeMenu = fn(&Record<'_>, &str) -> Option<Vec<String>>;
-const NATIVE_MENUS: [NativeMenu; 7] = [
+const NATIVE_MENUS: [NativeMenu; 8] = [
+    crate::rogue_5_copper::exchange::menu,
     crate::rogue_6_story::incident_battle_menu,
     incident_battle_menu,
     blackstream_reward_claim,
@@ -65,8 +66,7 @@ fn authored_one_step_menus(detail: &Record<'_>, scene: &str) -> Option<Vec<Strin
         "blood2" => ("以血还血", 3, &[1, 2, 3]),
         "bottle1" => ("暗门", 2, &[1, 2]),
         "bottle2" => ("密室", 2, &[1, 2]),
-        // Only the fixed branches have sufficient source data in this package.
-        "bottle3" => ("废品地摊", 3, &[1, 3]),
+        "bottle3" => ("废品地摊", 3, &[1, 2, 3]),
         "bottle4" => ("“鉴赏家”", 4, &[1, 2, 3, 4]),
         "recruit1" => ("委托冒险者", 3, &[1, 2, 3]),
         "recruit2" => ("“皇家争执”", 2, &[1, 2]),
@@ -118,27 +118,27 @@ fn authored_one_step_menus(detail: &Record<'_>, scene: &str) -> Option<Vec<Strin
 }
 
 fn garden_market_menu(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
-    let (option, next) = match scene {
-        "scene_ro5_market_21" => (Some("choice_ro5_market_35"), "scene_ro5_market_22"),
-        "scene_ro5_market_23" => (Some("choice_ro5_market_37"), "scene_ro5_market_24"),
-        "scene_ro5_market_25" => (Some("choice_ro5_market_41"), "scene_ro5_market_22"),
-        // The original destination and its narration exist, but it does
-        // not identify the trade partners/items. Only expose the safe exit.
-        "scene_ro5_market_22" | "scene_ro5_market_24" | "scene_ro5_market_26" => (None, ""),
+    let options: &[u8] = match scene {
+        "scene_ro5_market_21" => &[35, 40],
+        "scene_ro5_market_23" => &[37, 38],
+        "scene_ro5_market_25" => &[41, 42],
+        // 改换岁时与研究不赦已在前一幕结算。只有「临摹岁形」进入以物易物。
+        "scene_ro5_market_22" => &[0],
+        "scene_ro5_market_24" => &[33],
+        "scene_ro5_market_26" => &[1, 2, 3, 4, 5, 6, 7],
         _ => return None,
     };
     if detail.dict_record("ChoiceScenes", scene)?.str("Title") != Some("点睛") { return None; }
-    let mut result = Vec::new();
-    if let Some(option) = option {
-        if detail.dict_record("Choices", option)?.str("NextSceneId") != Some(next)
-            || detail.dict_record("ChoiceScenes", next)?.str("Title") != Some("点睛") {
-            return None;
+    options.iter().map(|&index| {
+        let id = if index == 0 { "choice_leave".into() } else { format!("choice_ro5_market_{index}") };
+        let choice = detail.dict_record("Choices", &id)?;
+        if let Some(next) = choice.nonempty_str("NextSceneId") {
+            if detail.dict_record("ChoiceScenes", next)?.str("Title") != Some("点睛") {
+                return None;
+            }
         }
-        result.push(option.into());
-    }
-    detail.dict_record("Choices", "choice_leave")?;
-    result.push("choice_leave".into());
-    Some(result)
+        Some(id)
+    }).collect()
 }
 
 fn blackstream_reward_claim(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {

@@ -124,9 +124,7 @@ pub(crate) fn scene_choice_available_with_pkg(
             return pkg.is_some_and(|pkg| routes::can_pacify_garden(pkg, current, player, fee));
         }
         if garden_hp_copper_exchange(choice) {
-            // The base/花团锦簇 fees are authored, but without native exchange
-            // candidates and a continuation this is not a payable transaction.
-            return false;
+            return crate::rogue_5_copper::exchange::available(detail, current, player, choice);
         }
         if garden_rest_omen_choice(choice) {
             return pkg.is_some_and(|pkg| garden_rest_band(pkg, current))

@@ -348,7 +348,8 @@ pub(super) fn make_zones(
                 "ENTERTAINMENT" => Some(format!("scene_ro5_ent{}_enter", match subtype { 1 => 2, 2 => 3, _ => 1 })),
                 "MARKET" if layout == Layout::Jinxi => Some("scene_ro5_marketsp_enter".to_owned()),
                 "MARKET" => Some("scene_ro5_market_enter".to_owned()),
-                "SACRIFICE" => Some("scene_ro5_sacrifice1_enter".to_owned()),
+                "SACRIFICE" if layout == Layout::Jinxi => Some("scene_ro5_swpp1_enter".to_owned()),
+                "SACRIFICE" => Some("scene_ro5_swpp_enter".to_owned()),
                 "INCIDENT_BOSS" => Some(if rng_below(rng, 2) == 0 { "scene_ro5_double4b_enter" } else { "scene_ro5_double6b_enter" }.to_owned()),
                 "INCIDENT" | "INCIDENT_BOSS_ONLY" => {
                     let scenes = [1, 4, 5, 7, 8, 11];

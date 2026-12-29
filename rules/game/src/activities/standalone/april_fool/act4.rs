@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
+use dtnext_rules_drops::{allow_estimates, draw_mode, mode_pool};
+use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
 use super::{dict, fun_data, grant, integer, text};
 
 const USER: [&str; 2] = ["aprilFool", "act4fun"];
@@ -10,8 +12,6 @@ const LAST_SETTLED: [&str; 4] = ["dnExt", "aprilFool", "act4fun", "lastSettledLi
 const VALUE_IDS: [&str; 3] = ["liveValue_1", "liveValue_2", "liveValue_3"];
 const MAX_MATERIALS: usize = 1024;
 const CHAT_TYPE: &str = "enum__Torappu_Act4funSuperChatType";
-// 客户端只显示累计粉丝。用真实存档 7 次完播、2458 名粉丝的均值近似每场增量。
-const FANS_PER_LIVE: i64 = 351;
 
 fn data(pkg: &Package) -> RuleResult<Record<'_>> {
     fun_data(pkg)?.table("Act4FunData").or_internal("缺少 Act4FunData")
@@ -151,13 +151,24 @@ fn normal_material(
         .into_iter()
         .find(|(_, item)| item.str("StageId") == Some(stage_id)).or_internal("关卡缺少普通直播素材")?;
     let effects = normal.list("EffectInfos").or_internal("普通直播素材缺少属性")?;
-    use rand::{rngs::StdRng, SeedableRng};
-    let weights=crate::battle::drop_patterns::mode_pool(pkg,"act4fun.attribute",stage_id)
-        .or_bad_request("本关普通直播素材的正负效果与幅度分布未确认，未结算或覆盖现有素材")?;
-    let seed=dtnext_rules_core::random::seeded_stage_drop(battle_id,stage_id,inst_id as usize);
-    let (key,magnitude)=crate::battle::drop_patterns::draw_mode(weights,&mut StdRng::seed_from_u64(seed))
-        .or_internal("普通直播素材不能使用空效果")?;
-    let (sign,addon)=match key {"positive"=>(0,magnitude),"negative"=>(1,-magnitude),_=>return Err(RuleError::internal("直播素材符号非法"))};
+    let seed = crate::random::seeded_stage_drop(battle_id, stage_id, inst_id as usize);
+    let mut rng = StdRng::seed_from_u64(seed);
+    let (sign, addon) = if let Some(weights) = mode_pool(pkg, "act4fun.attribute", stage_id) {
+        match draw_mode(weights, &mut rng) {
+            Some(("positive", amount)) => (0, amount),
+            Some(("negative", amount)) => (1, -amount),
+            _ => return Err(RuleError::internal("直播素材效果配置无效")),
+        }
+    } else {
+        RuleError::reject_if(!allow_estimates(pkg), "本关缺少普通直播素材分布，未结算或覆盖现有素材")?;
+        // 客户端 Act4funLivePageDlg._GetTestPlayerLiveData 的示例分别抽取
+        // 演出索引 sign 和属性变化 addon 的正负，直播实际加减只读 addon。
+        let signs = [0, 1].into_iter().filter(|&s| effects.find_by_i64("Key", s).is_some())
+            .collect::<Vec<_>>();
+        let sign = *signs.choose(&mut rng).or_internal("普通直播素材无可用演出")?;
+        let magnitude = rng.gen_range(10_000..=50_000);
+        (sign, if rng.gen_bool(0.5) { magnitude } else { -magnitude })
+    };
     effects.find_by_i64("Key", sign).or_internal("原包缺少此直播素材效果")?;
     Ok(
         json!({"instId": inst_id, "materialId": id, "materialType": 0,
@@ -321,6 +332,23 @@ fn break_ending(data: Record<'_>, values: [i64; 3], limit: i64) -> RuleResult<Op
     Ok(None)
 }
 
+fn fan_delta(pkg: &Package, live_id: &str, ending: &str) -> RuleResult<i64> {
+    let mut seed = crate::random::fnv1a(&[b"act4fun.fans", live_id.as_bytes(), ending.as_bytes()]);
+    if let Some(weights) = mode_pool(pkg, "act4fun.fans", ending) {
+        return match draw_mode(weights, &mut StdRng::seed_from_u64(seed)) {
+            Some(("gain", count)) => Ok(count),
+            Some(("loss", count)) => Ok(-count),
+            None => Ok(0),
+            _ => Err(RuleError::internal("直播结局粉丝分布配置无效")),
+        };
+    }
+    RuleError::reject_if(!allow_estimates(pkg), "本结局缺少逐场粉丝变化数据，未结算直播")?;
+    // 国服存档七个结局各一次、累计 2458 人。无逐场记录时，将样本中的每名粉丝
+    // 等概率归于七场中的一场，取本场的分配数。没有证据表明粉丝观感等于人数。
+    let gained = (0..2458).filter(|_| crate::random::uniform(&mut seed, 7) == 0).count();
+    Ok(gained as i64)
+}
+
 fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> RuleResult<Value> {
     let data = data(pkg)?;
     let live_id = text(args, "liveId")?;
@@ -420,9 +448,8 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> RuleResu
         .get_i64_or_zero(&ending_path).checked_add(1).or_bad_request("直播结局次数溢出")?;
     let fans_path = [USER[0], USER[1], "fans"];
     let fans = state.get_i64_or_zero(&fans_path)
-        .max(0)
-        .saturating_add(FANS_PER_LIVE)
-        .min(i64::from(i32::MAX));
+        .saturating_add(fan_delta(pkg, live_id, &ending)?)
+        .clamp(0, i64::from(i32::MAX));
     state.set_i64(&times_path, times)?;
     state.set_i64(&[USER[0], USER[1], "posts"], posts)?;
     state.set_i64(&fans_path, fans)?;

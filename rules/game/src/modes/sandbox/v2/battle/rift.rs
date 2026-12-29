@@ -232,7 +232,51 @@ fn begin_reserved_rift(ctx: &mut Context<'_>) -> Result<()> {
         ctx.data["riftTeamBuffData"][team].is_array(),
         "请选择陌域战术倾向"
     );
-    anyhow::bail!("原始资源包未提供陌域节点连线与关卡分配，无法新建陌域")
+    let level = difficulty_level(ctx)?;
+    let goal = field(&reservation, "mainTarget")?;
+    let (dungeon, objective) = generation::generate(ctx, &reservation, level)?;
+    let main = match goal {
+        "res_collection" => 60,
+        "dum_hunt" => 2,
+        "partner_battle" => 4,
+        id if id.starts_with("defend_base_") => num(&dungeon["game"]["maxDay"]) - 1,
+        _ => 1,
+    };
+    let sub = match reservation["subTarget"].str_or_empty() {
+        "" => 0,
+        "sandbox_1_subquest_02" | "sandbox_1_subquest_04" | "sandbox_1_subquest_06" => 2,
+        "sandbox_1_subquest_03" => 50,
+        "sandbox_1_subquest_05" => 4,
+        "sandbox_1_subquest_07" => 30,
+        id => bail!("未知陌域追加目标 {id}"),
+    };
+    let pin = objective.as_deref()
+        .filter(|_| goal.starts_with("boss_hunt_") || goal.starts_with("defend_base_"))
+        .map(|node| json!({"nodeId":node,"badge":4,"src":{"type":3,"id":goal}}));
+    ctx.save["riftInfo"]["gameInfo"] = json!({
+        "status":0, "mainProgress":[0,main], "subProgress":[0,sub], "mainFail":false, "pin":pin
+    });
+    ctx.save["riftInfo"]["settleInfo"] = Value::Null;
+    ctx.private["riftObjective"] = json!(objective);
+    ctx.private["riftLit"] = json!(lit_nodes(&dungeon));
+    ctx.private["riftRare"] = dungeon["enemy"]["rareAnimal"].clone();
+    ctx.private["beforeRift"] = json!({
+        "state":ctx.save["status"]["state"], "usedChar":ctx.save["troop"]["usedChar"],
+        "nodeRunes":ctx.save["buff"]["rune"]["node"], "extraDrink":ctx.save["cook"]["extraDrink"]
+    });
+    ctx.save["rift"] = dungeon;
+    ctx.save["buff"]["rune"]["node"] = json!({});
+    ctx.save["troop"]["usedChar"] = json!([]);
+    ctx.save["status"]["isRift"] = json!(true);
+    ctx.save["status"]["state"] = json!(1);
+    if reservation["rift"] == ctx.data["riftConst"]["randomDungeonId"] && level >= 3 {
+        let rate = ctx.save["cook"].config_count("extraDrink")?;
+        ctx.save["cook"]["extraDrink"] = json!(rate * 70 / 100);
+    }
+    if reservation["rift"] == ctx.data["riftConst"]["huntDungeonId"] {
+        ctx.mission("SandboxCreateHuntRift", 1, None)?;
+    }
+    Ok(())
 }
 
 fn lit_nodes(dungeon: &Value) -> BTreeSet<String> {
@@ -340,7 +384,36 @@ fn advance_progress(progress: &mut Value, count: i64) {
     }
 }
 
+const PARTNER: &str = "ra_partner";
+
+pub(super) fn spawn_partner(ctx: &mut Context<'_>, node: &str, battle: &str) -> Result<()> {
+    if ctx.save["riftInfo"]["reservation"]["mainTarget"] != "partner_battle" {
+        return Ok(());
+    }
+    let groups = ctx.data["rushEnemyData"]["rushEnemyGroupConfigs"]
+        .object_values()
+        .flat_map(list)
+        .filter(|row| row["enemyGroupKey"].as_str().is_some_and(|id| id.ends_with("_ally")))
+        .collect::<Vec<_>>();
+    ensure!(!groups.is_empty(), "纵兽出击缺少友方异兽编组");
+    // 原包区分普通和闪光友方编组，无此目标的实测分布，按编组等权。
+    let seed = crate::tower::tower_seed(battle, 0, 0, node);
+    let group = groups[seed as usize % groups.len()];
+    let enemy = field(&group["enemy"][0], "enemyKey")?;
+    ctx.save["rift"]["enemy"]["rareAnimal"][PARTNER] = json!({
+        "rareAnimalType":3, "enemyId":enemy, "enemyGroupKey":group["enemyGroupKey"],
+        "day":0, "path":[node], "badge":0, "src":{"type":3,"id":"partner_battle"},
+        "extra":{"hpRatio":10000,"found":true}
+    });
+    Ok(())
+}
+
+fn take_partner(ctx: &mut Context<'_>) -> Option<Value> {
+    ctx.save["rift"]["enemy"]["rareAnimal"].as_object_mut()?.remove(PARTNER)
+}
+
 pub(super) fn advance_day(ctx: &mut Context<'_>) {
+    let _ = take_partner(ctx);
     let day = num(&ctx.save["rift"]["game"]["day"]);
     let max = num(&ctx.save["rift"]["game"]["maxDay"]);
     let defend = ctx.save["riftInfo"]["reservation"]["mainTarget"]
@@ -381,6 +454,7 @@ pub(super) fn battle_progress(
     let reservation = ctx.save["riftInfo"]["reservation"].clone();
     let goal = reservation["mainTarget"].str_or_empty();
     let sub = reservation["subTarget"].str_or_empty();
+    let partner = take_partner(ctx);
     if base_lost {
         let game = &mut ctx.save["riftInfo"]["gameInfo"];
         game["mainFail"] = json!(true);
@@ -434,7 +508,11 @@ pub(super) fn battle_progress(
                 }),
         )
     } else if goal == "partner_battle" {
-        raids.cleared
+        let alive = partner.is_some_and(|animal| animal["path"][0] == node)
+            && !strings(&output["huntedUniEnemies"]).any(|id| id == PARTNER)
+            && output["uniEnemyDeathDetail"][PARTNER].is_null()
+            && output["uniEnemyStatus"][PARTNER]["hpRatio"].as_i64().is_none_or(|hp| hp > 0);
+        if alive { raids.cleared } else { 0 }
     } else if goal == "res_collection" {
         rewards
             .iter()
@@ -481,6 +559,14 @@ pub(super) fn battle_progress(
         game["pin"] = Value::Null;
     }
     if goal == "prey_hunt_1" {
+        let lit = lit_nodes(&ctx.save["rift"]);
+        if let Some(animals) = ctx.save["rift"]["enemy"]["rareAnimal"].as_object_mut() {
+            for animal in animals.values_mut() {
+                if animal["path"][0].as_str().is_some_and(|id| lit.contains(id)) {
+                    animal["extra"]["found"] = json!(true);
+                }
+            }
+        }
         generation::move_hunt_targets(ctx, node, &output["uniEnemyStatus"]);
     }
 }
@@ -503,6 +589,7 @@ fn settle(ctx: &mut Context<'_>) -> Result<()> {
     let rift = field(&reservation, "rift")?;
     let level = difficulty_level(ctx)?;
     let fixed = ctx.data["fixedRiftData"][rift].is_object();
+    ensure!((0..=7).contains(&level), "陌域报酬未配置压力等级 {level}");
     let hunt = reservation["rift"] == ctx.data["riftConst"]["huntDungeonId"];
     let first = !strings(&info["fixFinish"]).any(|id| id == rift);
     let (main_items, bonus_items, score) =
@@ -580,6 +667,9 @@ fn close(ctx: &mut Context<'_>) -> Result<()> {
         .map_or_else(|| json!([]), |ids| json!(ids));
     if ctx.private["beforeRift"]["nodeRunes"].is_object() {
         ctx.save["buff"]["rune"]["node"] = ctx.private["beforeRift"]["nodeRunes"].clone();
+    }
+    if ctx.private["beforeRift"]["extraDrink"].is_number() {
+        ctx.save["cook"]["extraDrink"] = ctx.private["beforeRift"]["extraDrink"].clone();
     }
     for key in [
         "riftObjective",
@@ -662,7 +752,6 @@ fn rewards(
         } else {
             main.push(item("gold", (40 + level * 10).min(100)));
         }
-        // 报酬预览只展示随机物资组，未给出组内权重。食材为独立的固定报酬。
         let food = match (win, level) {
             (true, 2) => Some(("crab", 3)),
             (true, 3 | 4) => Some(("venison", 3)),
@@ -683,6 +772,18 @@ fn rewards(
     if !fixed {
         let base = [960, 1200, 1440, 1680, 1920, 2160, 1920, 2400][level as usize];
         score = i64::from(win) * base + i64::from(secondary) * (base / 4);
+        if win {
+            let reservation = &ctx.save["riftInfo"]["reservation"];
+            let key = format!("{}.{}", ctx.topic, reservation["difficulty"].str_or_empty());
+            let seed = crate::tower::tower_seed(ctx.uid, num(&reservation["instId"]) as u64, level, &key);
+            if let Some(items) = crate::battle::drop_patterns::mode_bundle(
+                ctx.package, "sandbox.rift", &key, seed,
+            ) {
+                main = items.to_vec();
+            } else if dtnext_rules_drops::allow_estimates(ctx.package) {
+                super::rewards::rift(ctx.topic, &mut main, hunt, level, seed);
+            }
+        }
     }
     (main, sub, score)
 }

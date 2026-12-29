@@ -62,13 +62,19 @@
       "state": "implemented",
       "source": "client-observed",
       "handler": "account::sync_status",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {"name": "modules", "wire": ["modules"], "ty": "i64"},
+          {"name": "params", "wire": ["params"], "ty": "json"}
+        ]
+      },
       "response_fields": [
         "ts",
-        {"name": "result", "kind": "json", "source": "compat", "fixed": {}},
+        {"name": "result", "kind": "json"},
         "optional_push_message",
         "delta"
-      ],
-      "input": "ignored"
+      ]
     },
     {
       "path": "/admin/cheat",
@@ -238,16 +244,15 @@
     {
       "path": "/captcha/v1/register",
       "method": "POST",
-      "request": null,
-      "response": "CaptchaRegisterResponse",
+      "request": "UserGuestCaptchaRequest",
+      "response": "UserGuestCaptchaResponse",
       "envelope": "plain",
       "priority": 1,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
       "handler": "account::captcha_register",
       "auth": false,
-      "input": "ignored"
+      "body": {"mode": "json-object", "fields": [{"name": "random", "wire": ["random"], "ty": "string"}]}
     },
     {
       "path": "/general/v1/server_time",

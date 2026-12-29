@@ -12,7 +12,6 @@ pub(super) fn observed_material_pool(pkg: &Package, id: &str) -> Option<Weighted
     }
     let rows = crate::battle::drop_patterns::mode_pool(pkg, "voucher.singleMaterial", id)?;
     let mut items = Vec::with_capacity(rows.len());
-    let mut total = 0u64;
     let mut ids = std::collections::BTreeSet::new();
     for (weight, item, qty) in rows {
         let item = item.as_ref()?;
@@ -20,13 +19,9 @@ pub(super) fn observed_material_pool(pkg: &Package, id: &str) -> Option<Weighted
         if *qty != 1 || ty != "MATERIAL" || !ids.insert(item.as_str()) {
             return None;
         }
-        total = total.checked_add(*weight)?;
-        items.push((
-            RewardBundle::new(item.clone(), *qty, ty),
-            total,
-        ));
+        items.push((RewardBundle::new(item.clone(), *qty, ty), *weight));
     }
-    (!items.is_empty()).then_some(WeightedPool { items, total })
+    WeightedPool::new(items)
 }
 
 pub(super) fn redemption_pool(
@@ -42,8 +37,11 @@ pub(super) fn redemption_pool(
             .then(|| observed_material_pool(package, id))
             .flatten()
     };
+    let native = || (kind == GachaKind::Material)
+        .then(|| material_gacha::fallback_pool(package, id))
+        .flatten();
     let Some(info) = random_info(package, table, id, kind) else {
-        if let Some(pool) = observed() {
+        if let Some(pool) = observed().or_else(native) {
             // An empirical observation window is not an item expiry. Existing instance expiry and stock
             // are always checked in redeem_voucher. Never ignore an explicit item/voucher restriction.
             if package.contains_key(ITEM_TABLE, "ItemTimeLimit", id).or_bad_request(MISSING_RULES)? {
@@ -79,7 +77,7 @@ pub(super) fn redemption_pool(
     if let Some(pool) = weighted_pool(package, info, kind) {
         return Ok(Some(pool));
     }
-    let pool = observed().or_bad_request(MISSING_RULES)?;
+    let pool = observed().or_else(native).or_bad_request(MISSING_RULES)?;
     let offered = info.field_array("pool").or_bad_request(MISSING_RULES)?;
     if info.field_i64("pickNum") != Some(1)
         || offered.len() != pool.items.len()
@@ -118,44 +116,53 @@ fn weighted_pool(package: &Package, info: &Value, kind: GachaKind) -> Option<Wei
         return None;
     }
     let mut items = Vec::new();
-    let mut total = 0u64;
     let mut seen = std::collections::HashSet::new();
     for row in list {
         let id = row
             .get(if char_pool { "charId" } else { "itemId" })?
             .as_str()?;
-        if !seen.insert(id) {
-            return None;
-        }
         let count = if char_pool {
             1
         } else {
             row.get("itemNum")?.as_i64()?
         };
         let ty = reward_type_name(package, id)?;
-        if count <= 0 || (char_pool && ty != "CHAR") {
+        if count <= 0 || !seen.insert((id, count)) || (char_pool && ty != "CHAR") {
             return None;
         }
         if !char_pool && row.get("itemType")?.as_str()? != ty {
             return None;
         }
-        let weight = row.get("weight")?.as_u64()?;
-        if weight == 0 {
-            return None;
-        }
-        total = total.checked_add(weight)?;
-        if total > i64::MAX as u64 {
-            return None;
-        }
-        items.push((
-            RewardBundle::new(id, count, ty),
-            total,
-        ));
+        items.push((RewardBundle::new(id, count, ty), row.get("weight")?.as_u64()?));
     }
-    Some(WeightedPool { items, total })
+    WeightedPool::new(items)
 }
 
 impl WeightedPool {
+    pub(super) fn new(rows: impl IntoIterator<Item = (RewardBundle, u64)>) -> Option<Self> {
+        let mut total = 0u64;
+        let mut items = Vec::new();
+        for (item, weight) in rows {
+            total = total.checked_add(weight)?;
+            if weight == 0 || total > i64::MAX as u64 {
+                return None;
+            }
+            items.push((item, total));
+        }
+        (!items.is_empty()).then_some(Self { items, total })
+    }
+
+    pub(super) fn weight(&self, item: &RewardBundle) -> Option<u64> {
+        let mut previous = 0;
+        for (candidate, end) in &self.items {
+            if candidate.id == item.id && candidate.count == item.count && candidate.item_type == item.item_type {
+                return Some(*end - previous);
+            }
+            previous = *end;
+        }
+        None
+    }
+
     pub(super) fn draw(&self, seed: &mut u64) -> &RewardBundle {
         let value = crate::random::uniform(seed, self.total);
         let index = self.items.partition_point(|(_, end)| *end <= value);

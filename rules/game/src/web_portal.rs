@@ -52,6 +52,22 @@ pub fn bulletins(package: &Package) -> Option<Vec<Bulletin>> {
     rows.sort_unstable_by(|a, b| b.start.cmp(&a.start).then_with(|| a.id.cmp(&b.id)));
     Some(rows)
 }
+
+pub fn announcement_versions(package: Option<&Package>, popup: &[u8], now: i64) -> (String, String) {
+    use dtnext_rules_core::random::{fnv1a, fnv1a_from, FNV_OFFSET};
+    struct Announcements(Vec<Bulletin>);
+    let mut version = FNV_OFFSET;
+    if let Some(pkg) = package {
+        let rows = pkg.cached_projection(|| Announcements(bulletins(pkg).unwrap_or_default()));
+        for row in rows.0.iter().filter(|row| row.active(now)) {
+            version = fnv1a_from(version, &[
+                row.id.as_bytes(), row.title.as_bytes(), &row.end.to_le_bytes(),
+                &row.reward_end.to_le_bytes(), &[u8::from(now > row.end)],
+            ]);
+        }
+    }
+    (version.to_string(), fnv1a(&[popup]).to_string())
+}
 const SEEN: &[&str] = &["webPortal", "bulletinSeen"];
 pub fn bulletin_seen(state: &mut PlayerState, read: Vec<String>) -> RuleResult<BTreeSet<String>> {
     let mut seen: BTreeSet<String> = ext_read(state, SEEN)?.unwrap_or_default();

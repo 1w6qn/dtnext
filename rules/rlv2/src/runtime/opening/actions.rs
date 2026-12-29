@@ -120,22 +120,9 @@ fn give_up(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<GiveU
         .as_deref()
         == Some("INIT");
     if in_preparation {
-        if let Some(abort) = Topic::parse(&theme).and_then(|topic| topic.profile().abort_opening) {
-            abort(state)?;
-            return Ok(GiveUpOutcome::Cleared);
-        }
-    }
-    if in_preparation
-        && state
-            .get_str(&["rlv2", "current", "game", "mode"])
-            .as_deref()
-            == Some("NORMAL")
-    {
-        // Native Init lists available starts, not whether this initiation may be
-        // discarded without a settlement. Do not clear or settle the save by guessing.
-        return Err(RuleError::bad_request(
-            "当前原包未标明该主题准备阶段的取消规则；可继续本次探索",
-        ));
+        let topic = Topic::parse(&theme).or_bad_request("当前集成战略主题未知")?;
+        (topic.profile().abort_opening)(state)?;
+        return Ok(GiveUpOutcome::Cleared);
     }
     let summary = crate::settle::build_summary(state, pkg, now, 0)?;
     let event_index = next_event_index(state)?;

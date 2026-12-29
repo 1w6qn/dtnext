@@ -119,6 +119,11 @@ impl SceneChoice<'_> {
             redeemed,
             rogue_1_node,
         )?;
+        if matches!(self.id, "choice_bottle3_2" | "choice_ro5_market_2" | "choice_ro5_market_4"
+            | "choice_ro5_market_10" | "choice_ro5_market_12")
+        {
+            RuleError::reject_if(draft.outcome.items.is_empty(), "当前没有可兑换的收藏品")?;
+        }
         Ok((cost_receipt, dice))
     }
 
@@ -242,6 +247,9 @@ impl SceneChoice<'_> {
         rogue_1_node: i64,
     ) -> bool {
         route.authored_chance
+            || (self.theme == "rogue_1" && self.id == "choice_bottle3_2")
+            || (self.theme == "rogue_5" && self.id.starts_with("choice_ro5_market_")
+                && incident_has_cost(&self.row.description))
             || self.event_type == "GAME_INIT_SUPPORT"
             || rogue_1_node == 128
             || (route.incident

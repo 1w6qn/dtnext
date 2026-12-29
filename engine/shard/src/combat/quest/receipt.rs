@@ -3,8 +3,7 @@ use sha2::{Digest, Sha256};
 
 impl FinishEntry<'_> {
     pub(super) fn receipt_key(&self, data: &str) -> Option<String> {
-        (!self.continuing && self.act24_id.is_none())
-            .then(|| format!("{:x}", Sha256::digest(data.as_bytes())))
+        (!self.continuing).then(|| format!("{:x}", Sha256::digest(data.as_bytes())))
     }
 
     fn accepts(&self, pending: &Value) -> bool {
@@ -36,6 +35,9 @@ impl FinishEntry<'_> {
         let mut receipt = serde_json::json!({ "key": key });
         receipt["body"] = Value::String(body);
         receipt["loneTrail"] = Value::Bool(self.lone_trail);
+        if let Some(id) = self.act24_id {
+            receipt["activityId"] = Value::String(id.to_owned());
+        }
         dtnext_rules::ext::ext_set(state, &["battle", "pendingBattle", "finishReceipt"], receipt)?;
         Ok(())
     }
@@ -53,7 +55,7 @@ impl ShardWorker {
 
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         if let Some(key) = receipt_key {
-            if let Some(reply) = cached_finish(player, key, entry.lone_trail)? {
+            if let Some(reply) = cached_finish(player, key, entry)? {
                 return Ok(ControlFlow::Break(reply));
             }
         }
@@ -85,14 +87,16 @@ impl ShardWorker {
 fn cached_finish(
     player: &mut PlayerWorker,
     key: &str,
-    lone_trail: bool,
+    entry: &FinishEntry<'_>,
 ) -> Result<Option<ShardReply>, ShardError> {
     let Some(cached) = dtnext_rules::ext::ext_get(
         &mut player.player,
         &["battle", "pendingBattle", "finishReceipt"],
     )
     .filter(|cached| {
-        cached["key"].as_str() == Some(key) && cached["loneTrail"].as_bool() == Some(lone_trail)
+        cached["key"].as_str() == Some(key)
+            && cached["loneTrail"].as_bool() == Some(entry.lone_trail)
+            && cached["activityId"].as_str() == entry.act24_id
     }) else {
         return Ok(None);
     };

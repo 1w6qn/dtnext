@@ -6,7 +6,7 @@ mod history;
 mod score;
 mod summary;
 
-pub(super) use detail::{record_opening, record_recruit};
+pub(super) use detail::{record_bank, record_opening, record_recruit, record_scene};
 use growth::apply_growth;
 pub use growth::growth_balance_cap;
 use history::{char_buff_list, slot_ids, trace_zone_order};

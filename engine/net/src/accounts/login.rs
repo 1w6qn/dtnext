@@ -3,6 +3,10 @@ use super::*;
 impl Accounts {
     pub(super) fn insert_account(&self, phone: Key, salt: [u8; 16], password: Key) -> Result<Account> {
         ensure!(self.db.by_phone(phone)?.is_none(), "phone already bound");
+        self.create_account(Login::Phone(PhoneLogin { phone, salt, password }))
+    }
+
+    pub(super) fn create_account(&self, login: Login) -> Result<Account> {
         let uid = (0..8)
             .find_map(|_| {
                 let id = OsRng
@@ -17,9 +21,7 @@ impl Accounts {
             .context("could not allocate account UID")??;
         let account = Account {
             uid,
-            phone,
-            salt,
-            password,
+            login,
             adult_on: None,
             agreement: 0,
         };
@@ -47,11 +49,11 @@ impl Accounts {
             );
             self.db.by_phone(phone)?
         };
-        let salt = account.as_ref().map_or([0; 16], |a| a.salt);
+        let salt = account.as_ref().map(Account::phone_login).transpose()?.map_or([0; 16], |a| a.salt);
         let attempt = unlock_password(&salt, &password);
         let account = account.context("invalid login")?;
         ensure!(
-            bool::from(attempt.ct_eq(&account.password)),
+            bool::from(attempt.ct_eq(&account.phone_login()?.password)),
             "invalid login"
         );
         let mut inner = self
@@ -60,7 +62,7 @@ impl Accounts {
             .map_err(|_| anyhow::anyhow!("account service unavailable"))?;
         let current = self.db.by_phone(phone)?.context("invalid login")?;
         ensure!(
-            current.uid == account.uid && current.salt == salt,
+            current.uid == account.uid && current.phone_login()?.salt == salt,
             "credentials changed"
         );
         Self::session_available(&mut inner, at)?;

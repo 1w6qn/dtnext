@@ -595,7 +595,7 @@
         ]
       },
       "handler": "crisis::battle_start",
-      "response_fields": ["zero_result", "battle_id", {"name": "sign", "kind": "json", "fixed": ""}, "delta"]
+      "response_fields": ["zero_result", "battle_id", {"name": "sign", "kind": "json"}, "delta"]
     },
     {
       "method": "POST",

@@ -2,6 +2,7 @@
 //! it never receives passwords, session tokens or player state.
 
 mod gateway;
+mod guest;
 mod identity;
 mod login;
 mod profile;
@@ -30,6 +31,7 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 mod storage;
+pub(crate) use guest::LocalGuests;
 
 const SESSION_TTL: u64 = 86_400;
 const GAME_NOT_ALLOWED: i64 = i64::MAX;
@@ -102,11 +104,40 @@ struct Challenge {
 #[derive(Serialize, Deserialize)]
 struct Account {
     uid: String,
+    #[serde(flatten)]
+    login: Login,
+    adult_on: Option<i64>,
+    agreement: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Login {
+    Phone(PhoneLogin),
+    Guest { device: Key },
+}
+
+#[derive(Serialize, Deserialize)]
+struct PhoneLogin {
     phone: Key,
     salt: [u8; 16],
     password: Key,
-    adult_on: Option<i64>,
-    agreement: u64,
+}
+
+impl Account {
+    fn phone_login(&self) -> Result<&PhoneLogin> {
+        match &self.login {
+            Login::Phone(login) => Ok(login),
+            Login::Guest { .. } => anyhow::bail!("account does not have a phone login"),
+        }
+    }
+
+    fn phone_login_mut(&mut self) -> Result<&mut PhoneLogin> {
+        match &mut self.login {
+            Login::Phone(login) => Ok(login),
+            Login::Guest { .. } => anyhow::bail!("account does not have a phone login"),
+        }
+    }
 }
 
 #[derive(Deserialize)]

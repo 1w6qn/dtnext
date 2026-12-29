@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use anyhow::{Context, ensure};
 use dtnext_rules_core::mission::{
     saved_value_at, state_of, write_mission_node, ACTIVITY_MISSION_TYPE as BUCKET,
     MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED,
@@ -7,6 +8,7 @@ use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
 use super::{balance, check_entry, currency_bundle, is_unlocked, rune_bits, set_balance};
 use super::{COIN_ID, DAY_SECONDS, PT_ID};
+use super::native::{Window, number, rows, text};
 use crate::mission::ActivityClaim;
 use crate::reward_claim::Selection;
 use crate::rune::{Rotation, Stage, StageKind, Tables, ACTIVITY_ID, LAST_BATTLE_DAY};
@@ -17,7 +19,7 @@ pub(super) const RUNE_MISSION_TEMPLATE: &str = "ArchiveRuneStageWithRunes";
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::modes::rune) struct Progression {
-    pub(super) unlock_costs: [i64; 3],
+    pub(in crate::modes::rune) unlock_costs: [i64; 3],
     daily_challenge: Rewards,
     daily_attempt: Rewards,
     daily_clear: Rewards,
@@ -114,13 +116,99 @@ pub(super) struct Mission {
     through: u8,
     goal: Goal,
     reward: Rewards,
-    previous: Option<String>,
+    previous: Vec<String>,
 }
 
 impl Mission {
     fn active(&self, day: u8) -> bool {
         (self.from..=self.through).contains(&day)
     }
+}
+
+pub(super) fn native(
+    data: &Value,
+    window: Window,
+    stages: &BTreeMap<String, Stage>,
+) -> anyhow::Result<Vec<Mission>> {
+    let mut groups = BTreeMap::new();
+    for group in rows(data, "missionGroup")? {
+        let group_id = text(group, "id")?;
+        let (from, through) = window.days(number(group, "startTs")?, number(group, "endTs")?)?;
+        for id in rows(group, "missionIds")? {
+            let id = id.as_str().context("初代合约任务组成员标识非法")?;
+            ensure!(groups.insert(id, (group_id, from, through)).is_none(), "初代合约任务重复入组 {id}");
+        }
+    }
+    let mut missions = Vec::new();
+    for row in rows(data, "missionData")? {
+        let id = text(row, "id")?;
+        let (group, from, through) = groups.remove(id)
+            .with_context(|| format!("初代合约任务 {id} 未编入任务组"))?;
+        ensure!(row.field_str("missionGroup").filter(|v| !v.is_empty()).is_none_or(|v| v == group),
+            "初代合约任务 {id} 与任务组不匹配");
+        let params = rows(row, "param")?;
+        let description = text(row, "description")?;
+        let unlock = description.contains("解锁") && description.contains("合约");
+        let stage = params.get(1).and_then(Value::as_str).and_then(|s| stages.get(s))
+            .or_else(|| stages.values().find(|s| unlock && s.kind == StageKind::Permanent))
+            .with_context(|| format!("初代合约任务 {id} 的关卡不存在"))?;
+        let threshold = |index: usize| -> anyhow::Result<i64> {
+            params.get(index).and_then(Value::as_str).and_then(|n| n.parse().ok())
+                .filter(|n| *n > 0).with_context(|| format!("初代合约任务 {id} 缺少目标值"))
+        };
+        // 客户端用 showRuneMissionList 识别指定合约任务，param[1] 为关卡，后续为组合。
+        let goal = if data["showRuneMissionList"].as_array().is_some_and(|list| list.contains(&row["template"])) {
+            let ids: Vec<_> = params.iter().skip(2).filter_map(Value::as_str)
+                .flat_map(|value| value.split('^')).map(str::to_owned).collect();
+            validate_runes(stage, from, &ids)?;
+            Goal::Runes {
+                ids,
+                allow_support: !data["useBenefitMissionDict"][id].as_bool()
+                    .with_context(|| format!("初代合约指定任务 {id} 缺少支援限制"))?,
+            }
+        } else if unlock {
+            Goal::Unlock(threshold(0)?)
+        } else if description.contains("危机等级") {
+            Goal::Risk(threshold(if params.len() > 2 { 2 } else { 0 })?)
+        } else if description.contains("尝试") {
+            Goal::Attempt
+        } else if description.contains("完成") || description.contains("通关") {
+            Goal::Clear
+        } else {
+            anyhow::bail!("无法识别初代合约任务 {id} 的目标：{description}");
+        };
+        let mut reward = Rewards { coin: 0, pt: 0 };
+        for bundle in rows(row, "rewards")? {
+            let amount = number(bundle, "count")?;
+            let balance = match text(bundle, "id")? {
+                COIN_ID => &mut reward.coin,
+                PT_ID => &mut reward.pt,
+                other => anyhow::bail!("初代合约任务 {id} 奖励币种非法 {other}"),
+            };
+            ensure!(amount > 0, "初代合约任务 {id} 奖励数量非法");
+            *balance = balance.checked_add(amount).context("初代合约奖励溢出")?;
+        }
+        ensure!(reward.valid(), "初代合约任务 {id} 奖励无效");
+        let previous = row["preMissionIds"].as_array().into_iter().flatten()
+            .map(|v| v.as_str().map(str::to_owned).context("初代合约前置任务标识非法"))
+            .collect::<anyhow::Result<_>>()?;
+        missions.push(Mission {
+            id: id.into(), group: group.into(), stage: stage.stage_id.clone(), from, through,
+            goal, reward, previous,
+        });
+    }
+    ensure!(groups.is_empty() && !missions.is_empty(), "初代合约原生任务表不完整");
+    // 同一批领取允许前置和后继一同完成，不能依赖内容表的物理行序。
+    let mut ordered = Vec::with_capacity(missions.len());
+    let mut known = BTreeSet::new();
+    while !missions.is_empty() {
+        let index = missions.iter().position(|m| m.previous.iter().all(|id| known.contains(id)))
+            .context("初代合约前置任务缺失或成环")?;
+        let mission = missions.remove(index);
+        known.insert(mission.id.clone());
+        ordered.push(mission);
+    }
+    Ok(ordered)
 }
 
 pub(super) fn build(
@@ -156,7 +244,7 @@ pub(super) fn build(
                 through,
                 goal,
                 reward,
-                previous: (name == "clear").then(|| format!("{group}:attempt")),
+                previous: (name == "clear").then(|| format!("{group}:attempt")).into_iter().collect(),
             });
         }
         add_tiers(
@@ -216,7 +304,7 @@ pub(super) fn build(
                 coin: challenge.reward.count,
                 pt: 0,
             },
-            previous: None,
+            previous: Vec::new(),
         });
     }
     let mut ids = BTreeSet::new();
@@ -254,7 +342,7 @@ fn add_tiers(
     tiers: &[Tier],
     goal: fn(i64) -> Goal,
 ) -> anyhow::Result<()> {
-    let mut previous = None;
+    let mut previous = Vec::new();
     let mut target = 0;
     for tier in tiers {
         anyhow::ensure!(tier.target > target, "初代危机合约任务目标未递增");
@@ -270,7 +358,7 @@ fn add_tiers(
             reward: tier.reward,
             previous,
         });
-        previous = Some(id);
+        previous = vec![id];
     }
     Ok(())
 }
@@ -293,8 +381,8 @@ fn mission_value(state: &mut PlayerState, mission: &Mission) -> i64 {
 fn available(state: &mut PlayerState, mission: &Mission) -> bool {
     mission
         .previous
-        .as_deref()
-        .is_none_or(|id| state_of(state, BUCKET, id) == MISSION_STATE_CLAIMED)
+        .iter()
+        .all(|id| state_of(state, BUCKET, id) == MISSION_STATE_CLAIMED)
 }
 
 fn write_progress(state: &mut PlayerState, mission: &Mission, value: i64) -> RuleResult {
@@ -401,9 +489,10 @@ pub(super) fn record_unlock(
 pub fn claim(
     state: &mut PlayerState,
     tables: &Tables,
+    now: i64,
     claim: ActivityClaim<'_>,
 ) -> RuleResult<Vec<Value>> {
-    let day = tables.battle_day()?;
+    let day = tables.battle_day(now)?;
     check_entry(state, ACTIVITY_ID)?;
     let mut active: Vec<_> = tables.economy.missions.iter().filter(|mission| mission.active(day)).collect();
     let selection = match claim {
@@ -423,11 +512,9 @@ pub fn claim(
         .filter(|mission| selection.includes(&mission.id))
     {
         if state_of(state, BUCKET, &mission.id) != MISSION_STATE_CLAIMED
-            && (available(state, mission)
-                || mission
-                    .previous
-                    .as_deref()
-                    .is_some_and(|id| receivable.contains(id)))
+            && mission.previous.iter().all(|id| {
+                receivable.contains(id.as_str()) || state_of(state, BUCKET, id) == MISSION_STATE_CLAIMED
+            })
             && mission_value(state, mission) >= mission.goal.target()
         {
             totals.coin += mission.reward.coin;
@@ -453,7 +540,7 @@ pub fn claim(
             mission.goal.target(),
         )?;
     }
-    super::refresh(state, tables)?;
+    super::refresh(state, tables, now)?;
     state.record_rule("领取当前周期已完成的危机合约任务奖励");
     let mut items = totals.items();
     for item in &mut items {
@@ -488,11 +575,10 @@ pub(super) fn detail(
             }
         };
         support.insert(mission.id.clone(), json!(!mission.goal.allows_support()));
-        let pre: Vec<_> = mission.previous.iter().collect();
         data.push(json!({
             "id": mission.id, "type": BUCKET, "sortId": index, "description": description,
             "itemBgType": "COMMON", "missionGroup": mission.group, "param": params, "template": template,
-            "preMissionIds": pre, "unlockParam": [], "rewards": mission.reward.items(),
+            "preMissionIds": mission.previous, "unlockParam": [], "rewards": mission.reward.items(),
             "countEndTs": day_one + i64::from(mission.through) * DAY_SECONDS,
         }));
     }

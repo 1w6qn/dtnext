@@ -325,6 +325,7 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     bank_view["canWithdraw"] = json!(effects.can_withdraw && (rules.keyed_exchange || limit <= 0 || withdrawn < limit));
     shop["canBattle"] = json!(!rules.deferred_open && effects.can_battle);
     replace_shop_content(&mut player["pending"][0], shop);
+    crate::settle::record_bank(state, &current, &bank, 1, 0)?;
     state.save_part("player", player)?;
     state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
     if unlocked_relic {
@@ -460,6 +461,7 @@ fn bank_withdraw_inner(state: &mut PlayerState, pkg: &Package, count: Option<i64
         bank_view["withdrawLimit"] = json!(withdraw_limit);
     }
     replace_shop_content(&mut player["pending"][0], shop);
+    crate::settle::record_bank(state, &current, &bank, 0, taken)?;
     state.save_part("player", player)?;
     state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
     if exchange {

@@ -1,5 +1,6 @@
 mod challenge;
 mod raid;
+mod rewards;
 mod rift;
 mod settlement;
 pub(super) use {challenge::apply as challenge, rift::apply as rift};
@@ -293,6 +294,9 @@ pub(super) fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result
         }
     }
     let id = battle_uuid(ctx, node);
+    if dungeon == "rift" && !rush.is_empty() {
+        rift::spawn_partner(ctx, node, &id)?;
+    }
     let login_time = dtnext_rules_core::report::login_time_of(ctx.player);
     let response = if monthly {
         json!({"battleId": id, "extraRunes": runes})

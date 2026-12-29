@@ -45,10 +45,6 @@ impl SceneChoice<'_> {
         } else {
             false
         };
-        RuleError::reject_if(
-            self.theme == Topic::Rogue5.id() && scene::garden_hp_copper_exchange(&self.row),
-            "筹谋缺少原包通宝交换候选及续幕，未扣除目标生命值",
-        )?;
         let grid_quest = self.theme == Topic::Rogue6.id()
             && self.event_type == "SCENE"
             && matches!(
@@ -99,13 +95,6 @@ impl SceneChoice<'_> {
     }
 
     pub(super) fn grid_quest(&self, mut draft: ChoiceDraft<'_>) -> RuleResult<SelectChoiceOutcome> {
-        let mut pushes = crate::portal::grid_quest_choice(
-            self.pkg,
-            &mut draft.current,
-            &draft.player,
-            self.id,
-        )?
-        .or_bad_request("原包没有该剧情的前往或标记规则")?;
         let mut pending = PendingQueue::from_player(&draft.player);
         let consumed = pending.consume_kind(self.event_index, "SCENE");
         RuleError::internal_if(consumed.is_none(), "黑流树海剧情事件缺失")?;
@@ -115,6 +104,12 @@ impl SceneChoice<'_> {
             "PENDING"
         });
         pending.install(&mut draft.player);
+        let (mut pushes, travelled) = crate::portal::grid_quest_choice(
+            draft.state, self.pkg, &mut draft.current, &draft.player, self.id, self.now,
+        )?;
+        if travelled {
+            return Ok(SelectChoiceOutcome { items: Vec::new(), push_messages: pushes });
+        }
         if let Some(grid) = self.rules.grid {
             // 入格已耗尽行动力时，移除场景可能触发追逐或返回。
             grid.after_action(

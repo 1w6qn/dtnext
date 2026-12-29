@@ -387,7 +387,7 @@
         "optional_squad",
         "skipped_assist_friend",
         "default_is_replay",
-        {"name": "start_ts", "command": {"via": "skip"}, "wire": ["startTs"], "ty": "i64"},
+        "start_ts",
         {"name": "pry", "command": {"via": "skip"}, "wire": ["pry"], "ty": "i64"},
         {"name": "battle_type", "command": {"via": "skip"}, "wire": ["battleType"], "ty": "i64"},
         {"name": "is_retro", "command": {"via": "skip"}, "wire": ["isRetro"], "ty": "bool"},

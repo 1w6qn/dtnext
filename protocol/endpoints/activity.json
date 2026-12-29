@@ -1792,7 +1792,7 @@
     "handler": "event_routes::act5d1_get_goods_list",
     "response_fields": [
       {"name": "good_list", "wire": "goodList", "kind": "json"},
-      {"name": "progress_good_list", "wire": "progressGoodList", "kind": "json", "fixed": {}}
+      {"name": "progress_good_list", "wire": "progressGoodList", "kind": "json"}
     ]
   },
   {

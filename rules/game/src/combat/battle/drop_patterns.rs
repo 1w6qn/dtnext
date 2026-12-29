@@ -1,9 +1,13 @@
 use super::{seeded_stage_drop, StageDropEntry, StandardBattleStage};
 use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::stage::{NativeDropGroups, COMPLETE_STATE, PASS_STATE};
+use dtnext_rules_drops::allow_estimates;
 pub(crate) use dtnext_rules_drops::{draw_mode, fixed, mode_pool, Window};
 pub use dtnext_rules_drops::{DropCoverage, DropPatterns};
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::collections::{BTreeMap, BTreeSet};
+
+mod estimates;
 
 type Groups = (
     Vec<RewardBundle>,
@@ -27,12 +31,13 @@ fn sample_window<'a>(
     pkg: &Package,
     stage: &StandardBattleStage,
     now: i64,
+    rank: i64,
 ) -> Result<&'a Window, &'static str> {
     let zone = sample_zone(pkg, stage);
-    match p.window(pkg, &stage.stage_id, zone, now) {
+    match p.ranked_window(pkg, &stage.stage_id, zone, now, rank) {
         Err("missingSamples") => {
             let regular = super::compatibility::sample_source(pkg, stage, now).ok_or("missingSamples")?;
-            p.window(pkg, &regular, zone, now)
+            p.ranked_window(pkg, &regular, zone, now, rank)
         }
         result => result,
     }
@@ -42,13 +47,13 @@ pub fn inspect(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Va
     let Some(stage) = super::resolve_stage_at(pkg, id, now) else {
         return json!({"stageId":id,"status":"missingStage"});
     };
-    let w = match sample_window(patterns, pkg, &stage, now) {
+    let w = match sample_window(patterns, pkg, &stage, now, COMPLETE_STATE) {
         Ok(w) => w,
         Err(status) => {
             return json!({"stageId":id,"zone":sample_zone(pkg, &stage),"status":status});
         }
     };
-    let projection = Projection::new(pkg, patterns, &stage, w);
+    let projection = Projection::new(pkg, patterns, &stage, Some(w), now, COMPLETE_STATE);
     let (patterns_len, projection_weight) = projection.histogram(w);
     let mut hits = vec![(0u64, 0u128); w.items.len()];
     let mut prev = 0;
@@ -61,8 +66,8 @@ pub fn inspect(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Va
         }
     }
     let items:Vec<_>=w.items.iter().enumerate().map(|(i,id)| json!({"id":id,
-        "hits":hits[i].0,"units":u64::try_from(hits[i].1).ok(),"awarded":projection.entries[i].is_some()})).collect();
-    let status = if projection.entries.iter().all(Option::is_none) {
+        "hits":hits[i].0,"units":u64::try_from(hits[i].1).ok(),"awarded":projection.handles(i)})).collect();
+    let status = if !projection.has_samples() {
         "noResolvedTracked"
     } else if projection.missing.is_empty() {
         "completeTracked"
@@ -70,7 +75,9 @@ pub fn inspect(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Va
         "partialTracked"
     };
     json!({"stageId":id,"zone":w.zone,"rank":3,"status":status,
-        "estimatedQuantities":estimated_quantities(pkg, id),
+        "estimatedQuantities":projection.quantities,
+        "estimatedItems":projection.estimates.iter().map(|e| &e.item_id).collect::<Vec<_>>(),
+        "luckyFurnitureCandidates":projection.furniture.len(),
         "startMs":w.start,"endMs":w.end,"samples":w.samples,"minimumSamples":w.minimum_samples.unwrap_or(patterns.sample_minimum()),"combinations":w.outcomes.len(),
         "projectedCombinations":patterns_len,"projectedWeight":projection_weight,
         "handledAsFixed":projection.fixed,"notResolved":projection.missing, "reported":items})
@@ -139,53 +146,6 @@ pub fn audit(patterns: &DropPatterns, pkg: &Package, now: i64) -> Value {
     json!({"currentByStage":current,"atSampleEpoch":history,"minimumSamples":patterns.sample_minimum()})
 }
 
-pub(super) fn roll(
-    patterns: Option<&DropPatterns>,
-    pkg: &Package,
-    stage: &StandardBattleStage,
-    battle_id: &str,
-    started_at: i64,
-    stats: &mut Option<DropCoverage>,
-) -> Option<Groups> {
-    let stats = stats.get_or_insert_with(DropCoverage::default);
-    let Some(p) = patterns else {
-        stats.unconfigured += 1;
-        return None;
-    };
-    let w = match sample_window(p, pkg, stage, started_at) {
-        Ok(w) => w,
-        Err("unmatchedRelease" | "zoneOrWindowMismatch") => {
-            stats.incompatible += 1;
-            return None;
-        }
-        Err(_) => {
-            stats.unavailable += 1;
-            return None;
-        }
-    };
-    let pr = Projection::new(pkg, p, stage, w);
-    if !pr.missing.is_empty() {
-        stats.uncovered += 1;
-    }
-    if pr.entries.iter().all(Option::is_none) {
-        return None;
-    }
-    // Sampling the complete distribution before projection preserves dependencies and empty outcomes.
-    let items = sample_items(w, battle_id, &stage.stage_id);
-    let mut result = Groups::default();
-    for &(i, n) in items {
-        if let Some(e) = pr.entries[i] {
-            add(
-                &mut result,
-                e.drop_type,
-                RewardBundle::new(&e.item_id, n, &e.item_type),
-            );
-        }
-    }
-    stats.sampled += 1;
-    Some(result)
-}
-
 fn sample_items<'a>(w: &'a Window, battle_id: &str, stage: &str) -> &'a [(usize, i64)] {
     let draw = StdRng::seed_from_u64(seeded_stage_drop(battle_id, stage, 0x44524f50))
         .gen_range(0..w.samples);
@@ -193,14 +153,17 @@ fn sample_items<'a>(w: &'a Window, battle_id: &str, stage: &str) -> &'a [(usize,
 }
 
 pub(crate) fn event_items(
-    pkg: &Package, edition: &str, stage: &str, now: i64, ids: &[&str], battle_id: Option<&str>,
+    pkg: &Package, edition: &str, stage: &str, now: i64, rank: i64, ids: &[&str], battle_id: Option<&str>,
 ) -> RuleResult<Vec<RewardBundle>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
     let patterns = pkg.rule_input::<DropPatterns>().or_internal("缺少活动逐局掉落目录")?;
-    let w = patterns.window(pkg, stage, &format!("{edition}_zone1"), now)
-        .map_err(|why| RuleError::internal(format!("活动逐局掉落不可用：{edition}/{stage}/{why}")))?;
+    let w = match patterns.ranked_window(pkg, stage, &format!("{edition}_zone1"), now, rank) {
+        Ok(window) => window,
+        Err(_) if rank == PASS_STATE && !allow_estimates(pkg) => return Ok(Vec::new()),
+        Err(why) => return Err(RuleError::internal(format!("活动逐局掉落不可用：{edition}/{stage}/{why}"))),
+    };
     let mut mapped = BTreeMap::new();
     for &id in ids {
         let base = id.strip_suffix("_rep_1").unwrap_or(id);
@@ -247,27 +210,30 @@ fn add(groups: &mut Groups, kind: i64, b: RewardBundle) {
     }
 }
 
-// 采购凭证缺少逐局频数。AP-5 用社区估计的 1:3:1，前四关只确认范围，档内等权。
-fn estimated_quantities<'a>(pkg: &'a Package, stage: &str) -> Option<&'a [(u64, Option<String>, i64)]> {
-    mode_pool(pkg, "stage.quantityEstimate", stage)
-}
-
 struct Projection<'a> {
     entries: Vec<Option<&'a StageDropEntry>>,
     missing: BTreeSet<String>,
     fixed: BTreeSet<String>,
+    estimates: Vec<&'a StageDropEntry>,
+    quantities: Option<&'a [(u64, Option<String>, i64)]>,
+    furniture_index: Option<usize>,
+    furniture: Vec<&'a str>,
 }
 
 impl<'a> Projection<'a> {
+    fn handles(&self, i: usize) -> bool {
+        self.entries[i].is_some() || self.furniture_index == Some(i)
+    }
+
+    fn has_samples(&self) -> bool {
+        self.furniture_index.is_some() || self.entries.iter().any(Option::is_some)
+    }
+
     fn histogram(&self, w: &Window) -> (usize, u64) {
         let mut entries = BTreeMap::<Vec<(usize, i64)>, u64>::new();
         let mut previous = 0;
         for (until, picks) in &w.outcomes {
-            let key = picks
-                .iter()
-                .filter(|(i, _)| self.entries[*i].is_some())
-                .copied()
-                .collect();
+            let key = picks.iter().filter(|(i, _)| self.handles(*i)).copied().collect();
             *entries.entry(key).or_default() += until - previous;
             previous = *until;
         }
@@ -275,91 +241,118 @@ impl<'a> Projection<'a> {
     }
 
     fn new(
-        pkg: &Package,
+        pkg: &'a Package,
         catalog: &DropPatterns,
         stage: &'a StandardBattleStage,
-        w: &Window,
+        window: Option<&Window>,
+        now: i64,
+        rank: i64,
     ) -> Self {
-        let edition = w
-            .zone
-            .split_once("_zone")
-            .map(|(id, _)| id)
-            .unwrap_or(&w.zone);
-        let quantities = estimated_quantities(pkg, &stage.stage_id);
-        let estimated = |id: &str| quantities.is_some_and(|rows| {
-            rows.iter().any(|(_, item, _)| item.as_deref() == Some(id))
-        });
+        let zone = sample_zone(pkg, stage);
+        let edition = zone.split_once("_zone").map_or(zone, |(id, _)| id);
+        let enabled = allow_estimates(pkg);
         let is_fixed = |id: &str| {
-            [edition, w.zone.as_str()].into_iter().any(|e| {
-                catalog
-                    .fixed_count(pkg, e, &stage.stage_id, super::COMPLETE_STATE, false, id)
-                    .is_some()
+            [edition, zone].into_iter().any(|scope| {
+                catalog.fixed_count(pkg, scope, &stage.stage_id, rank, false, id).is_some()
             })
         };
         let mut fixed = BTreeSet::new();
         let mut missing = BTreeSet::new();
-        let entries = w
-            .items
-            .iter()
-            .map(|id| {
-                if estimated(id) {
-                    return None;
-                }
+        let mut furniture_index = None;
+        let mut furniture = Vec::new();
+        let mut entries = Vec::new();
+        if let Some(w) = window {
+            for (i, id) in w.items.iter().enumerate() {
                 if is_fixed(id) {
                     fixed.insert(id.clone());
-                    return None;
+                    entries.push(None);
+                    continue;
                 }
-                let mut matches = stage.drop_entries.iter().filter(|e| {
-                    matches!(e.drop_type, 2 | 3 | 4 | 7 | 9)
-                        && if id == "furni" {
-                            e.drop_type == 7 && e.item_type == "FURN"
-                        } else {
-                            e.item_id == *id
-                                || (e.drop_type == 9 && e.item_id.strip_suffix("_rep_1") == Some(id.as_str()))
+                let matched = display_entry(stage, id);
+                if matched.is_none() {
+                    if id == "furni" && enabled {
+                        furniture = estimates::furniture(pkg, catalog, w, &stage.stage_id, now);
+                        if !furniture.is_empty() {
+                            furniture_index = Some(i);
                         }
-                });
-                let result = matches.next().and_then(|first| {
-                    matches.try_fold(first, |entry, other| {
-                        if entry.item_id != other.item_id || entry.item_type != other.item_type {
-                            return None;
-                        }
-                        // 联合样本只有总数。同一道具兼有常规与额外掉落时只展示一次。
-                        match (entry.drop_type, other.drop_type) {
-                            (a, b) if a == b => Some(entry),
-                            (2, 4) => Some(entry),
-                            (4, 2) => Some(other),
-                            _ => None,
-                        }
-                    })
-                });
-                if result.is_none() {
-                    missing.insert(id.clone());
+                    }
+                    if furniture_index != Some(i) {
+                        missing.insert(id.clone());
+                    }
                 }
-                result
+                entries.push(matched);
+            }
+        }
+        // 仅当样本没有该物品，才补用同类数量分布。空掉落仍然是有效样本。
+        let quantities = mode_pool(pkg, "stage.quantityEstimate", &stage.stage_id).filter(|choices| {
+            enabled && choices.iter().filter_map(|(_, id, _)| id.as_deref()).all(|id| {
+                !is_fixed(id) && !entries.iter().flatten().any(|e| e.item_id == id)
             })
-            .collect::<Vec<_>>();
+        });
+        let mut estimates = Vec::new();
+        let mut handled = BTreeSet::new();
         for e in &stage.drop_entries {
-            if estimated(&e.item_id) {
+            let id = e.item_id.as_str();
+            if !handled.insert(id) || entries.iter().flatten().any(|mapped| mapped.item_id == id)
+                || quantities.is_some_and(|rows| rows.iter().any(|(_, item, _)| item.as_deref() == Some(id))) {
                 continue;
             }
-            if is_fixed(&e.item_id) {
+            if is_fixed(id) {
                 fixed.insert(e.item_id.clone());
-                continue;
-            }
-            if !entries
-                .iter()
-                .flatten()
-                .any(|mapped| mapped.item_id == e.item_id && mapped.item_type == e.item_type)
+            } else if enabled && rank == PASS_STATE && window.is_none_or(|w| w.rank != rank)
+                && catalog.fixed_count(pkg, zone, &stage.stage_id, COMPLETE_STATE, false, id).is_some()
             {
+                fixed.insert(e.item_id.clone());
+            } else if enabled && estimates::eligible(e) && id != "4006" {
+                estimates.push(e);
+            } else {
                 missing.insert(e.item_id.clone());
             }
         }
-        Self {
-            entries,
-            missing,
-            fixed,
+        Self { entries, missing, fixed, estimates, quantities, furniture_index, furniture }
+    }
+
+    fn apply_samples(&self, groups: &mut Groups, w: &Window, battle: &str, stage: &str) {
+        for &(i, n) in sample_items(w, battle, stage) {
+            if let Some(e) = self.entries[i] {
+                add(groups, e.drop_type, RewardBundle::new(&e.item_id, n, &e.item_type));
+            } else if self.furniture_index == Some(i) {
+                let mut rng = StdRng::seed_from_u64(seeded_stage_drop(battle, stage, 0x4655524e));
+                for _ in 0..n {
+                    let id = self.furniture[rng.gen_range(0..self.furniture.len())];
+                    add(groups, 7, RewardBundle::new(id, 1, "FURN"));
+                }
+            }
         }
     }
+}
+
+fn display_entry<'a>(stage: &'a StandardBattleStage, id: &str) -> Option<&'a StageDropEntry> {
+    let mut matches = stage.drop_entries.iter().filter(|e| {
+        matches!(e.drop_type, 2 | 3 | 4 | 7 | 9)
+            && if id == "furni" {
+                e.drop_type == 7 && e.item_type == "FURN"
+            } else {
+                e.item_id == id || (e.drop_type == 9 && e.item_id.strip_suffix("_rep_1") == Some(id))
+            }
+    });
+    let first = matches.next()?;
+    matches.try_fold(first, |entry, other| {
+        if entry.item_id != other.item_id || entry.item_type != other.item_type {
+            return None;
+        }
+        // 联合样本只有总数。同一道具兼有常规与额外掉落时只展示一次。
+        match (entry.drop_type, other.drop_type) {
+            (a, b) if a == b => Some(entry),
+            (2, 4) => Some(entry),
+            (4, 2) => Some(other),
+            _ => None,
+        }
+    })
+}
+
+pub(super) fn native_groups(stage: &StandardBattleStage, rank: i64) -> &NativeDropGroups {
+    if rank == COMPLETE_STATE { &stage.complete_drops } else { &stage.pass_drops }
 }
 
 pub(super) fn stage_drops(
@@ -370,53 +363,97 @@ pub(super) fn stage_drops(
     started_at: i64,
     outcome: &mut super::StandardBattleFinishOutcome,
 ) -> RuleResult<Groups> {
-    let complete = outcome.complete_state == super::COMPLETE_STATE;
-    let groups = if complete { &stage.complete_drops } else { &stage.pass_drops };
-    if let Some(native) = native_roll(groups, &stage.stage_id, battle_id)? {
+    let rank = outcome.complete_state;
+    let mut result = Groups::default();
+    if !matches!(rank, PASS_STATE | COMPLETE_STATE) {
+        return Ok(result);
+    }
+    let stage_id = stage.stage_id.as_str();
+    if let Some(native) = native_roll(native_groups(stage, rank), stage_id, battle_id)? {
         outcome.evidence.hit("采用关卡原生掉落组");
         return Ok(native);
     }
-    if stage.drop_entries.is_empty() {
-        return Ok(Groups::default());
+    let stats = outcome.drop_coverage.get_or_insert_with(Default::default);
+    let Some(patterns) = patterns else {
+        stats.unconfigured += 1;
+        return Ok(result);
+    };
+    let window = sample_window(patterns, package, stage, started_at, rank);
+    if window.is_err() && stage.drop_entries.is_empty() {
+        return Ok(result);
     }
-    if !complete {
-        outcome.drop_coverage.get_or_insert_with(Default::default).unavailable += 1;
-        return Ok(Groups::default());
+    match window {
+        Err("unmatchedRelease" | "zoneOrWindowMismatch") => stats.incompatible += 1,
+        Err(_) => stats.unavailable += 1,
+        Ok(_) => {}
     }
-    let rolled = roll(patterns, package, stage, battle_id, started_at, &mut outcome.drop_coverage);
-    if rolled.is_some() {
+    let window = window.ok();
+    let pr = Projection::new(package, patterns, stage, window, started_at, rank);
+    if !pr.missing.is_empty() {
+        stats.uncovered += 1;
+    }
+    let mut estimated = false;
+    if let Some(w) = window.filter(|_| pr.has_samples()) {
+        pr.apply_samples(&mut result, w, battle_id, stage_id);
+        stats.sampled += 1;
         outcome.evidence.hit("采用关卡掉落样本");
-    }
-    let mut result = rolled.unwrap_or_default();
-    if let Some(patterns) = patterns {
-        if let Some(choices) = estimated_quantities(package, &stage.stage_id) {
-            let seed = seeded_stage_drop(battle_id, &stage.stage_id, 0x5155414e);
-            if let Some((id, count)) = draw_mode(choices, &mut StdRng::seed_from_u64(seed)) {
-                let entry = stage.drop_entries.iter().find(|e| e.item_id == id)
-                    .or_internal("数量奖池与关卡掉落不一致")?;
-                add(&mut result, entry.drop_type, RewardBundle::new(id, count, &entry.item_type));
-            }
+        if rank != w.rank {
+            estimated = true;
+            outcome.evidence.hit("按同关三星组合频数估算二星掉落");
         }
-        let zone = sample_zone(package, stage);
-        for (rank, first, id, count) in patterns.fixed_rows(package, zone, &stage.stage_id) {
-            // 龙门币含基础收益，由基础结算统一发放。其余定额不依赖逐局样本。
-            if first || rank != outcome.complete_state || count == 0 || id == super::GOLD_ID {
-                continue;
-            }
-            if let Some(entry) = stage.drop_entries.iter().find(|e| e.item_id == id) {
-                add(&mut result, entry.drop_type, RewardBundle::new(id, count, &entry.item_type));
-            }
+        if pr.furniture_index.is_some() && !result.3.is_empty() {
+            estimated = true;
+            outcome.evidence.hit("幸运家具按当期主题成员等权估算");
         }
     }
+    if !pr.estimates.is_empty() {
+        let samples = package.cached_projection(|| estimates::Distributions::build(package, patterns));
+        let mut rng = StdRng::seed_from_u64(seeded_stage_drop(battle_id, stage_id, 0x4553544d));
+        for e in &pr.estimates {
+            let n = samples.quantity(package, rank, e, &mut rng);
+            if n > 0 {
+                add(&mut result, e.drop_type, RewardBundle::new(&e.item_id, n, &e.item_type));
+            }
+        }
+        estimated = true;
+        outcome.evidence.hit("按同类关卡分布补齐展示掉落");
+    }
+    if let Some(choices) = pr.quantities {
+        let seed = seeded_stage_drop(battle_id, stage_id, 0x5155414e);
+        if let Some((id, count)) = draw_mode(choices, &mut StdRng::seed_from_u64(seed)) {
+            let entry = stage.drop_entries.iter().find(|e| e.item_id == id)
+                .or_internal("数量奖池与关卡掉落不一致")?;
+            add(&mut result, entry.drop_type, RewardBundle::new(id, count, &entry.item_type));
+        }
+        estimated = true;
+        outcome.evidence.hit("按资源关数量档估算掉落");
+    }
+    let zone = sample_zone(package, stage);
+    for id in &pr.fixed {
+        // 龙门币定额已经包含基础收益。活动币由期次规则结算。
+        if id == super::GOLD_ID { continue; }
+        let Some(entry) = stage.drop_entries.iter().find(|e| &e.item_id == id) else { continue };
+        let count = patterns.fixed_count(package, zone, stage_id, rank, false, id).or_else(|| {
+            if rank != PASS_STATE || !allow_estimates(package) || !estimates::eligible(entry) {
+                return None;
+            }
+            let n = patterns.fixed_count(package, zone, stage_id, COMPLETE_STATE, false, id)?;
+            estimated = true;
+            Some(n)
+        });
+        if let Some(n) = count.filter(|n| *n > 0) {
+            add(&mut result, entry.drop_type, RewardBundle::new(id, n, &entry.item_type));
+        }
+    }
+    if estimated { stats.estimated += 1; }
     Ok(result)
 }
 
 fn native_roll(
-    groups: &dtnext_rules_core::stage::NativeDropGroups,
+    groups: &NativeDropGroups,
     stage: &str,
     battle_id: &str,
 ) -> RuleResult<Option<Groups>> {
-    use dtnext_rules_core::stage::NativeDropGroups;
     let rows = match groups {
         NativeDropGroups::Absent => return Ok(None),
         NativeDropGroups::Malformed => {
@@ -440,7 +477,7 @@ fn native_roll(
 }
 
 pub(crate) fn covers(pkg: &Package, stage_id: &str, now: i64, rank: i64, item: &str) -> bool {
-    if rank != super::COMPLETE_STATE {
+    if !matches!(rank, PASS_STATE | COMPLETE_STATE) {
         return false;
     }
     let Some(stage) = super::resolve_stage_at(pkg, stage_id, now) else {
@@ -449,14 +486,11 @@ pub(crate) fn covers(pkg: &Package, stage_id: &str, now: i64, rank: i64, item: &
     let Some(p) = pkg.rule_input::<DropPatterns>() else {
         return false;
     };
-    let Ok(w) = sample_window(p, pkg, &stage, now) else {
-        return false;
-    };
-    Projection::new(pkg, p, &stage, w)
-        .entries
-        .into_iter()
-        .flatten()
-        .any(|e| e.item_id == item)
+    let w = sample_window(p, pkg, &stage, now, rank).ok();
+    let projection = Projection::new(pkg, p, &stage, w, now, rank);
+    projection.entries.iter().flatten().any(|e| e.item_id == item)
+        || projection.estimates.iter().any(|e| e.item_id == item)
+        || projection.quantities.is_some_and(|pool| pool.iter().any(|(_, id, _)| id.as_deref() == Some(item)))
 }
 
 pub(crate) fn mode_bundle<'a>(

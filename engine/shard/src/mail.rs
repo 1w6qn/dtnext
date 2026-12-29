@@ -282,7 +282,7 @@ impl ShardWorker {
         }
     }
 
-    fn mail_deliver_rewards(
+    pub(super) fn mail_deliver_rewards(
         &mut self,
         uid: &str,
         now: i64,

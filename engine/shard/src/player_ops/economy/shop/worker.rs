@@ -152,7 +152,7 @@ impl ShardWorker {
         Ok(())
     }
 
-    pub(super) fn shop_check_forbidden(&mut self, uid: &str) -> ShardResult {
+    pub(crate) fn forbidden_purchases(&self, uid: &str) -> serde_json::Value {
         use std::collections::BTreeSet;
         let mut gacha = BTreeSet::new();
         let mut shop = BTreeSet::new();
@@ -160,7 +160,11 @@ impl ShardWorker {
             gacha.extend(restrictions.gacha.iter());
             shop.extend(restrictions.shop.iter());
         }
-        ShardReply::json(&serde_json::json!({"gacha":gacha,"shop":shop}))
+        serde_json::json!({"gacha":gacha,"shop":shop})
+    }
+
+    pub(super) fn shop_check_forbidden(&mut self, uid: &str) -> ShardResult {
+        ShardReply::json(&self.forbidden_purchases(uid))
     }
 
     pub(super) fn shop_decompose_potential(

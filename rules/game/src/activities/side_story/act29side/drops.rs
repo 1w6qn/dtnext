@@ -53,7 +53,9 @@ pub(crate) fn require_battle_drops(
         RuleError::internal_if(owner != edition || !FRAGMENTS.contains(&base), "额外节符与活动期次不符")?;
         ids.push(id);
     }
-    crate::battle::drop_patterns::event_items(package, edition, &stage.stage_id, started_at, &ids, None).map(|_| ())
+    crate::battle::drop_patterns::event_items(
+        package, edition, &stage.stage_id, started_at, dtnext_rules_core::stage::COMPLETE_STATE, &ids, None,
+    ).map(|_| ())
 }
 
 pub(crate) fn adjust_stage_drops(

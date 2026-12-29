@@ -51,7 +51,7 @@ pub(super) fn update(save: &mut Value, data: &Value, old: Vec<Value>) -> Result<
         completed_sides,
     };
     visitors.add_residents(save, data)?;
-    visitors.update_pending(data, &mut pending)?;
+    visitors.update_pending(save, data, &mut pending)?;
 
     let mut quests = pending
         .iter()
@@ -109,8 +109,19 @@ impl Visitors {
         Ok(())
     }
 
-    fn update_pending(&self, data: &Value, pending: &mut BTreeMap<String, Value>) -> Result<()> {
-        // 第 19 项只见于内容表。未确认触发条件的访客仅在样本或存档已有记录时计入。
+    fn update_pending(
+        &self,
+        save: &mut Value,
+        data: &Value,
+        pending: &mut BTreeMap<String, Value>,
+    ) -> Result<()> {
+        // 原包进驻评分表的 sortId 对应 basenpcline 序号。第 19 项机械师等
+        // 无等级目标的访客用实际在场状态推进，不把排序号当作基地等级。
+        let enemies = rows(&data["enemyNpcData"])?.iter().filter_map(|(npc, row)| {
+            let score = &data["buildScoreData"][npc];
+            (row["npcId"] == npc.as_str() && score["paramType"] == 4)
+                .then(|| (number(&score["sortId"]), npc.as_str()))
+        }).collect::<BTreeMap<_, _>>();
         for (id, config) in rows(&data["questData"])? {
             if config["questLine"] != "basenpcline" {
                 continue;
@@ -122,9 +133,11 @@ impl Visitors {
                 continue;
             };
             let base_target = BASE_LEVELS.iter().find(|(key, _)| *key == index);
+            let enemy = enemies.get(&index).copied();
             if base_target.is_none()
                 && !SIDE_STORIES.iter().any(|(key, _, _)| *key == index)
-                && !matches!(index, 1 | 8 | 9 | 14 | 16)
+                && index != 1
+                && enemy.is_none()
             {
                 continue;
             }
@@ -137,6 +150,10 @@ impl Visitors {
                 || index == 1 && self.first_chapter_base
             {
                 Some((1, 1))
+            } else if let Some(npc) = enemy {
+                let resident = list(&save["npc"]["base"]["enemy"]).iter().any(|id| id == npc);
+                let complete = resident || entry["state"] == 1 || number(&entry["progress"][0][0]) >= 1;
+                Some((i64::from(complete), 1))
             } else {
                 None
             };
@@ -144,6 +161,9 @@ impl Visitors {
                 let current = current.max(number(&entry["progress"][0][0])).min(target);
                 entry["progress"] = json!([[current, target]]);
                 entry["state"] = json!(number(&entry["state"]).max(i64::from(current == target)));
+            }
+            if let Some(npc) = enemy.filter(|_| entry["state"] == 1) {
+                add_unique(&mut save["npc"]["base"]["enemy"], json!(npc))?;
             }
         }
         Ok(())

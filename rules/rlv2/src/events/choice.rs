@@ -188,6 +188,21 @@ impl SceneChoice<'_> {
             None
         };
         let route = self.prepare(&mut draft)?;
+        if self.event_type == "SCENE" && self.theme != Topic::Rogue2.id() {
+            crate::settle::record_scene(draft.state, &draft.current, self.scene, self.id)?;
+        }
+        if self.theme == Topic::Rogue5.id() && self.event_type == "SCENE" {
+            use crate::rogue_5_copper::exchange;
+            if scene::garden_hp_copper_exchange(&self.row) {
+                let prompt = exchange::prompt(draft.state, self.event, &self.row)?;
+                draft.save_prompt(position, prompt)?;
+                return Ok(draft.outcome);
+            }
+            if let Some(coin) = exchange::pickup(draft.state, self.pkg, self.event, &self.row, self.now)? {
+                draft.outcome.items.push(json!({"id":coin, "count":1}));
+                return Ok(draft.outcome);
+            }
+        }
         let agent_box = if let Some(coin) = self.rules.coin {
             match coin.before_choice(
                 draft.state,

@@ -1,31 +1,42 @@
 use super::*;
 use crate::activities::refresh;
 use crate::commit::PlayerRequest;
-use crate::player_ops::sync::AccountSync;
+use crate::player_ops::sync::{AccountSync, StatusModules};
 use crate::resources::ShardResources;
 use serde_json::Value;
 
 impl ShardWorker {
     pub(super) fn account_sync(&mut self, uid: &str, ts: i64, kind: AccountSync) -> ShardResult {
-        match kind {
+        let mut forbidden = None;
+        match &kind {
             AccountSync::Data { phase_now, .. } => {
                 self.player_mut(uid).map_err(anyhow_to_shard)?;
                 self.refresh_group(uid, ts, refresh::LOGIN_START)?;
                 self.refresh_retro(uid, ts)?;
                 self.refresh_sandboxes(uid, ts)?;
                 self.refresh_online_activities(uid, ts, refresh::LOGIN_ACTIVITIES)?;
-                self.refresh_autochess(uid, ts, phase_now)?;
+                self.refresh_autochess(uid, ts, *phase_now)?;
                 self.refresh_group(uid, ts, refresh::LOGIN_END)?;
             }
-            AccountSync::Status => {
+            AccountSync::Status(modules) => {
                 self.refresh_group(uid, ts, refresh::STATUS_START)?;
-                self.refresh_retro(uid, ts)?;
-                self.refresh_online_activities(uid, ts, &[])?;
+                if modules.refresh(StatusModules::ACTIVITIES) {
+                    self.refresh_retro(uid, ts)?;
+                    self.refresh_online_activities(uid, ts, &[])?;
+                } else if modules.requested(StatusModules::CRISIS) {
+                    self.refresh_crisis_v2(uid, ts)?;
+                }
+                if modules.requested(StatusModules::UNREAD_MAILS) {
+                    self.mail_deliver_rewards(uid, ts)?;
+                }
+                if modules.requested(StatusModules::FORBIDDEN) {
+                    forbidden = Some(self.forbidden_purchases(uid));
+                }
                 self.refresh_group(uid, ts, refresh::STATUS_END)?;
             }
             AccountSync::Push => self.refresh_crisis_v2(uid, ts)?,
         }
-        self.request(uid, ts, OP_SYNC_DATA).commit_account_sync(kind)
+        self.request(uid, ts, OP_SYNC_DATA).commit_account_sync(kind, forbidden)
     }
 
     fn refresh_retro(&mut self, uid: &str, now: i64) -> ShardResult<()> {
@@ -59,7 +70,7 @@ impl ShardWorker {
 }
 
 impl PlayerRequest<'_> {
-    fn commit_account_sync(self, kind: AccountSync) -> ShardResult {
+    fn commit_account_sync(self, kind: AccountSync, forbidden: Option<Value>) -> ShardResult {
         let ts = self.now();
         self.commit_with(|receipt, player, package| {
             let resources = receipt.resources();
@@ -75,7 +86,7 @@ impl PlayerRequest<'_> {
                 dtnext_rules::credit_shop::settle_daily_carryover(state, package, ts)?;
                 dtnext_rules::limited_shop::settle_expired_contracts(state, package, ts)?;
             }
-            if matches!(kind, AccountSync::Data { .. } | AccountSync::Status) {
+            if matches!(kind, AccountSync::Data { .. } | AccountSync::Status(_)) {
                 dtnext_rules::construction::repair_empty_training_room(state)?;
             }
             if !matches!(kind, AccountSync::Push) {
@@ -84,17 +95,25 @@ impl PlayerRequest<'_> {
                     gacha.refresh_player(state, ts)?;
                 }
             }
-            dtnext_rules::clue::refresh_received_clue_day(state, ts)?;
-            let project_friend_assist = if matches!(kind, AccountSync::Status) {
+            if !matches!(&kind, AccountSync::Status(m) if !m.refresh(StatusModules::CLUES | StatusModules::BUILDING)) {
+                dtnext_rules::clue::refresh_received_clue_day(state, ts)?;
+            }
+            let project_friend_assist = if let AccountSync::Status(modules) = &kind {
                 dtnext_rules::sync_refresh::refresh_status(state, package, ts)?;
-                // 客户端可能在全量同步前回到主页。
-                dtnext_rules::initialize_friend_assist_slots(state, package)?;
+                if modules.requested(StatusModules::BUILDING) {
+                    dtnext_rules::building_timeline::tick_elapsed(
+                        state, resources.building_tick(), ts, dtnext_rules::building_timeline::CURRENT_VERSION,
+                    ).map_err(anyhow_to_shard)?;
+                }
+                if modules.refresh(StatusModules::USER_CARD) {
+                    dtnext_rules::initialize_friend_assist_slots(state, package)?;
+                }
                 let contract = package
                     .and_then(|p| p.root("gamedata_const"))
                     .and_then(|row| row.list("FriendAssistRarityLimit"))
                     .filter(|list| (0..list.len()).all(|i| list.i64(i).is_some()))
                     .map_or(0, |list| list.len());
-                should_project_friend_assist(state, contract)
+                modules.refresh(StatusModules::USER_CARD) && should_project_friend_assist(state, contract)
             } else { false };
             let mut messages = Vec::new();
             use dtnext_rules::activity_checkin::{self, CheckinSync};
@@ -125,13 +144,17 @@ impl PlayerRequest<'_> {
                 dtnext_rules::mission::refresh_act55side_missions(state, package, ts)?;
                 messages.extend(unlocks.messages());
             }
-            if matches!(kind, AccountSync::Status) {
+            if let AccountSync::Status(modules) = &kind {
                 if let Some(package) = package {
-                    dtnext_rules::retro_refresh::sync_status(state, ts)?;
-                    refresh_checkins(state, package, CheckinSync::Status)?;
-                    let medals = player.sync_cache.refresh_medals(state, package, ts)?;
+                    if modules.refresh(StatusModules::ACTIVITIES) {
+                        dtnext_rules::retro_refresh::sync_status(state, ts)?;
+                        refresh_checkins(state, package, CheckinSync::Status)?;
+                    }
                     messages.extend(dtnext_rules::system_push::take_status(state)?);
-                    messages.extend(crate::activities::push::medal_finish(&medals.finished_ids));
+                    if modules.refresh(StatusModules::MEDALS) {
+                        let medals = player.sync_cache.refresh_medals(state, package, ts)?;
+                        messages.extend(crate::activities::push::medal_finish(&medals.finished_ids));
+                    }
                 }
             } else {
                 collect_account_push(state, &mut player.sync_cache, resources, ts, &mut messages)?;
@@ -153,7 +176,30 @@ impl PlayerRequest<'_> {
             let settled = !read_shared_totals.get() && state.version() == version;
             Ok(match kind {
                 AccountSync::Data { accept_gzip, .. } => player.sync_data_response(ts, accept_gzip, push, settled),
-                AccountSync::Status => player.sync_status_reply(ts, push, project_friend_assist),
+                AccountSync::Status(modules) => {
+                    let mut result = serde_json::Map::new();
+                    if modules.requested(StatusModules::ANNOUNCEMENTS) {
+                        let (version, popup) = dtnext_rules::web_portal::announcement_versions(
+                            package, &resources.server_notice, ts,
+                        );
+                        result.insert(StatusModules::ANNOUNCEMENTS.to_string(), serde_json::json!({
+                            "announcementVersion": version, "announcementPopUpVersion": popup,
+                        }));
+                    }
+                    if modules.requested(StatusModules::PURCHASES) {
+                        let goods = modules.good_id_map.as_deref().unwrap_or(&Value::Null);
+                        let status = resources.shop.purchase_state(
+                            state, goods, package, resources.gacha.as_deref(), ts,
+                        );
+                        result.insert(StatusModules::PURCHASES.to_string(), serde_json::json!({
+                            "goodPurchaseState": status,
+                        }));
+                    }
+                    if let Some(blocked) = forbidden {
+                        result.insert(StatusModules::FORBIDDEN.to_string(), blocked);
+                    }
+                    player.sync_status_reply(ts, &serde_json::to_vec(&result)?, push, project_friend_assist)
+                }
                 AccountSync::Push => player.sync_push_message_reply(ts, push),
             })
         })

@@ -27,8 +27,7 @@ pub(super) fn plan(
         if !seen.insert((kind, id)) { continue; }
         let item = drops.item(once, id, None);
         if kind == Some("NORMAL") && item.is_none() && ty == Some("ACTIVITY_ITEM") {
-            // 通关评级共用展示表，逐局样本只覆盖三星。二星只发原包或目录明定的奖励。
-            if rank == COMPLETE_STATE { sampled.push(id); }
+            sampled.push(id);
             continue;
         }
         let item = item.filter(|item| ty == Some(item.item_type.as_str())).ok_or_else(||
@@ -36,7 +35,7 @@ pub(super) fn plan(
         if item.count > 0 { target.push(item); }
     }
     regular.extend(crate::battle::drop_patterns::event_items(
-        package, edition, stage, started_at, &sampled, battle_id,
+        package, edition, stage, started_at, rank, &sampled, battle_id,
     )?);
     Ok((regular, first_rewards))
 }

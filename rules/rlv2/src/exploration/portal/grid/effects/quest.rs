@@ -5,6 +5,7 @@ const CHOICE_ENUM: &str = "enum__Torappu_RoguelikeGameChoiceType";
 struct Reveal {
     zone: String,
     target: String,
+    travel: bool,
 }
 
 pub(crate) fn grid_quest_choice_available(
@@ -14,14 +15,19 @@ pub(crate) fn grid_quest_choice_available(
 }
 
 pub(crate) fn grid_quest_choice(
-    pkg: &Package, current: &mut Value, player: &Value, id: &str,
-) -> RuleResult<Option<Vec<Value>>> {
-    let Some(action) = plan(pkg, current, player, id).transpose()? else {
-        return Ok(None);
-    };
+    state: &mut PlayerState, pkg: &crate::Context<'_>, current: &mut Value, player: &Value,
+    id: &str, now: i64,
+) -> RuleResult<(Vec<Value>, bool)> {
+    let action = plan(pkg, current, player, id).transpose()?
+        .or_bad_request("原包没有该剧情的前往或标记规则")?;
+    if action.travel {
+        state.save_part("player", player)?;
+        state.save_present(current, &["map", "inventory", "module"])?;
+        return Ok((route::quest_move(state, pkg, now, &action.target)?, true));
+    }
     let node = &mut current["map"]["zones"][&action.zone]["nodes"][&action.target];
     node["visibility"] = json!(0);
-    Ok(Some(vec![push::node_change([action.target])]))
+    Ok((vec![push::node_change([action.target])], false))
 }
 
 fn plan(pkg: &Package, current: &Value, player: &Value, id: &str) -> Option<RuleResult<Reveal>> {
@@ -32,19 +38,23 @@ fn plan(pkg: &Package, current: &Value, player: &Value, id: &str) -> Option<Rule
     }
     let detail = pkg.rogue_detail("rogue_6")?;
     let item = detail.dict_record("Choices", id)?;
-    match item.enum_name("Type", CHOICE_ENUM)? {
-        "MOVE" => Some(Err(RuleError::bad_request("原包未提供剧情前往的路径或行动力规则"))),
-        "VISION" => Some(item.require_str("Description").and_then(|text| {
-            reveal(&detail, current, player, text).or_bad_request("当前区域没有可以明确标记的目标")
-        })),
-        _ => None,
-    }
+    let travel = match item.enum_name("Type", CHOICE_ENUM)? {
+        "MOVE" => true,
+        "VISION" => false,
+        _ => return None,
+    };
+    Some(item.require_str("Description").and_then(|text| {
+        if travel && scrap::overloaded(current) {
+            return Err(RuleError::bad_request("零件箱超载，无法移动"));
+        }
+        reveal(&detail, current, player, text, travel).or_bad_request("当前区域没有可前往或标记的目标")
+    }))
 }
 
-fn reveal(detail: &Record<'_>, current: &Value, player: &Value, text: &str) -> Option<Reveal> {
-    let (kind, name, nearest) = match text {
-        "仅标记地图上最近的“居民”据点，暂不前往" => (RESIDENT, "“居民”据点", true),
-        "标记应急助力位置" => (EMERGENCY_AID, "应急助力", false),
+fn reveal(detail: &Record<'_>, current: &Value, player: &Value, text: &str, travel: bool) -> Option<Reveal> {
+    let (kind, name) = match (travel, text) {
+        (true, "立即前往最近的“居民”据点") | (false, "仅标记地图上最近的“居民”据点，暂不前往") => (RESIDENT, "“居民”据点"),
+        (true, "前往应急助力") | (false, "标记应急助力位置") => (EMERGENCY_AID, "应急助力"),
         _ => return None,
     };
     let node_type = detail.list("NodeTypeData")?.find_by_i64("Key", kind)?.table("Value")?;
@@ -64,39 +74,28 @@ fn reveal(detail: &Record<'_>, current: &Value, player: &Value, text: &str) -> O
     if !nodes.get(&origin).is_some_and(|node| valid(&origin, node)) {
         return None;
     }
-    let mut candidates = Vec::new();
-    for (id, node) in nodes {
-        if valid(id, node) && node_kind(node, &grid[id]) == Some(kind) {
-            candidates.push(id);
-        }
-    }
-    let first = *candidates.first()?;
-    let target = if !nearest {
-        // This option does not say which camp to choose if there is more than one.
-        (candidates.len() == 1).then_some(first)?
-    } else {
-        let mut distances = BTreeMap::from([(origin.clone(), 0usize)]);
-        let mut unvisited = VecDeque::from([origin]);
-        while let Some(id) = unvisited.pop_front() {
-            let distance = distances[&id] + 1;
-            for next in dynamics::neighbours(&nodes[&id]) {
-                if !distances.contains_key(&next) && nodes.get(&next).is_some_and(|node| valid(&next, node)) {
-                    distances.insert(next.clone(), distance);
-                    unvisited.push_back(next);
-                }
+    let mut distances = BTreeMap::from([(origin.clone(), 0usize)]);
+    let mut unvisited = VecDeque::from([origin]);
+    while let Some(id) = unvisited.pop_front() {
+        let distance = distances[&id] + 1;
+        for next in dynamics::neighbours(&nodes[&id]) {
+            if !distances.contains_key(&next) && nodes.get(&next).is_some_and(|node| valid(&next, node)) {
+                distances.insert(next.clone(), distance);
+                unvisited.push_back(next);
             }
         }
-        let mut ranks = Vec::new();
-        for id in candidates {
-            let pos = &nodes[id]["pos"];
-            let (u, v) = pos["x"].as_i64().zip(pos["y"].as_i64())?;
-            ranks.push((id, *distances.get(id)?, x.abs_diff(u).saturating_add(y.abs_diff(v))));
+    }
+    let (_, _, target) = distances.into_iter().filter_map(|(id, steps)| {
+        let node = &nodes[&id];
+        let cell = &grid[&id];
+        if steps == 0 || node_kind(node, cell) != Some(kind)
+            || cell["state"] == GRID_FINISHED || node.get("fts").is_some()
+        {
+            return None;
         }
-        let (id, steps, cells) = *ranks.iter().min_by_key(|(_, steps, _)| *steps)?;
-        // Without a native tie-breaker, reveal only a uniquely nearest camp
-        // under both the current topology and the grid's distance convention.
-        ranks.iter().all(|(other, other_steps, other_cells)| *other == id
-            || (*other_steps > steps && *other_cells > cells)).then_some(id)?
-    };
-    Some(Reveal { zone, target: target.to_string() })
+        let pos = &node["pos"];
+        let (u, v) = pos["x"].as_i64().zip(pos["y"].as_i64())?;
+        Some((steps, x.abs_diff(u).saturating_add(y.abs_diff(v)), id))
+    }).min()?;
+    Some(Reveal { zone, target, travel })
 }

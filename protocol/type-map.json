@@ -8,13 +8,13 @@
     "request_classes": 748,
     "response_classes": 686,
     "paths": 695,
-    "both": 575,
+    "both": 576,
     "request_only": 3,
     "response_only": 2,
-    "unmatched": 115,
+    "unmatched": 114,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 435
+    "manual_overrides": 436
   },
   "ground_truth": [
     {
@@ -216,6 +216,10 @@
           {
             "name": "modules",
             "ty": "long"
+          },
+          {
+            "name": "params",
+            "ty": "Dictionary<long, PlayerSyncParam>"
           }
         ]
       },
@@ -243,7 +247,7 @@
         ]
       },
       "envelope": "delta",
-      "evidence": "PC 2.7.91 PlayerSyncStatusResponse 继承 PlayerDeltaResponse，后者声明 playerDataDelta 和 pushMessage。"
+      "evidence": "PlayerSyncStatusRequest.paramDict 的 JsonProperty 为 params，实测 16.goodIdMap。PlayerSyncStatusResponse 继承 PlayerDeltaResponse，包含增量和推送。"
     },
     {
       "path": "/act25side/battleFinish",
@@ -11110,9 +11114,34 @@
     },
     {
       "path": "/captcha/v1/register",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "UserGuestCaptchaRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "random",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "UserGuestCaptchaResponse",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "data",
+            "ty": "JObject"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "HGSDK.UserGuestCaptchaRequest 和 HGSDK.UserGuestCaptchaResponse，HGSDK.cs 的游客人机验证注册调用。"
     },
     {
       "path": "/car/confirmBattleCar",

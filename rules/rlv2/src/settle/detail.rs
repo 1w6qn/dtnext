@@ -46,7 +46,44 @@ pub(in super::super) fn record_recruit(
     Ok(())
 }
 
-/// detailStr 使用 zlib 未压缩块。只收录已采集的战斗与招募，场景和商店细项缺失。
+pub(in super::super) fn record_scene(
+    state: &mut PlayerState, current: &Value, scene: &Value, choice: &str,
+) -> RuleResult {
+    let Some(index) = crate::ending_details::current_step(current) else { return Ok(()) };
+    let index = index.to_string();
+    let path = &["rlv2", "run", "steps", &index, "scenes", "list"];
+    let mut list: Vec<Value> = crate::ext::ext_read(state, path)?.unwrap_or_default();
+    list.push(json!({
+        "id": scene["id"], "choices": scene["choices"],
+        "choiceAdditional": scene["choiceAdditional"], "choice": choice,
+    }));
+    crate::ext::ext_write(state, path, &list)?;
+    // 黑流离开非重复节点后会将地图改为空地，保留选择时的节点类型。
+    if let Some(cursor) = crate::cursor_node(current) {
+        if let Some(kind) = cursor.node.field_i64("type") {
+            crate::ext::ext_set_i64(state, &["rlv2", "run", "steps", &index, "type"], kind)?;
+        }
+    }
+    Ok(())
+}
+
+pub(in super::super) fn record_bank(
+    state: &mut PlayerState, current: &Value, bank: &Value, put: i64, withdrawn: i64,
+) -> RuleResult {
+    let Some(index) = crate::ending_details::current_step(current) else { return Ok(()) };
+    let index = index.to_string();
+    let path = &["rlv2", "run", "steps", &index, "bank"];
+    let prior = crate::ext::ext_get(state, path).unwrap_or_default();
+    crate::ext::ext_set(state, path, json!({
+        "bankPut": prior["bankPut"].i64_or_zero() + put,
+        "bankWithdraw": prior["bankWithdraw"].i64_or_zero() + withdrawn,
+        "bankCurrent": bank["current"],
+        "bankRecord": bank["record"],
+    }))?;
+    Ok(())
+}
+
+/// detailStr 使用 zlib 未压缩块。
 pub(super) fn build_detail_str(
     state: &mut PlayerState,
     theme: &str,
@@ -83,6 +120,7 @@ pub(super) fn build_detail_str(
         let end_zone = brief.field_str("endZoneId")
             .unwrap_or_default();
         let history = crate::ext::ext_get(state, &["rlv2", "run", "steps"]).unwrap_or_default();
+        let purchases = crate::ending_details::step_purchases(state)?;
         let mut zones = Vec::new();
         for zone in trace_zone_order(&current["player"]) {
             let base = record_zone(map, zone);
@@ -102,8 +140,10 @@ pub(super) fn build_detail_str(
                 .map(|(index, (trace_index, entry))| {
                     let x = entry["position"]["x"].i64_or_zero();
                     let y = entry["position"]["y"].i64_or_zero();
-                    let node_type = trace_node(map, entry)
-                        .and_then(|node| node.get("type"))
+                    let key = trace_index.to_string();
+                    let detail = &history[&key];
+                    let node_type = detail.get("type")
+                        .or_else(|| trace_node(map, entry).and_then(|node| node.get("type")))
                         .and_then(Value::as_i64)
                         .unwrap_or(0);
                     let failed_tail = success != 1
@@ -116,11 +156,21 @@ pub(super) fn build_detail_str(
                         "type": node_type,
                         "pass": !failed_tail,
                     });
-                    let detail = &history[trace_index.to_string()];
-                    for key in ["battle", "recruits", "upgrades"] {
+                    for key in ["battle", "recruits", "upgrades", "scenes"] {
                         if let Some(value) = detail.get(key) {
                             step[key] = value.clone();
                         }
+                    }
+                    use crate::event_kind::{BATTLE_SHOP, SHOP, SECRET_SHOP, EMERGENCY_AID};
+                    if matches!(node_type, BATTLE_SHOP | SHOP | SECRET_SHOP | EMERGENCY_AID)
+                        || purchases.contains_key(&key) || detail.get("bank").is_some()
+                    {
+                        let mut shop = detail.get("bank").cloned().unwrap_or_else(|| json!({
+                            "bankPut": 0, "bankWithdraw": 0, "bankCurrent": -1, "bankRecord": -1,
+                        }));
+                        let buys = purchases.get(&key).map(Vec::as_slice).unwrap_or_default();
+                        shop["buys"] = json!(buys);
+                        step["shop"] = shop;
                     }
                     step
                 })

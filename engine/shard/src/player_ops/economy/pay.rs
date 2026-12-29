@@ -1,4 +1,4 @@
-pub use crate::economy::pay::ExternalPayCommand;
+pub use crate::economy::pay::{ExternalPayCommand, PaymentNotice, PlatformCheckout};
 
 use crate::execution::PlayerTask;
 use crate::{ShardDispatchError, ShardHandle, ShardResult};
@@ -20,9 +20,14 @@ impl ExternalPayCommand {
     }
 }
 
+player_operation! {
+    PayPlatformCheckouts { checkout_now: i64 }
+    [Skip -> Vec<PlatformCheckout>] |worker, uid, _now| worker.pay_platform_checkouts(uid, checkout_now)
+}
+
 player_operation! { |uid, now|
     PayGetUnconfirmedOrderIdList {} [Ordinary] => pay_get_unconfirmed_order_id_list();
-    PayPollUnconfirmedOrders {} [Ordinary] => pay_poll_unconfirmed_orders();
+    PayPollUnconfirmedOrders { platform: Vec<PaymentNotice> } [Ordinary] => pay_poll_unconfirmed_orders(platform);
     PayCreateOrder { version: dtnext_contract::encode::PayCreateVersion, store_id: i64, good_id: String } [Ordinary] =>
         pay_create_order(version, store_id, &good_id);
     PayConfirmOrder { order_id: String } [Ordinary] => pay_confirm_order(&order_id);

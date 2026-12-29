@@ -91,7 +91,7 @@ struct Region {
     destination: String,
 }
 
-fn current_step(current: &Value) -> Option<usize> {
+pub(crate) fn current_step(current: &Value) -> Option<usize> {
     let cursor = &current["player"]["cursor"];
     let zone = cursor["zone"].as_i64().filter(|&n| n > 0)?;
     let place = cursor["position"].as_object()?;
@@ -165,6 +165,15 @@ pub(crate) fn purchase_spent(state: &mut PlayerState, currency: &str) -> RuleRes
         .unwrap_or_default();
     Ok(rows.into_values().flatten().filter(|row| row.currency == currency && row.paid > 0)
         .map(|row| row.paid).fold(0, i64::saturating_add))
+}
+
+pub(crate) fn step_purchases(state: &mut PlayerState) -> RuleResult<BTreeMap<String, Vec<Value>>> {
+    let rows = crate::ext::ext_read::<BTreeMap<String, Vec<Purchase>>>(state, &[ROOT, &["purchase"]].concat())?
+        .unwrap_or_default();
+    Ok(rows.into_iter().map(|(index, purchases)| {
+        let buys = purchases.into_iter().map(|row| json!({"id": row.id, "cost": row.paid})).collect();
+        (index, buys)
+    }).collect())
 }
 
 pub(crate) fn note_purchase(

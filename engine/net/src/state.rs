@@ -34,6 +34,7 @@ pub struct ServerState {
     pub major_version: String,
     pub(crate) auth_mode: AuthMode,
     pub(crate) accounts: Option<Arc<crate::accounts::Accounts>>,
+    pub(crate) guests: crate::accounts::LocalGuests,
     pub router: Arc<ShardRouter>,
     pub social: SocialStore,
     local_quest_assists: dtnext_rules::social::LocalQuestAssistCatalog,
@@ -72,6 +73,7 @@ impl ServerState {
             major_version,
             auth_mode,
             accounts: None,
+            guests: Default::default(),
             router,
             social,
             local_quest_assists: Default::default(),
@@ -254,6 +256,10 @@ impl ServerState {
             }
         };
         let token = token.trim();
+        let guest = self.guests.uid(token);
+        if token.starts_with("guest:") && guest.is_none() {
+            return dtnext_contract::results::LOGIN_INVALID_TOKEN.to_vec();
+        }
         let uid = match self.auth_mode {
             AuthMode::Managed => {
                 if let Some(uid) = self.accounts.as_ref().and_then(|a| a.game_uid(token)) {
@@ -267,6 +273,7 @@ impl ServerState {
             }
             AuthMode::Single => self.uid.as_str(),
             AuthMode::Dev => {
+                let token = guest.as_deref().unwrap_or(token);
                 if !valid_dev_uid(token) {
                     return dtnext_contract::results::LOGIN_INVALID_TOKEN.to_vec();
                 }

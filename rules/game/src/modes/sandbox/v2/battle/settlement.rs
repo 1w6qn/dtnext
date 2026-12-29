@@ -308,6 +308,8 @@ impl Hunt {
         match enemy {
             "enemy_7051_xbcas" | "enemy_7054_xbsmi" | "enemy_7057_xbrok" => self.caught_beasts += count,
             "enemy_7049_xbnum" => self.caught_packbeasts += count,
+            "enemy_7007_xbbird" => self.defeated_deer += count,
+            "enemy_7020_xbtor" => self.defeated_turtles += count,
             _ => {}
         }
         Ok(())
@@ -441,15 +443,17 @@ fn random_rewards(ctx: &mut Context<'_>, pending: &Value, won: bool, first: bool
     let stage = field(pending, "stageId")?;
     let node = field(pending, "node")?;
     let configured = list(&ctx.data["rewardConfigData"]["stageRewardDict"][stage]["rewardList"]);
-    let seq=num(&ctx.private["battleSeq"]).max(0) as u64;
-    let seed=crate::tower::tower_seed(ctx.uid,seq,ctx.now,node);
-    let key=format!("{}.{stage}",ctx.topic);
-    // The native list names possible items but not the draw count or their weights.
-    if let Some(items)=crate::battle::drop_patterns::mode_bundle(ctx.package,"sandbox.firstStage",&key,seed){
-        ensure!(items.iter().all(|(id,_)|ctx.items[id].is_object() && configured.iter().any(|r|r["rewardItem"]==id.as_str())),
-            "生息首通掉落与当前原包候选不符");
-        for (id,n) in items {economy::change_item(ctx,id,*n)?;accrue(&mut rewards,id,*n);}
-    } else if !configured.is_empty() {tracing::debug!(stage,"生息首通额外候选缺少件数或权重，仅结算已确认的采集与作战产物");}
+    let seq = num(&ctx.private["battleSeq"]).max(0) as u64;
+    let seed = crate::tower::tower_seed(ctx.uid, seq, ctx.now, node);
+    let items = super::rewards::first_stage(ctx, pending, configured, seed)?;
+    for (id, count) in items {
+        ensure!(
+            ctx.items[&id].is_object() && configured.iter().any(|row| row["rewardItem"] == id),
+            "生息首通掉落与当前原包候选不符"
+        );
+        economy::change_item(ctx, &id, count)?;
+        accrue(&mut rewards, &id, count);
+    }
     Ok(rewards)
 }
 

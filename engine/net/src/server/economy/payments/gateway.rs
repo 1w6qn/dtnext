@@ -6,7 +6,8 @@ use bytes::Bytes;
 use dtnext_config::ExternalPayConfig;
 use dtnext_rules::PayOrder;
 use dtnext_rules::pay::{ExternalPayOrder, STATUS_CREATED};
-use dtnext_shard::player_ops::pay::ExternalPayCommand;
+use dtnext_shard::player_ops::pay::{ExternalPayCommand, PayPlatformCheckouts, PaymentNotice};
+use futures_util::future::join_all;
 use http::{HeaderMap, StatusCode};
 use hyper::Response;
 use rand::{RngCore, rngs::OsRng};
@@ -335,6 +336,42 @@ async fn shard(
         Ok(out) => dtnext_json::from_slice(&out.bytes).map_err(|_| service_unavailable()),
         Err(error) => Err(shard_error(error)),
     }
+}
+
+/// 原生轮询只接受已登录玩家在本服创建的订单。订单号与渠道均来自分片，
+/// 不能由客户端指定，也不返回商户、流水号或支付参数。
+pub(super) async fn poll(state: &ServerState, uid: &str, game_now: i64) -> Vec<PaymentNotice> {
+    let Some(gateway) = &state.external_pay else { return Vec::new() };
+    let pending = PayPlatformCheckouts { checkout_now: now() };
+    let Some(Ok(checkouts)) = crate::server::send_to_shard(state, uid, game_now, pending).await else {
+        tracing::warn!("读取待查平台订单失败，仍返回本地待领取订单");
+        return Vec::new();
+    };
+    let shard = state.router.handle_for(uid).id;
+    // 创建时限制同一账号至多五笔有效待付款订单。并发查询，按原列表顺序合并。
+    let queries = checkouts.into_iter().map(|order| async move {
+        if order_shard(&order.order_id) != Some(shard) {
+            return None;
+        }
+        let merchant = gateway.get(&order.channel).filter(|m| m.account == order.merchant)?;
+        match merchant.query(&order.order_id).await {
+            Ok(Some(paid)) if paid.order_id == order.order_id && paid.cents == order.cents => {
+                Some(PaymentNotice {
+                    order_id: paid.order_id,
+                    channel: order.channel,
+                    merchant: order.merchant,
+                    transaction_id: paid.transaction_id,
+                    cents: paid.cents,
+                })
+            }
+            Ok(None) => None,
+            _ => {
+                tracing::warn!(channel = merchant.channel(), "平台查单失败或金额不符，保留本地订单");
+                None
+            }
+        }
+    });
+    join_all(queries).await.into_iter().flatten().collect()
 }
 
 async fn settle(

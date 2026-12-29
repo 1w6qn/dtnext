@@ -205,7 +205,7 @@ fn ordinary_coin(id: &str) -> bool {
         | "U_2" | "U_4" | "U_6" | "U_8" | "U_9")
 }
 
-fn coin_candidates<'a>(pkg: &Package, detail: &Record<'a>, current: &Value) -> Vec<(&'a str, i64)> {
+pub(super) fn coin_candidates<'a>(pkg: &Package, detail: &Record<'a>, current: &Value) -> Vec<(&'a str, i64)> {
     let Some(module) = document(pkg, "Copper") else { return Vec::new() };
     let coins = records(&module, "CopperData");
     let occupied = occupied_groups(current, &coins);

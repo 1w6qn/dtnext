@@ -3,6 +3,10 @@ use dtnext_rules::crisis::shop::{Purchase, ShopVersion};
 use dtnext_rules::crisis::{StageKind, V1BattleRequest, V1Claim, V2BattleRequest};
 use serde_json::to_vec;
 
+pub fn new_v1_battle_id() -> String {
+    random_battle_id()
+}
+
 player_operation! { |worker, uid, now|
     GetInfo {} [Skip] => {
         let tables = worker.resources.crisis_tables();
@@ -13,6 +17,8 @@ player_operation! { |worker, uid, now|
         })
     }
     BattleStart {
+        battle_id: String,
+        sign: String,
         stage_id: String,
         rune: Vec<String>,
         used_assist: bool,
@@ -20,14 +26,17 @@ player_operation! { |worker, uid, now|
         start_ts: Option<i64>,
     } [Ordinary] => {
         let tables = worker.resources.crisis_tables();
-        let battle_id = random_battle_id();
         worker.request(uid, now, OP_CRISIS_BATTLE_START).commit_action(|player, _| {
             let request = V1BattleRequest {
                 stage_id: &stage_id, runes: &rune, used_assist, battle_id: &battle_id,
                 stage_type, start_ts,
             };
             dtnext_rules::crisis::v1_battle_start_live(&mut player.player, &tables, now, request)?;
-            player.json_delta_reply(&battle_id, response::crisis_battle_start_body)
+            let battle_id = to_vec(&battle_id)?;
+            let sign = to_vec(&sign)?;
+            Ok(player.delta_reply(|delta| {
+                response::crisis_battle_start_body(&battle_id, &sign, delta)
+            }))
         })
     }
     BattleFinish { data: String } [Skip] => {

@@ -57,6 +57,7 @@ pub(crate) fn leave_if_exhausted(
 
 enum Terminal<'a> {
     Move,
+    Quest,
     Battle {
         stage_id: &'a str,
         battle_id: &'a str,
@@ -68,6 +69,9 @@ impl Terminal<'_> {
     fn validate(&self, plan: &MovePlan) -> RuleResult {
         let is_battle = is_battle(plan.kind) && plan.kind != DUEL;
         match self {
+            Self::Quest if !matches!(plan.kind, RESIDENT | EMERGENCY_AID) => {
+                Err(RuleError::bad_request("剧情目的地已改变"))
+            }
             Self::Move if is_battle => Err(RuleError::bad_request("战斗节点必须使用网格战斗入口")),
             Self::Battle { .. } if !is_battle => {
                 Err(RuleError::bad_request("目标节点不是战斗节点"))
@@ -90,7 +94,7 @@ fn execute_route(
     terminal: Terminal<'_>,
 ) -> RuleResult<Vec<Value>> {
     let current = state.get(&["rlv2", "current"]).or_bad_request("当前对局状态缺失")?;
-    let plan = prepare_route(state, pkg, &current, route)?;
+    let plan = prepare_route(state, pkg, &current, route, matches!(terminal, Terminal::Quest))?;
     terminal.validate(&plan)?;
 
     if matches!(terminal, Terminal::Move) {
@@ -108,7 +112,7 @@ fn execute_route(
     crate::training::spent(state, &current, "moveAp", cost)?;
     if plan.wandering_resident {
         crate::training::spent(state, &current, "bandits", 1)?;
-    } else if plan.opens_event() {
+    } else if plan.opens_event() && plan.kind != RESIDENT {
         crate::training::nonbattle_node(
             state, &current, plan.zone, plan.destination_id(), plan.kind,
         )?;
@@ -120,7 +124,7 @@ fn execute_route(
     if plan.opens_event() {
         let destination = GridLanding { plan: &plan };
         match terminal {
-            Terminal::Move => {
+            Terminal::Move | Terminal::Quest => {
                 crate::exploration::open_grid_landing(state, pkg, now, destination)?;
             }
             Terminal::Battle { battle_id, squad, .. } => {
@@ -147,6 +151,12 @@ fn execute_route(
         crate::battle::record_battle_squad(state, squad)?;
     }
     Ok(pushes)
+}
+
+pub(super) fn quest_move(
+    state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, destination: &str,
+) -> RuleResult<Vec<Value>> {
+    execute_route(state, pkg, now, &json!([destination]), Terminal::Quest)
 }
 
 pub fn move_to(

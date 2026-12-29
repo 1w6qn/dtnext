@@ -1,5 +1,6 @@
 //! 怪物猎人联动的作战准备、炼金与狩猎图鉴。
 
+mod alchemy;
 mod battle;
 mod content;
 mod drops;
@@ -9,7 +10,6 @@ pub(crate) mod mission_rules;
 pub(crate) use drops::require_battle_drops;
 
 use std::collections::{BTreeMap, BTreeSet};
-use rand::{Rng, SeedableRng};
 use crate::MAIN_ENTRY;
 pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
@@ -304,38 +304,12 @@ fn alchemy_checked(
     let mut rewards = Vec::new();
     let mut drawn = BTreeSet::new();
     for index in 0..draws as usize {
-
-        let limited: Vec<usize> = stock.iter().enumerate()
-            .filter_map(|(i,(g,count))|(g.limited && *count<g.total_count).then_some(i)).collect();
-        let unlimited: Vec<usize> = stock.iter().enumerate()
-            .filter_map(|(i,(g,_))|(!g.limited).then_some(i)).collect();
-        // A reported UNLIMITED result does not certify the player's stock before that draw.
-        // When both shelves remain possible the package does not specify their arbitration.
-        RuleError::reject_if(!limited.is_empty() && !unlimited.is_empty(),
-            "有限品尚未抽完，原包缺少有限与无限奖励的分档概率；未扣炼金素材")?;
-        let finite = !limited.is_empty();
-        let active = if finite { &limited } else { &unlimited };
-        if active.is_empty() { break; }
-        let remaining = if finite {
-            active.iter().try_fold(0u64,|n,&i|n.checked_add((stock[i].0.total_count-stock[i].1) as u64)).or_internal("炼金库存总数超限")?
-        } else {u64::MAX};
-        let batch_left=draws as u64-index as u64;
-        let selected=if active.len()==1 || (finite && batch_left>=remaining) {
-            // The batch returns the full finite multiset; no unknown order is simulated.
-            active[0]
-        } else {
-            RuleError::reject_if(active.iter().any(|&i|stock[i].0.weight<=0 ||
-                    (finite && stock[i].0.total_count-stock[i].1!=1)),
-                "缺少此炼金奖池在当前库存条件下的抽取权重；未扣炼金素材")?;
-            let weights = active.iter().map(|&i| (i, stock[i].0.weight as u64));
-            let total = weights.clone().try_fold(0u64, |n, (_, weight)| n.checked_add(weight))
-                .or_internal("炼金权重超限")?;
-            let seed = crate::random::seeded_stage_drop(seed, gacha_box, index);
-            let roll = rand::rngs::StdRng::seed_from_u64(seed).gen_range(0..total);
-            crate::random::weighted_at(roll, weights).or_internal("炼金权重无效")?
+        let roll = crate::random::seeded_stage_drop(seed, gacha_box, index);
+        let Some(selected) = alchemy::pick(package, id, &stock, draws as u64 - index as u64, roll)? else {
+            break;
         };
         let (good, count) = &mut stock[selected];
-        *count = count.saturating_add(1);
+        *count = count.checked_add(1).or_internal("炼金奖励次数超限")?;
         drawn.insert(selected);
         rewards.push(good.reward.clone());
     }

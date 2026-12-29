@@ -6,12 +6,12 @@ use checkout::Checkout;
 use dtnext_rules::pay::{STATUS_CREATED, STATUS_PAID};
 use dtnext_rules::{PayOrder, RuleError};
 
-struct PaymentNotice {
-    order_id: String,
-    channel: String,
-    merchant: String,
-    transaction_id: String,
-    cents: i64,
+pub struct PaymentNotice {
+    pub order_id: String,
+    pub channel: String,
+    pub merchant: String,
+    pub transaction_id: String,
+    pub cents: i64,
 }
 
 impl ShardWorker {
@@ -54,7 +54,12 @@ impl ShardWorker {
                     transaction_id,
                     cents,
                 };
-                notice.record(self, &mut orders)?
+                let (index, changed) = notice.apply(&mut orders)?;
+                if changed {
+                    // 支付事实独立持久化。发货暂时失败时保持已付款，供对账重试。
+                    self.pay_orders_save(&orders[index].uid.to_string(), &orders)?;
+                }
+                index
             }
         };
         self.external_pay_try_deliver(now, &mut orders, index);
@@ -78,7 +83,7 @@ fn lookup(orders: &[PayOrder], uid: &str, order_id: &str) -> ShardResult<usize> 
 }
 
 impl PaymentNotice {
-    fn record(self, worker: &mut ShardWorker, orders: &mut [PayOrder]) -> ShardResult<usize> {
+    pub(super) fn apply(self, orders: &mut [PayOrder]) -> ShardResult<(usize, bool)> {
         let index = orders
             .iter()
             .position(|order| order.order_id == self.order_id)
@@ -97,7 +102,7 @@ impl PaymentNotice {
             .filter(|_| !self.transaction_id.is_empty() && self.transaction_id.len() <= 64)
             .ok_or_else(|| RuleError::bad_request("付款与订单不一致"))?;
         if expected.transaction_id.is_some() {
-            return Ok(index);
+            return Ok((index, false));
         }
         if order.status != STATUS_CREATED || self.transaction_used(orders, index) {
             return Err(RuleError::bad_request("外部交易已使用或订单状态不符").into());
@@ -110,9 +115,7 @@ impl PaymentNotice {
             .expect("verified external order")
             .transaction_id = Some(self.transaction_id);
         order.status = STATUS_PAID.to_string();
-        // 支付事实独立持久化。发货暂时失败时保持已付款，供对账重试。
-        worker.pay_orders_save(&order.uid.to_string(), orders)?;
-        Ok(index)
+        Ok((index, true))
     }
 
     fn transaction_used(&self, orders: &[PayOrder], index: usize) -> bool {

@@ -1,4 +1,4 @@
-use super::{hex, Account, Key};
+use super::{hex, Account, Key, Login};
 use anyhow::{ensure, Result};
 use dtnext_store::AuxStore;
 use std::path::Path;
@@ -14,6 +14,10 @@ fn uid_key(uid: &str) -> String {
 
 fn phone_key(phone: Key) -> String {
     format!("phone/{}", hex(&phone))
+}
+
+fn guest_key(device: Key) -> String {
+    format!("guest/{}", hex(&device))
 }
 
 impl AccountStore {
@@ -36,6 +40,17 @@ impl AccountStore {
         self.by_uid(std::str::from_utf8(&uid)?)
     }
 
+    pub(super) fn by_device(&self, device: Key) -> Result<Option<Account>> {
+        let Some(uid) = self.0.aux_get(&guest_key(device))? else {
+            return Ok(None);
+        };
+        let account = self.by_uid(std::str::from_utf8(&uid)?)?
+            .ok_or_else(|| anyhow::anyhow!("guest account missing"))?;
+        ensure!(matches!(&account.login, Login::Guest { device: key } if key == &device),
+            "inconsistent guest account index");
+        Ok(Some(account))
+    }
+
     pub(super) fn by_uid(&self, uid: &str) -> Result<Option<Account>> {
         self.0
             .aux_get(&uid_key(uid))?
@@ -49,11 +64,15 @@ impl AccountStore {
     }
 
     pub(super) fn insert(&self, account: &Account) -> Result<()> {
-        self.save_indexed(account, phone_key(account.phone), &[])
+        let index = match &account.login {
+            Login::Phone(login) => phone_key(login.phone),
+            Login::Guest { device } => guest_key(*device),
+        };
+        self.save_indexed(account, index, &[])
     }
 
     pub(super) fn change_phone(&self, account: &Account, old: Key) -> Result<()> {
-        self.save_indexed(account, phone_key(account.phone), &[phone_key(old)])
+        self.save_indexed(account, phone_key(account.phone_login()?.phone), &[phone_key(old)])
     }
 
     pub(super) fn bind_identity(&self, account: &Account, identity: Key) -> Result<()> {

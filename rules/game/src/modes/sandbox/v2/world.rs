@@ -116,12 +116,23 @@ fn main_dungeon(ctx: &Context<'_>, season_days: i64) -> Result<Value> {
     game["map"]["zone"] = MAIN_LAYOUT["map"]["zone"].clone();
     game["stage"] = MAIN_LAYOUT["stage"].clone();
     game["npc"]["node"] = MAIN_LAYOUT["npc"].clone();
-    // 只抽取建局回包出现过且原表明确给出物资数量的事件。巅峰对决未注明肉片数。
-    let events = [
-        "event_bird_1", "event_business_2", "event_crab_1", "event_gold_1",
-        "event_water_1", "event_water_2", "event_wheat_1",
+    // 国服 13 次建局的 nD7CE 事件频次，包含回包 1265 的巅峰对决。
+    let mut events = [
+        ("event_bird_1", 2), ("event_business_2", 3), ("event_crab_1", 1),
+        ("event_gold_1", 1), ("event_water_1", 2), ("event_water_2", 1),
+        ("event_wheat_1", 2), ("event_pig_2", 1),
     ];
-    let event = events[roll(ctx, "first-event", events.len() as u64) as usize];
+    if !events::can_award_pig(ctx) {
+        events[7].1 = 0;
+    }
+    let mut draw = roll(ctx, "first-event", events.iter().map(|(_, count)| count).sum());
+    let event = events.into_iter().find_map(|(id, count)| {
+        if draw < count {
+            return Some(id);
+        }
+        draw -= count;
+        None
+    }).context("缺少开局奇遇")?;
     events::spawn(&mut game, ctx.data, "nD7CE", event, json!({"type":0,"id":""}), 0)?;
     Ok(game)
 }
@@ -533,19 +544,30 @@ fn unlock_node(ctx: &mut Context<'_>, dungeon: &str, node_id: &str) -> Result<()
         }
     }
     ctx.save[dungeon]["map"]["node"][node_id]["state"] = json!(2);
+    reveal(ctx, dungeon, neighbors.iter().filter_map(Value::as_str))
+}
+
+fn reveal_random(ctx: &mut Context<'_>, dungeon: &str, source: &str, count: usize) -> Result<()> {
+    let mut hidden: Vec<_> = ctx.save[dungeon]["map"]["node"].object_entries()
+        .filter(|(_, node)| number(&node["state"]) == 0)
+        .map(|(id, _)| id.clone())
+        .collect();
+    hidden.sort_unstable_by_key(|id| (roll(ctx, &format!("{source}/{id}"), u64::MAX), id.clone()));
+    reveal(ctx, dungeon, hidden.iter().take(count).map(String::as_str))
+}
+
+fn reveal<'a>(ctx: &mut Context<'_>, dungeon: &str, nodes: impl Iterator<Item = &'a str>) -> Result<()> {
     let mut opened = 0;
-    for neighbor in neighbors.iter().filter_map(Value::as_str) {
-        let node = &ctx.save[dungeon]["map"]["node"][neighbor];
-        if node.is_object() && number(&node["state"]) == 0 {
-            let zone = node["zone"]
-                .as_str()
-                .context("sandbox node zone missing")?
-                .to_owned();
-            ctx.save[dungeon]["map"]["node"][neighbor]["state"] = json!(1);
-            ctx.save[dungeon]["map"]["zone"][zone]["state"] = json!(1);
-            stage_at(&mut ctx.save[dungeon], neighbor)?;
-            opened += 1;
+    for id in nodes {
+        let node = &ctx.save[dungeon]["map"]["node"][id];
+        if !node.is_object() || number(&node["state"]) != 0 {
+            continue;
         }
+        let zone = node["zone"].as_str().context("sandbox node zone missing")?.to_owned();
+        ctx.save[dungeon]["map"]["node"][id]["state"] = json!(1);
+        ctx.save[dungeon]["map"]["zone"][zone]["state"] = json!(1);
+        stage_at(&mut ctx.save[dungeon], id)?;
+        opened += 1;
     }
     if dungeon == "main" {
         record_opened_nodes(ctx, opened);
@@ -635,7 +657,7 @@ pub(super) fn record_rift(ctx: &mut Context<'_>, points: i64) {
     report::add_score(ctx, "riftScore", points);
 }
 
-fn stage_at<'a>(dungeon: &'a mut Value, node_id: &str) -> Result<&'a mut Value> {
+pub(super) fn stage_at<'a>(dungeon: &'a mut Value, node_id: &str) -> Result<&'a mut Value> {
     if dungeon["stage"]["node"][node_id].is_null() {
         let stage_id = dungeon["map"]["node"][node_id]["stageId"]
             .as_str()

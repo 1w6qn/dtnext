@@ -1,10 +1,18 @@
 mod external;
 
 use crate::*;
+pub use external::PaymentNotice;
 
 const PAY_STORAGE: &str = "支付订单存储需要分片持久化";
 
 const PAY_ORDERS_KEY: &str = "pay:orders";
+
+pub struct PlatformCheckout {
+    pub order_id: String,
+    pub channel: String,
+    pub merchant: String,
+    pub cents: i64,
+}
 
 fn orders_row(orders: &[dtnext_rules::PayOrder]) -> ShardResult<(String, Vec<u8>)> {
     let bytes = serde_json::to_vec(orders)
@@ -67,12 +75,56 @@ impl ShardWorker {
         ))
     }
 
-    pub(crate) fn pay_poll_unconfirmed_orders(&self, uid: &str, now: i64) -> ShardResult {
-        // 本服待确认订单对应 UNREDEEMED，未接入平台 SDK 的 PLATFORM 订单。
-        let orders: Vec<_> = self.unconfirmed_ids(uid, now)?.into_iter()
-            .map(|id| serde_json::json!({ "id": id, "type": 0 }))
-            .collect();
-        let list = serde_json::to_vec(&orders)?;
+    pub(crate) fn pay_platform_checkouts(&self, uid: &str, checkout_now: i64) -> ShardResult<Vec<PlatformCheckout>> {
+        let Some(uid) = canonical_pay_uid(uid) else { return Ok(Vec::new()) };
+        let mut pending = Vec::new();
+        for order in self.pay_orders_load()? {
+            let Some(ext) = order.external else { continue };
+            if order.uid == uid && !order.developer && order.status == dtnext_rules::pay::STATUS_CREATED
+                && ext.transaction_id.is_none() && ext.expires_at > checkout_now
+            {
+                pending.push(PlatformCheckout {
+                    order_id: order.order_id,
+                    channel: ext.channel,
+                    merchant: ext.merchant,
+                    cents: order.amount,
+                });
+            }
+        }
+        Ok(pending)
+    }
+
+    pub(crate) fn pay_poll_unconfirmed_orders(
+        &mut self, uid: &str, now: i64, platform: Vec<PaymentNotice>,
+    ) -> ShardResult {
+        let mut list = Vec::new();
+        if let Some(number) = canonical_pay_uid(uid) {
+            // 网关查询期间回调或确认可能已经完成。以本次分片读取为准，已入账的订单只报 UNREDEEMED。
+            let mut orders = self.pay_orders_load()?;
+            let local = dtnext_rules::pay_unconfirmed_order_ids(&orders, number, now, self.shop_free_cash);
+            list.extend(local.into_iter().map(|id| serde_json::json!({"id": id, "type": 0})));
+            let mut changed = false;
+            for notice in platform {
+                if !orders.iter().any(|order| order.uid == number && order.order_id == notice.order_id
+                    && !order.developer && order.status == dtnext_rules::pay::STATUS_CREATED)
+                {
+                    continue;
+                }
+                match notice.apply(&mut orders) {
+                    Ok((index, true)) => {
+                        changed = true;
+                        list.push(serde_json::json!({"id": orders[index].order_id, "type": 1}));
+                    }
+                    Ok((_, false)) => {}
+                    Err(_) => tracing::warn!("轮询付款记录与本地订单不匹配，已跳过"),
+                }
+            }
+            if changed {
+                // 只持久化已核实的付款。发货仍经 confirmOrder 或现有网关回调的订单事务。
+                self.pay_orders_save(uid, &orders)?;
+            }
+        }
+        let list = serde_json::to_vec(&list)?;
         Ok(ShardReply::plain(response::payments_poll_unconfirmed_orders_body(&list)))
     }
 

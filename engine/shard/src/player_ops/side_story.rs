@@ -11,6 +11,7 @@ pub use dtnext_rules::act20side::Act20SideCommand;
 pub enum Act24SideCommand {
     BattleStart {
         stage_id: String,
+        start_ts: Option<i64>,
         use_practice_ticket: bool,
         squad: serde_json::Value,
         assist_friend: Option<String>,

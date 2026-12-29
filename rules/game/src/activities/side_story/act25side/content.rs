@@ -90,8 +90,24 @@ pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBat
 }
 
 pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
-    drops.authored_edition_currency(round, STAGE_PREFIX, super::economy::CURRENCIES, || {
-        edition_at(round.package, round.started_at, false)
+    let Some((edition, coin)) = drops.edition_currency(
+        &round.stage.stage_id, STAGE_PREFIX, super::economy::CURRENCIES,
+        || edition_at(round.package, round.started_at, false),
+    ) else { return };
+    drops.append_currency(round, edition, |table, first| {
+        table.item(first, coin, None).or_else(|| {
+            if first || round.rank != dtnext_rules_core::stage::PASS_STATE
+                || !dtnext_rules_drops::allow_estimates(round.package)
+            {
+                return None;
+            }
+            // 同类支线的二星通关筹码为三星定额的一半，向下取整。
+            let mut item = crate::activities::shared::side_story::battle::FixedDrops::load(
+                round.package, edition, &round.stage.stage_id, dtnext_rules_core::stage::COMPLETE_STATE,
+            ).item(false, coin, None)?;
+            item.count /= 2;
+            Some(item)
+        })
     });
 }
 

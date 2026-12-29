@@ -78,6 +78,7 @@ impl Accounts {
     pub(super) fn fields(&self, account: &Account, at: u64) -> Value {
         json!({
             "uid": account.uid, "isAuthenticate": account.adult_on.is_some(),
+            "isGuest": matches!(account.login, Login::Guest { .. }),
             "isMinor": account.adult_on.is_some_and(|day| day > china_day(at)),
             "needAuthenticate": self.require_identity && account.adult_on.is_none(),
             "isLatestUserAgreement": account.agreement == self.agreement,

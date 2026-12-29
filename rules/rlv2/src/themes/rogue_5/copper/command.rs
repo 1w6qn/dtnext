@@ -237,26 +237,7 @@ pub fn copper_command(
             if !index.is_empty() {
                 let proposed = event["content"]["changeCopper"]["newCopper"].as_str().or_internal("新通宝缺失")?;
                 let id = copper_replacement(&module, proposed).unwrap_or(proposed);
-                let item = current
-                    .pointer_mut("/module/copper/bag")
-                    .and_then(Value::as_object_mut)
-                    .and_then(|bag| bag.get_mut(index)).or_bad_request("通宝不存在")?;
-                let coin = coins.get(id).or_internal("通宝内容缺失")?;
-                let lost = std::mem::replace(item, coin_instance(pkg, coin, id, now));
-                coin_lost(&mut candidate, pkg, &coins, &mut current, &lost, now)?;
-                for item in current["module"]["copper"]["bag"].as_object_mut().unwrap().values_mut() {
-                    let Some(row) = item["id"].as_str().and_then(|id| coins.get(id)) else { continue };
-                    for buff in coin_buffs(pkg, row) {
-                        if buff.key == "copper_unlock_layer" && buff.text("trig_layer").as_deref() == Some("COPPER_CHANGE") {
-                            advance_layer(item, &buff);
-                        }
-                    }
-                }
-                coin_gained(&mut candidate, pkg, coin, &mut current, now, CoinReceipt::Added)?;
-                let change_rewards = held_buffs(pkg, &current)
-                    .into_iter()
-                    .filter(|buff| buff.key == "copper_change_reward");
-                apply_reward_buffs(&mut candidate, pkg, &mut current, change_rewards, 0, now)?;
+                replace_coin(&mut candidate, pkg, &mut current, now, &coins, index, id)?;
             }
         }
         CopperCommand::Gild { choice, leave } => {
@@ -327,6 +308,41 @@ pub fn copper_command(
             }
         }
     }
+    publish(&mut candidate, pkg, current, now, &coins)?;
+    *state = candidate;
+    Ok(result)
+}
+
+pub(super) fn replace_coin(
+    state: &mut PlayerState, pkg: &crate::Context<'_>, current: &mut Value, now: i64,
+    coins: &BTreeMap<&str, Record<'_>>, index: &str, id: &str,
+) -> RuleResult {
+    let item = current
+        .pointer_mut("/module/copper/bag")
+        .and_then(Value::as_object_mut)
+        .and_then(|bag| bag.get_mut(index)).or_bad_request("通宝不存在")?;
+    let coin = coins.get(id).or_internal("通宝内容缺失")?;
+    let lost = std::mem::replace(item, coin_instance(pkg, coin, id, now));
+    coin_lost(state, pkg, coins, current, &lost, now)?;
+    for item in current["module"]["copper"]["bag"].as_object_mut().unwrap().values_mut() {
+        let Some(row) = item["id"].as_str().and_then(|id| coins.get(id)) else { continue };
+        for buff in coin_buffs(pkg, row) {
+            if buff.key == "copper_unlock_layer" && buff.text("trig_layer").as_deref() == Some("COPPER_CHANGE") {
+                advance_layer(item, &buff);
+            }
+        }
+    }
+    coin_gained(state, pkg, coin, current, now, CoinReceipt::Added)?;
+    let change_rewards = held_buffs(pkg, current)
+        .into_iter()
+        .filter(|buff| buff.key == "copper_change_reward");
+    apply_reward_buffs(state, pkg, current, change_rewards, 0, now)?;
+    Ok(())
+}
+
+pub(super) fn publish(
+    state: &mut PlayerState, pkg: &Package, mut current: Value, now: i64, coins: &BTreeMap<&str, Record<'_>>,
+) -> RuleResult {
     PendingQueue::take(&mut current["player"]).resume(&mut current["player"]);
     let owned = lucky_counts(pkg, &current, None, false);
     if let Some(bag) = current["module"]["copper"]["bag"].as_object_mut() {
@@ -346,15 +362,14 @@ pub fn copper_command(
     let map_before = current["map"].clone();
     project_node_refresh(pkg, &mut current);
     if current["map"] != map_before {
-        candidate.save_part("map", current["map"].take())?;
+        state.save_part("map", current["map"].take())?;
     }
-    candidate.save_part("player", current["player"].take())?;
-    candidate.save_part("module", current["module"].take())?;
-    candidate.save_part("inventory", current["inventory"].take())?;
-    crate::rogue_5_progress::update_challenge(&mut candidate, pkg)?;
-    crate::endbook::note_current_scene(&mut candidate, pkg, now)?;
-    *state = candidate;
-    Ok(result)
+    state.save_part("player", current["player"].take())?;
+    state.save_part("module", current["module"].take())?;
+    state.save_part("inventory", current["inventory"].take())?;
+    crate::rogue_5_progress::update_challenge(state, pkg)?;
+    crate::endbook::note_current_scene(state, pkg, now)?;
+    Ok(())
 }
 
 fn remove_event(current: &mut Value, kind: &str) -> RuleResult<Value> {

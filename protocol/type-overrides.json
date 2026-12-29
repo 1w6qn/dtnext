@@ -2625,7 +2625,8 @@
       "request": "PlayerSyncStatusRequest",
       "response": "PlayerSyncStatusResponse",
       "request_fields": [
-        { "name": "modules", "ty": "long" }
+        { "name": "modules", "ty": "long" },
+        { "name": "params", "ty": "Dictionary<long, PlayerSyncParam>" }
       ],
       "response_fields": [
         { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
@@ -2633,7 +2634,20 @@
         { "name": "ts", "ty": "long" },
         { "name": "result", "ty": "Dictionary<long, JObject>" }
       ],
-      "evidence": "PC 2.7.91 PlayerSyncStatusResponse 继承 PlayerDeltaResponse，后者声明 playerDataDelta 和 pushMessage。"
+      "evidence": "PlayerSyncStatusRequest.paramDict 的 JsonProperty 为 params，实测 16.goodIdMap。PlayerSyncStatusResponse 继承 PlayerDeltaResponse，包含增量和推送。"
+    },
+    {
+      "path": "/captcha/v1/register",
+      "request": "UserGuestCaptchaRequest",
+      "response": "UserGuestCaptchaResponse",
+      "request_fields": [
+        { "name": "random", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "result", "ty": "int" },
+        { "name": "data", "ty": "JObject" }
+      ],
+      "evidence": "HGSDK.UserGuestCaptchaRequest 和 HGSDK.UserGuestCaptchaResponse，HGSDK.cs 的游客人机验证注册调用。"
     },
     {
       "path": "/act25side/battleFinish",

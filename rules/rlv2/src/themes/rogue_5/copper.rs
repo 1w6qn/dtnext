@@ -3,6 +3,7 @@ mod command;
 mod drawing;
 mod nodes;
 mod rewards;
+pub(crate) mod exchange;
 mod wrath;
 
 use bag::{occupied_groups, random_coin};

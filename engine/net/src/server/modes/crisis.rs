@@ -3,16 +3,22 @@ use crate::server::bindings::PlayerResponse;
 use dtnext_rules::crisis::{StageKind, V1Claim};
 use dtnext_shard::player_ops;
 
+mod signer;
+
 crate::server::bindings::forward_commands! {
     crisis => [player_ops::crisis] {
         battle_start(req) prepare {
             let Some(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
                 return bad_request();
             };
-            // 带 seed 的原生开战先在客户端验签。没有签名服务时不可创建无法结算的凭证。
-            if req.seed.is_some() {
-                return service_unavailable();
-            }
+            let battle_id = player_ops::crisis::new_v1_battle_id();
+            let sign = match req.seed.as_deref() {
+                None => String::new(),
+                Some(seed) => match signer::sign(&battle_id, seed, &req).await {
+                    Ok(sign) => sign,
+                    Err(msg) => return shard_error(ShardError::unavailable(msg)),
+                },
+            };
 
             let used_assist = match &req.assist_friend {
                 serde_json::Value::Null => false,
@@ -20,6 +26,8 @@ crate::server::bindings::forward_commands! {
                 _ => true,
             };
         } => player_ops::crisis::BattleStart {
+            battle_id,
+            sign,
             stage_id: req.stage_id,
             rune: req.rune,
             used_assist,

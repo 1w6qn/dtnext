@@ -20,7 +20,9 @@ impl StartRules for Rogue6 {
         let hunt = story && crate::ext::ext_get(state, relics::HUNT_MARK_EVENT).is_some_and(|index| index.as_str() == queued);
         QueuedMarker { story, hunt }
     }
-    fn accepts_queued_node(&self, node: &Value) -> bool { node["type"].as_i64() == Some(262_144) }
+    fn accepts_queued_node(&self, node: &Value) -> bool {
+        matches!(node["type"].as_i64(), Some(crate::event_kind::DUEL | crate::event_kind::RESIDENT))
+    }
     fn queued_authored(&self, p: &mut QueuePhase<'_, '_>, battle: &mut Map<String, Value>) -> RuleResult {
         if p.fight.stage.starts_with("ro6_duel_") { battle.insert("isFailProtect".into(), json!(true)); }
         Ok(())

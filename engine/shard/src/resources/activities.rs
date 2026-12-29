@@ -35,7 +35,8 @@ pub(super) fn crisis(options: &ShardOptions) -> Option<Arc<CrisisTables>> {
 
 pub(super) fn rune_archive(options: &ShardOptions) -> Result<Option<Arc<rune::Tables>>> {
     let Some(path) = &options.custom_rune_catalog_path else {
-        return Ok(None);
+        return rune::Tables::load(options.package.as_deref(), options.rune_archive_day)
+            .map(|tables| tables.map(Arc::new));
     };
     let bytes = std::fs::read(path)
         .with_context(|| format!("读取自定义初代合约目录 {}", path.display()))?;

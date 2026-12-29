@@ -114,6 +114,9 @@ pub(in super::super::super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Res
         }
     }
     match sel.choice {
+        "choice_beacon_1_1" => {
+            super::super::reveal_random(ctx, sel.dungeon, sel.choice, 2)?;
+        }
         "choice_forest_1_5" | "choice_bug_2_2" | "choice_pig_1_2" => {
             battle::trigger_raid(ctx, sel.dungeon, sel.node, sel.choice)?;
         }
