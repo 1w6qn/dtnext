@@ -15,7 +15,10 @@ impl GridRoute<'_> {
         let pkg = self.pkg;
         let now = self.now;
         let mut player = current["player"].take();
-        self.record_trace(&map, &mut player);
+        if plan.tunnel_exit.is_some() {
+            player["cursor"]["position"] =
+                map["zones"][&plan.map_key]["nodes"][self.landing]["pos"].clone();
+        }
         current["map"] = map;
         current["player"] = player.clone();
         let mut pushes = scrap::movement_effects(
@@ -66,28 +69,6 @@ impl GridRoute<'_> {
             state.save_part("inventory", inventory.take())?;
         }
         Ok(pushes)
-    }
-
-    fn record_trace(&self, map: &Value, player: &mut Value) {
-        let plan = self.plan;
-        let map_key = &plan.map_key;
-        let mut trace = player["trace"]
-            .as_array_mut()
-            .map(std::mem::take)
-            .unwrap_or_default();
-        if plan.opens_event() {
-            // 通用终点已经追加落点，这里用完整实际路线替换这一条。
-            trace.pop();
-        }
-        trace.extend(plan.path().map(|id| {
-            let position = &map["zones"][map_key]["nodes"][id]["pos"];
-            json!({"zone": plan.zone, "position": position})
-        }));
-        player["trace"] = Value::Array(trace);
-        if plan.tunnel_exit.is_some() {
-            player["cursor"]["position"] =
-                map["zones"][map_key]["nodes"][self.landing]["pos"].clone();
-        }
     }
 
     fn visit_shop(

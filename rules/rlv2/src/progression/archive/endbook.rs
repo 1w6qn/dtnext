@@ -144,17 +144,15 @@ fn carried_relic(detail: &Record<'_>, current: &Value, display: &str) -> bool {
     candidates.next().is_none() && crate::has_relic(current, id)
 }
 
-/// Invoke after a real selected ending succeeds, not after merely seeing its
-/// route. Unknown story pointers and unobserved battle conditions stay locked.
+// 第五结局本身也要求再次通关，必须在写入本局累计和历史前查询。
 pub(crate) fn project_clear(
-    pkg: &Package, detail: &Record<'_>, theme: &str, outer: &mut Value, current: &Value,
-    ending: &str, now: i64,
-) {
+    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, theme: &str,
+    outer: &mut Value, current: &Value, ending: &str, now: i64,
+) -> RuleResult {
     if !crate::seed_mode::enabled(&current["game"]) {
         project_ending_picture(pkg, detail, theme, outer, ending, now);
     }
-    let Some(book) = book(detail, ending) else { return; };
-    let name = detail.dict_record("Endings", ending).and_then(|row| row.nonempty_str("Name"));
+    let Some(book) = book(detail, ending) else { return Ok(()); };
     for row in book.records("ClientEndbookItemDatas") {
         let (Some(id), Some(condition)) = (row.nonempty_str("EndBookId"), row.nonempty_str("UnlockDesc"))
         else { continue; };
@@ -163,17 +161,52 @@ pub(crate) fn project_clear(
         { continue; }
         let with_relic = condition.strip_prefix("携带").and_then(|s| s.strip_suffix("通过结局"))
             .is_some_and(|display| !display.is_empty() && carried_relic(detail, current, display));
-        // A clear proves the specifically named ending only for its own book.
-        // It does not prove a same-run clear of a different ending.
-        let named_own_ending = condition.strip_prefix("通过结局")
-            .and_then(|s| s.strip_suffix("的情况下通过结局")).is_some_and(|s| Some(s) == name);
-        if !with_relic && !named_own_ending { continue; }
+        let after_ending = condition.strip_prefix("通过结局")
+            .and_then(|s| s.strip_suffix("的情况下通过结局"))
+            .is_some_and(|name| key_values(detail.list("Endings")).any(|(required, row)| {
+                if row.nonempty_str("Name") != Some(name) { return false; }
+                if theme == "rogue_5" {
+                    return crate::rogue_5::mechanics::ended(state, required);
+                }
+                let counts = crate::ExplorationCounts::load(state, theme);
+                counts.cleared(outer, required) || counts.ending_count("MONTH_TEAM", required) > 0
+            }));
+        let chose_shadow = id == "endbook_rogue_5_5_3"
+            && crate::ending_details::chose(state, "scene_ro5_end4_enter", "choice_ro5_end4_1")?;
+        if !with_relic && !after_ending && !chose_shadow { continue; }
         outer["collect"]["endBook"][id] = json!({"state": 1, "progress": null});
     }
+    Ok(())
 }
 
-/// These positive conditions identify a unit in the original handbook and
-/// require its actual REACH_EXIT in the battle that completed this ending.
+fn battle_condition(
+    pkg: &Package, battle: &crate::ending_details::ObservedBattle, condition: &str,
+) -> bool {
+    if condition == "未损失任何目标生命值的状态下通过结局" {
+        return battle.life_lost == Some(0);
+    }
+    let threshold = |prefix: &str| condition.strip_prefix(prefix)?
+        .strip_suffix("次的情况下通过结局")?.parse::<i64>().ok();
+    if let Some(minimum) = threshold("弗莱蒙特，诸思之解答召唤黑棺不小于") {
+        return battle.coffin_encounters.is_some_and(|count| count >= minimum);
+    }
+    if let Some(maximum) = threshold("特蕾西娅，黑冠圣贤释放“意志震荡”不大于") {
+        return battle.will_shocks.is_some_and(|count| count <= maximum);
+    }
+    let Some(targets) = condition.strip_prefix("使<").and_then(|text| text.strip_suffix(">进入目标点并通过结局"))
+    else { return false; };
+    let wanted: Vec<_> = targets.split(">或<").collect();
+    if wanted.iter().any(|name| name.is_empty() || name.contains(['<', '>'])) { return false; }
+    battle.enemy_exits.iter().any(|(enemy, &count)| {
+        count > 0 && pkg.enemy_data(enemy)
+            .and_then(|row| row.nonempty_str("Name")).is_some_and(|name| {
+                wanted.iter().any(|target| {
+                    name == *target || name.split_once('，').is_some_and(|(base, _)| base == *target)
+                })
+            })
+    })
+}
+
 pub(crate) fn project_battle_conditions(
     state: &mut dtnext_rules_core::prelude::PlayerState, pkg: &Package, detail: &Record<'_>,
     outer: &mut Value, ending: &str, now: i64,
@@ -185,21 +218,26 @@ pub(crate) fn project_battle_conditions(
         if !released(pkg, detail, "ENDBOOK", id, row.str("EnrollId"), now)
             || outer["collect"]["endBook"][id]["state"].as_i64().unwrap_or(0) >= 1
         { continue; }
-        let Some(targets) = condition.strip_prefix("使<").and_then(|text| text.strip_suffix(">进入目标点并通过结局")) else { continue; };
-        let wanted: Vec<_> = targets.split(">或<").collect();
-        if wanted.is_empty() || wanted.iter().any(|name| name.is_empty() || name.contains(['<', '>'])) { continue; }
         let witnessed = battles.iter().any(|battle| {
             battle.victory && battle.ending.as_deref() == Some(ending)
-                && battle.enemy_exits.iter().any(|(enemy, &count)| {
-                    count > 0 && pkg.enemy_data(enemy)
-                        .and_then(|row| row.nonempty_str("Name")).is_some_and(|name| {
-                            wanted.iter().any(|target| {
-                                name == *target || name.split_once('，').is_some_and(|(base, _)| base == *target)
-                            })
-                        })
-                })
+                && battle_condition(pkg, battle, condition)
         });
         if witnessed { outer["collect"]["endBook"][id] = json!({"state": 1, "progress": null}); }
+    }
+}
+
+pub(super) fn sync_entries(pkg: &Package, detail: &Record<'_>, collect: &mut Value, now: i64) {
+    let Some(archive) = detail.table("ArchiveComp").and_then(|archive| archive.table("Endbook")) else { return; };
+    for book in archive.records("Endbook").filter_map(|row| row.table("Value")) {
+        let Some(ending) = book.nonempty_str("EndingId") else { continue; };
+        for item in book.records("ClientEndbookItemDatas") {
+            let Some(id) = item.nonempty_str("EndBookId") else { continue; };
+            if !collect["endBook"][id].is_null()
+                || !released(pkg, detail, "ENDBOOK", id, item.str("EnrollId"), now)
+            { continue; }
+            let goal = witness_goal(detail, &item, ending).unwrap_or(1);
+            collect["endBook"][id] = json!({"state": 0, "progress": [0, goal]});
+        }
     }
 }
 

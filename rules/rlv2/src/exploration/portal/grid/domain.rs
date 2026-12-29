@@ -262,7 +262,8 @@ pub(crate) fn leave(
     let return_step_remain = portal.field_i64("returnStepRemain")
         .unwrap_or(0);
     let zone_key = zone.to_string();
-    let module_key = current["map"]["zones"][&zone_key]["id"].as_str().or_internal("黑潭区域缺少 ID")?;
+    let map_zone = &current["map"]["zones"][&zone_key];
+    let module_key = map_zone["id"].as_str().or_internal("黑潭区域缺少 ID")?;
     let mut current_candidate = current.clone();
     let mut player_candidate = player.clone();
 
@@ -292,6 +293,11 @@ pub(crate) fn leave(
         .is_some_and(|pending| !pending.is_empty());
     player_candidate["state"] = json!(if has_pending { "PENDING" } else { "WAIT_MOVE" });
 
+    // 黑潭离开后移除地图，同一种黑潭的不同访问按本局区域索引分别保留。
+    crate::ext::ext_set(state, &["rlv2", "run", "gridPortalZones", &zone_key], json!({
+        "id": module_key,
+        "variation": map_zone["variation"].as_array().map(Vec::as_slice).unwrap_or_default(),
+    }))?;
     state.remove_value_with_delta(&["rlv2", "current", "map", "zones", &zone_key])?;
     state.remove_value_with_delta(&[
         "rlv2",

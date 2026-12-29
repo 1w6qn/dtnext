@@ -189,6 +189,7 @@ pub(crate) fn sync_theme(state: &mut PlayerState, pkg: &Package, theme: &str, no
     let Some(mut outer) = state.get(&["rlv2", "outer", theme]).filter(Value::is_object) else { return Ok(()) };
     let before = outer["collect"].clone();
     catalogues(pkg).theme(theme)?.seed(&mut outer["collect"], now);
+    super::endbook::sync_entries(pkg, &detail, &mut outer["collect"], now);
     match theme {
         "rogue_2" => rogue_2_archive::project(state, pkg, &detail, &mut outer, now),
         "rogue_1" | "rogue_3" | "rogue_4" | "rogue_5" => super::relics::project(state, &detail, theme, &mut outer, now)?,

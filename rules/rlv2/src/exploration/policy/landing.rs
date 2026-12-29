@@ -145,9 +145,9 @@ fn resolve_landing(
         let from = &player["cursor"]["position"];
         let portal_entry = if intent == LandingIntent::Scene && portal_zone && from.is_null() && x > entry_x {
             graph.at(NodeCoord::new(entry_x,0))
-                .map(|(id, node)| (id.clone(), node["pos"].clone()))
+                .map(|(id, node)| (id.clone(), node.clone()))
         } else { None };
-        let reach_from = portal_entry.as_ref().map(|(_, pos)| pos).unwrap_or(from).clone();
+        let reach_from = portal_entry.as_ref().map(|(_, node)| &node["pos"]).unwrap_or(from).clone();
         (Route::Column { from: reach_from, entry_x }, portal_entry)
     };
     Ok(LandingPlan {
@@ -247,15 +247,20 @@ impl LandingPlan {
         recompute_fog(state, &self.zone_key, map, &columns, Some(&position), false).map(|_| ())
     }
 
-    pub(crate) fn install_cursor(&self, player: &mut Value) {
-        let mut trace = player.field_array("trace").cloned().unwrap_or_default();
-        if let Some((_, position)) = &self.portal_entry {
-            trace.push(json!({"zone":self.zone,"position":position}));
-        }
+    pub(crate) fn install_cursor(&self, state: &mut PlayerState, player: &mut Value) -> RuleResult {
         let cursor = json!({"zone":self.zone,"position":NodeCoord::new(self.x,self.y).position()});
-        trace.push(cursor.clone());
+        if matches!(self.route, Route::Column { .. }) {
+            let mut trace = player["trace"].as_array_mut().map(std::mem::take).unwrap_or_default();
+            if let Some((_, entry)) = &self.portal_entry {
+                let kind = entry.field_i64("type").or_internal("传送区域入口节点缺少类型")?;
+                let position = json!({"zone":self.zone,"position":entry["pos"]});
+                append_trace_step(state, &mut trace, position, kind)?;
+            }
+            append_trace_step(state, &mut trace, cursor.clone(), self.kind)?;
+            player["trace"] = Value::Array(trace);
+        }
         player["state"] = json!("PENDING");
         player["cursor"] = cursor;
-        player["trace"] = json!(trace);
+        Ok(())
     }
 }

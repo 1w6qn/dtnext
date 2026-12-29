@@ -89,7 +89,11 @@ pub(super) fn trace_zone_order(player: &Value) -> Vec<i64> {
     order
 }
 
-pub(super) fn trace_node<'a>(map: &'a Value, entry: &Value) -> Option<&'a Value> {
+pub(super) fn trace_node_type(map: &Value, entry: &Value, recorded: Option<i64>) -> i64 {
+    recorded.or_else(|| trace_node(map, entry)?.field_i64("type")).unwrap_or(0)
+}
+
+fn trace_node<'a>(map: &'a Value, entry: &Value) -> Option<&'a Value> {
     let zone = entry.field_i64("zone")?;
     let x = entry["position"]["x"].i64_or_zero();
     let y = entry["position"]["y"].i64_or_zero();
@@ -106,14 +110,14 @@ pub(super) fn trace_node<'a>(map: &'a Value, entry: &Value) -> Option<&'a Value>
     })
 }
 
-pub(super) fn record_zone(map: &Value, zone: i64) -> Value {
+pub(super) fn record_zone(state: &mut PlayerState, map: &Value, zone: i64) -> Value {
     let key = zone.to_string();
-    let Some(zone_value) = map.get("zones").and_then(|zones| zones.get(&key)) else {
-        return json!({
-            "index": zone,
-            "zoneId": format!("zone_{zone}"),
-            "variation": [],
-        });
+    let saved;
+    let zone_value = if let Some(current) = map["zones"].get(&key) {
+        current
+    } else {
+        saved = crate::ext::ext_get(state, &["rlv2", "run", "gridPortalZones", &key]).unwrap_or_default();
+        &saved
     };
     json!({
         "index": zone_value.get("index").and_then(Value::as_i64).unwrap_or(zone),

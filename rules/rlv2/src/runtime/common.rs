@@ -165,6 +165,13 @@ pub(crate) fn current_theme(state: &mut PlayerState) -> Option<String> {
         .filter(|theme| !theme.is_empty())
 }
 
+pub(crate) fn settlement_pending(state: &mut PlayerState) -> bool {
+    state.get(&["rlv2", "current", "record", "brief"]).is_some_and(|brief| brief.is_object())
+        || state.get(&["rlv2", "current", "player", "pending"]).is_some_and(|events| {
+            events.array_items().any(|event| event["type"] == "GAME_SETTLE")
+        })
+}
+
 pub(crate) fn topic_open(state: &mut PlayerState, pkg: &Package, theme: &str, now: i64) -> bool {
     let stage = pkg.rogue_root()
         .and_then(|root| root.table("Constant")?.str("RogueSystemUnlockStage"));

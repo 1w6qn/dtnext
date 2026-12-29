@@ -31,9 +31,19 @@ impl GridRoute<'_> {
         };
         bands::record_geology_nodes(draft.state, self.pkg, &draft.current, base_kinds())?;
         triggers::record_visit_kinds(draft.state, self.pkg, base_kinds())?;
-        for kind in plan.path().filter_map(|id| node_type(id, plan.kind)) {
+        // 在清图、移动流窜居民前按实际路径入账，包括载具改点和隧道出口。
+        let mut trace = draft.current["player"]["trace"]
+            .as_array_mut()
+            .map(std::mem::take)
+            .unwrap_or_default();
+        for id in plan.path() {
+            let kind = node_type(id, plan.kind).or_internal("网格路线节点缺少类型")?;
+            let position = &map["zones"][map_key]["nodes"][id]["pos"];
+            let cursor = json!({"zone": plan.zone, "position": position});
+            crate::exploration::append_trace_step(draft.state, &mut trace, cursor, kind)?;
             monthly::visit_node(draft.state, self.pkg, kind);
         }
+        draft.current["player"]["trace"] = Value::Array(trace);
         Ok(())
     }
 

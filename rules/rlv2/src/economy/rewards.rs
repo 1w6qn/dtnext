@@ -231,8 +231,12 @@ impl<'a, 's> Grant<'a, 's> {
         let path = ["rlv2", "outer", theme, "bp", "point"];
         let cur = self.state.get_i64_or_zero(&path);
         let cap = sample_cap(pkg, theme, now).or_internal("里程碑上限配置无效")?;
-        self.state
-            .set_i64(&path, cur.saturating_add(count).min(cap).max(cur))?;
+        let next = cur.saturating_add(count).min(cap).max(cur);
+        let credited = next - cur;
+        crate::seed_mode::record_sample_credit(
+            self.state, theme, &self.current["game"], credited, count.saturating_sub(credited),
+        )?;
+        self.state.set_i64(&path, next)?;
         Ok(())
     }
 }

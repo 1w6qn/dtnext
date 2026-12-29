@@ -170,12 +170,28 @@ pub(crate) fn finish(state: &mut PlayerState) -> RuleResult {
     Ok(())
 }
 
-pub fn preset_expired(state: &mut PlayerState, now: i64) -> bool {
-    crate::ext::ext_get_i64(state, DEADLINE).is_some_and(|end| now > end)
+fn preset_deadline(state: &mut PlayerState, pkg: &Package) -> Option<i64> {
+    if let Some(end) = crate::ext::ext_get_i64(state, DEADLINE) {
+        return Some(end);
+    }
+    // 原生存档没有私有截止时间，按开局当时所属的活动期次判断。
+    let id = state.get_str(&["rlv2", "current", "game", "activity"]).filter(|id| !id.is_empty())?;
+    let game = state.get(&["rlv2", "current", "game"])?;
+    let detail = pkg.rogue_detail(game["theme"].as_str()?)?;
+    let start = game["start"].as_i64()?;
+    let mode = mode_id(game["mode"].as_str()?);
+    let (_, row) = activities(&detail).find(|(key, row)| {
+        *key == id && row.enum_value("ValidMode") == Some(mode) && open(row, start)
+    })?;
+    row.i64("EndTime")
+}
+
+pub fn preset_expired(state: &mut PlayerState, pkg: &Package, now: i64) -> bool {
+    preset_deadline(state, pkg).is_some_and(|end| now > end) && !common::settlement_pending(state)
 }
 
 pub fn expire_preset(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-    if !preset_expired(state, now) { return Ok(()); }
+    if !preset_expired(state, pkg, now) { return Ok(()); }
     let game = state.get(&["rlv2", "current", "game"]).ok_or_else(common::no_run)?;
     crate::give_up_game(state, pkg, now)?;
     let path = ["rlv2", "outer", game["theme"].str_or_empty(), "activity", KIND, game["activity"].str_or_empty(), "seed"];
@@ -189,4 +205,27 @@ pub(crate) fn share_code(state: &mut PlayerState) -> Option<String> {
 
 pub(crate) fn enabled(game: &Value) -> bool {
     game["activity"].as_str().is_some_and(|id| !id.is_empty())
+}
+
+pub(crate) fn record_sample_credit(
+    state: &mut PlayerState, theme: &str, game: &Value, credited: i64, overflow: i64,
+) -> RuleResult {
+    let path = ["rlv2", "progress", theme, "presetSamples"];
+    let previous = crate::ext::ext_get_i64(state, &path).unwrap_or(0);
+    // 满级后的补计时机缺少实测。按常规行动实际应得但因封顶未入账的样本逐点补足。
+    let excluded = if enabled(game) {
+        previous.saturating_add(credited.max(0))
+    } else if game["mode"] == "NORMAL" {
+        previous.saturating_sub(overflow.max(0)).max(0)
+    } else {
+        previous
+    };
+    if previous != excluded {
+        if excluded == 0 {
+            crate::ext::ext_remove(state, &path)?;
+        } else {
+            crate::ext::ext_set_i64(state, &path, excluded)?;
+        }
+    }
+    Ok(())
 }

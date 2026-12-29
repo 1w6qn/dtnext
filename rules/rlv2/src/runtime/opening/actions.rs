@@ -103,16 +103,7 @@ pub fn give_up_game(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleRes
 fn give_up(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<GiveUpOutcome> {
     let theme = some_or!(current_theme(state), return Ok(GiveUpOutcome::NoRun));
     // 请求可能在上一场战斗结算已入队后重发；不能把待领取的胜利改成放弃。
-    if state
-        .get(&["rlv2", "current", "player", "pending"])
-        .as_ref()
-        .and_then(Value::as_array)
-        .is_some_and(|events| {
-            events
-                .iter()
-                .any(|event| event.field_str("type") == Some("GAME_SETTLE"))
-        })
-    {
+    if common::settlement_pending(state) {
         return Ok(GiveUpOutcome::AlreadySettling);
     }
     let in_preparation = state

@@ -1,7 +1,7 @@
 use super::detail::build_detail_str;
 use super::history::{
     bp_entry, collect_troop_chars, inner_mission_fields, node_mission_map, outer_mission_list,
-    record_zone, relic_and_band, slot_id_list, trace_node,
+    record_zone, relic_and_band, slot_id_list, trace_node_type,
 };
 use super::*;
 
@@ -81,14 +81,12 @@ pub fn build_summary(
     let cnt_zone = zone_order.len() as i64;
     let zones: Vec<Value> = zone_order
         .iter()
-        .map(|zone| record_zone(&map, *zone))
+        .map(|zone| record_zone(state, &map, *zone))
         .collect();
     let mut cnt_arrived_node_type = Map::new();
-    for entry in &trace {
-        let node_type = trace_node(&map, entry)
-            .and_then(|node| node.get("type"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
+    for (index, entry) in trace.iter().enumerate() {
+        let recorded = crate::ext::ext_get_i64(state, &["rlv2", "run", "steps", &index.to_string(), "type"]);
+        let node_type = trace_node_type(&map, entry, recorded);
         let name = pkg
             .enum_name(EVENT_TYPE_ENUM, node_type)
             .map(str::to_string)

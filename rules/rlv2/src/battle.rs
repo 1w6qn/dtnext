@@ -164,7 +164,7 @@ fn start_battle_for_landing(
         hooks.node_entry(&mut phase)?;
         let sanity = phase.state.get(&["rlv2", "current", "module", "san", "sanity"])
             .and_then(|value| value.as_i64()).unwrap_or(100);
-        landing.install_cursor(phase.player);
+        landing.install_cursor(phase.state, phase.player)?;
         hooks.before_moved_loadout(&mut phase);
         let mut loadout = setup::Loadout {
             dice: json!([1]), boxes: json!({}), temporary_chars: Vec::new(), sanity,

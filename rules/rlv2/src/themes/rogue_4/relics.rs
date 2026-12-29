@@ -282,6 +282,8 @@ const BOX_IDS: [&str; 3] = ["trap_757_skzbox", "trap_759_skzwyx", "trap_758_skzm
 #[serde(default)]
 pub struct BattleFacts {
     pub maze_exits: i64,
+    pub(crate) coffin_encounters: i64,
+    pub(crate) will_shocks: Option<i64>,
     boxes: [i64; 3],
     thorns: i64,
     trader_died: bool,
@@ -299,9 +301,18 @@ fn life_point_reduce(pkg: &Package, enemy: &str) -> Option<i64> {
 }
 
 pub(crate) fn battle_facts(pkg: &Package, report: &Value, matched_battle: bool) -> BattleFacts {
+    use dtnext_rules_core::battle_stats;
+
     let stats = &report["battleData"]["stats"];
     let count_key = |key: &str| battle::facts::first_event_count(report, key);
+    let skills = &stats["skillTrigStats"];
+    let shock = |key: &Value| key["skillId"] == "sktok_skztxy_1";
     let mut facts = BattleFacts {
+        // 战报没有召唤计数，用放逐的黑棺登场数近似，不能用击杀数。
+        coffin_encounters: battle_stats::enemy_total(&stats["enemyStats"], "ENCOUNTER", |id| id == "enemy_2083_skzhg"),
+        will_shocks: if skills.array_items().any(|row| shock(&row["Key"])) {
+            battle_stats::required_total(skills, shock)
+        } else { None },
         boxes: BOX_IDS.map(|id| {
             count_key(&format!("KILL_COUNT,{id}")).max(count_key(&format!("SIMPLE,{id},{id}")))
         }),

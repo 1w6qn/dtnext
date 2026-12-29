@@ -15,6 +15,10 @@ pub(crate) struct ObservedBattle {
     pub(crate) victory: bool,
     /// An absent raw target-life counter is not evidence for zero loss.
     pub(crate) life_lost: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) coffin_encounters: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) will_shocks: Option<i64>,
     pub(crate) life_left: Option<i64>,
     pub(crate) healing_milli: Option<i64>,
     pub(crate) enemy_kills: BTreeMap<String, i64>,
@@ -44,11 +48,14 @@ pub(crate) fn note_battle(
     let stage = battle["stage"].as_str().filter(|id| !id.is_empty());
     if let Some(stage) = stage.filter(|_| outcome.played_out()) {
         let hp_known = outcome.hp_left.is_some() || outcome.perfect();
+        let sarkaz = ending.and_then(|_| outcome.rogue_4());
         let proof = ObservedBattle {
             stage: stage.to_owned(),
             ending: ending.map(str::to_owned),
             victory: battle["state"].as_i64() == Some(3),
             life_lost: battle["costHP"].as_i64().filter(|&n| n >= 0 && hp_known),
+            coffin_encounters: sarkaz.map(|facts| facts.coffin_encounters).filter(|&n| n > 0),
+            will_shocks: sarkaz.and_then(|facts| facts.will_shocks),
             life_left: battle["leastHP"].as_i64().filter(|&n| n >= 0 && hp_known),
             healing_milli: outcome.total_heal_milli,
             enemy_kills: if collect { outcome.enemy_kills.clone() } else { BTreeMap::new() },
@@ -210,6 +217,11 @@ pub(crate) fn note_region(
 
 fn scene_choices(state: &mut PlayerState) -> RuleResult<BTreeMap<String, Vec<SceneChoice>>> {
     Ok(crate::ext::ext_read(state, &[ROOT, &["choice"]].concat())?.unwrap_or_default())
+}
+
+pub(crate) fn chose(state: &mut PlayerState, scene: &str, choice: &str) -> RuleResult<bool> {
+    Ok(scene_choices(state)?.into_values().flatten()
+        .any(|row| row.scene == scene && row.choice == choice))
 }
 
 pub(crate) fn sami_contest_plays(state: &mut PlayerState) -> RuleResult<i64> {

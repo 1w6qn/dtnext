@@ -171,6 +171,15 @@ pub(super) fn open_grid_landing(
     open_landing(state, pkg, now, &theme, current, landing)
 }
 
+pub(crate) fn append_trace_step(
+    state: &mut PlayerState, trace: &mut Vec<Value>, cursor: Value, kind: i64,
+) -> RuleResult {
+    // 同一坐标可能回访或改点，按到达顺序保留当时的类型。
+    crate::ext::ext_set_i64(state, &["rlv2", "run", "steps", &trace.len().to_string(), "type"], kind)?;
+    trace.push(cursor);
+    Ok(())
+}
+
 fn open_landing(
     state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, theme: &str, mut current: Value, landing: LandingPlan,
 ) -> RuleResult {
@@ -205,7 +214,8 @@ fn open_landing(
     } else {
         0
     };
-    landing.install_cursor(visit.current.get_mut("player").or_bad_request("当前没有进行中的集成战略对局")?);
+    let player = visit.current.get_mut("player").or_bad_request("当前没有进行中的集成战略对局")?;
+    landing.install_cursor(visit.state, player)?;
     (rules.before_queue)(&mut visit, &event)?;
     let mut pending = PendingQueue::default();
     pending.extend([event]);

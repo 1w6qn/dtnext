@@ -45,7 +45,9 @@ macro_rules! rogue_action {
 player_commands! {
     Rlv2Command [Ordinary] |worker, uid, now|
     prepare {
-        if rogue::preset_expired(&mut worker.player_mut(uid).map_err(crate::anyhow_to_shard)?.player, now) {
+        let package = worker.resources.package.clone();
+        let state = &mut worker.player_mut(uid).map_err(crate::anyhow_to_shard)?.player;
+        if rogue::preset_expired(state, require_package(package.as_deref())?, now) {
             return worker.request(uid, now, OP_RLV2_GIVE_UP_GAME).commit_rlv2(Effects::PLAIN, |player, pkg| {
                 rogue::expire_preset(&mut player.player, pkg, now)?;
                 Ok(player.delta_reply(|delta| response::rlv2_finish_event_body(None, delta)))

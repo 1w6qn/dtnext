@@ -95,6 +95,9 @@ impl CollectionRewards {
         }
         let archive = detail.table("ArchiveComp").and_then(|row| row.table("Relic"))
             .or_internal("集成战略收藏品图鉴缺失")?;
+        let excluded_path = ["rlv2", "progress", theme, "presetRelics"];
+        let mut excluded = crate::ext::ext_get(state, &excluded_path).unwrap_or_default();
+        let seeded = crate::seed_mode::enabled(&current["game"]);
         let ids = seen["relic"].object_entries().map(|(id, _)| id.as_str())
             .chain(current["inventory"]["relic"].object_values().filter_map(|item| item["id"].as_str()));
         for item in ids {
@@ -107,6 +110,9 @@ impl CollectionRewards {
             }
             if collect["relic"][root]["state"] != 2 {
                 rewards.relic.ids.push(root.to_owned());
+            }
+            if let Some(rows) = excluded.as_object_mut().filter(|_| !seeded) {
+                rows.remove(root);
             }
             for id in super::content::attained_relic_ids(pkg, theme, item) {
                 let entry = &mut collect["relic"][id];
@@ -121,6 +127,26 @@ impl CollectionRewards {
                 "fragment" => rewards.fragment.ids.push(id),
                 "activeTool" if archive.dict_record("Relic", &id).is_some() => rewards.relic.ids.push(id),
                 _ => {}
+            }
+        }
+        // 预设局正常点亮图鉴。重新取得时不会再发首次发现奖励，须按实际获得的编号恢复计数。
+        if seeded {
+            for id in &rewards.relic.ids {
+                excluded[id] = json!(true);
+            }
+        } else if let Some(rows) = excluded.as_object_mut() {
+            for (id, _) in seen["activeTool"].object_entries() {
+                rows.remove(id);
+            }
+            if let Some(id) = current["inventory"]["trap"]["id"].as_str() {
+                rows.remove(id);
+            }
+        }
+        if let Some(rows) = excluded.as_object() {
+            if rows.is_empty() {
+                crate::ext::ext_remove(state, &excluded_path)?;
+            } else {
+                crate::ext::ext_set(state, &excluded_path, excluded)?;
             }
         }
         Ok(rewards)
@@ -199,6 +225,7 @@ fn game_settle_inner(
     let growth_score_cap = buff_score_cap(pkg, &theme);
     let cap = crate::sample_cap(pkg, &theme, now).or_internal("里程碑上限配置无效")?;
     let samples = SampleGrant::new(policy, plan.samples, bp_from, cap);
+    let overflow = plan.samples.saturating_sub(samples.to - bp_from);
     let score_i64 = plan.score;
     let mut score = plan.report(policy, &samples, point_owned_before);
     let mut final_points = samples.to;
@@ -224,6 +251,9 @@ fn game_settle_inner(
         final_points = result.as_ref().and_then(|team| team.pointer("/bp/to"))
             .and_then(Value::as_i64).unwrap_or(bp_from);
     }
+    super::seed_mode::record_sample_credit(
+        state, &theme, &current["game"], final_points - bp_from, overflow,
+    )?;
     let buff_score_after = apply_growth(
         state, pkg, policy, &mut outer, &mut score, score_i64,
         bp_from, final_points, buff_score_before, point_owned_before, growth_score_cap, success, now,

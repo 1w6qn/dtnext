@@ -536,7 +536,13 @@ fn enter_first_floor(
     )?;
     let zone = cursor["zone"].as_i64().ok_or_else(out_of_order)?;
     PendingQueue::default().resume(&mut player);
-    player["trace"] = json!([cursor]);
+    let start_id = crate::map::NodeCoord::parse(&cursor["position"])
+        .and_then(crate::map::NodeCoord::index).or_internal("黑流树海起点坐标无效")?;
+    let kind = current["map"]["zones"][zone.to_string()]["nodes"][start_id.to_string()]
+        .field_i64("type").or_internal("黑流树海起点缺少节点类型")?;
+    let mut trace = Vec::new();
+    crate::exploration::append_trace_step(state, &mut trace, cursor.clone(), kind)?;
+    player["trace"] = Value::Array(trace);
     player["cursor"] = cursor;
     training_effects::first_floor(state, pkg, current)?;
     pushes.extend(

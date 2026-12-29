@@ -236,17 +236,17 @@ pub(crate) fn settle(
     let band = brief["band"].str_or_empty();
     let cleared = success && detail.dict_record("Endings", ending).is_some();
     let ranked = cleared && !seed_mode::enabled(&current["game"]);
-    let counts = ExplorationCounts::record(
-        state, THEME, mode, (ranked && mode == "NORMAL").then_some(grade), ranked.then_some(ending),
-    )?;
     if cleared {
-        crate::endbook::project_clear(pkg, &detail, THEME, outer, current, ending, now);
+        crate::endbook::project_clear(state, pkg, &detail, THEME, outer, current, ending, now)?;
         crate::endbook::project_battle_conditions(state, pkg, &detail, outer, ending, now);
         if ranked && mode == "NORMAL" && !band.is_empty() {
             let root = content::normal_band_id(&detail, band);
             common::record_band(outer, root, ending, grade, 0);
         }
     }
+    let counts = ExplorationCounts::record(
+        state, THEME, mode, (ranked && mode == "NORMAL").then_some(grade), ranked.then_some(ending),
+    )?;
     if mode == "NORMAL" {
         common::record_history(outer, &detail, THEME, brief, success, now);
     }

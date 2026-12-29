@@ -11,6 +11,13 @@ impl SettlementHooks for Rogue5 {
     fn record(&self, p: RecordPhase<'_, '_, '_>) -> RuleResult {
         let seeded = crate::seed_mode::enabled(&p.current["game"]);
         let mode = p.brief["mode"].str_or_empty();
+        if p.normal && p.success {
+            let detail = crate::common::theme_detail(p.pkg, "rogue_5")?;
+            let ending = p.brief["ending"].str_or_empty();
+            if detail.dict_record("Endings", ending).is_some() {
+                crate::endbook::project_clear(p.state, p.pkg, &detail, "rogue_5", p.outer, p.current, ending, p.now)?;
+            }
+        }
         if !seeded && p.success && matches!(mode, "NORMAL" | "MONTH_TEAM") {
             let ending = p.brief["ending"].as_str().filter(|id| !id.is_empty())
                 .or_internal("界园结算缺少有效结局")?;

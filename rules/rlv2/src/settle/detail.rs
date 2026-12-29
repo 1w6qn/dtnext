@@ -1,4 +1,4 @@
-use super::history::{record_zone, relic_and_band, trace_node};
+use super::history::{relic_and_band, trace_node_type};
 use super::*;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
@@ -58,10 +58,10 @@ pub(in super::super) fn record_scene(
         "choiceAdditional": scene["choiceAdditional"], "choice": choice,
     }));
     crate::ext::ext_write(state, path, &list)?;
-    // 黑流离开非重复节点后会将地图改为空地，保留选择时的节点类型。
-    if let Some(cursor) = crate::cursor_node(current) {
-        if let Some(kind) = cursor.node.field_i64("type") {
-            crate::ext::ext_set_i64(state, &["rlv2", "run", "steps", &index, "type"], kind)?;
+    let kind_path = &["rlv2", "run", "steps", &index, "type"];
+    if crate::ext::ext_get_i64(state, kind_path).is_none() {
+        if let Some(kind) = crate::cursor_node(current).and_then(|cursor| cursor.node.field_i64("type")) {
+            crate::ext::ext_set_i64(state, kind_path, kind)?;
         }
     }
     Ok(())
@@ -119,15 +119,18 @@ pub(super) fn build_detail_str(
         let success = brief.field_i64("success").unwrap_or(0);
         let end_zone = brief.field_str("endZoneId")
             .unwrap_or_default();
+        let end_index = current["player"]["cursor"].field_i64("zone")
+            .filter(|index| map["zones"][index.to_string()]["id"] == end_zone);
         let history = crate::ext::ext_get(state, &["rlv2", "run", "steps"]).unwrap_or_default();
         let purchases = crate::ending_details::step_purchases(state)?;
         let mut zones = Vec::new();
-        for zone in trace_zone_order(&current["player"]) {
-            let base = record_zone(map, zone);
+        let order = trace_zone_order(&current["player"]);
+        for (zone, base) in order.into_iter().zip(record["zones"].array_items()) {
             let zone_id = base.field_str("zoneId")
                 .unwrap_or_default()
                 .to_string();
-            let pass = end_zone.is_empty() || zone_id != end_zone;
+            let is_end = !end_zone.is_empty() && zone_id == end_zone
+                && end_index.is_none_or(|index| index == zone);
             let entries: Vec<_> = trace
                 .iter()
                 .enumerate()
@@ -142,14 +145,8 @@ pub(super) fn build_detail_str(
                     let y = entry["position"]["y"].i64_or_zero();
                     let key = trace_index.to_string();
                     let detail = &history[&key];
-                    let node_type = detail.get("type")
-                        .or_else(|| trace_node(map, entry).and_then(|node| node.get("type")))
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0);
-                    let failed_tail = success != 1
-                        && !end_zone.is_empty()
-                        && zone_id == end_zone
-                        && index == last;
+                    let node_type = trace_node_type(map, entry, detail.field_i64("type"));
+                    let failed_tail = success != 1 && is_end && index == last;
                     let mut step = json!({
                         "index": format!("{}", x * 100 + y),
                         "position": { "x": x, "y": y },
@@ -179,7 +176,7 @@ pub(super) fn build_detail_str(
                 "index": base.get("index").cloned().unwrap_or(json!(zone)),
                 "zoneId": zone_id,
                 "variation": base.get("variation").cloned().unwrap_or_else(|| json!([])),
-                "pass": pass,
+                "pass": !is_end,
                 "steps": steps,
                 "snapRecruits": [],
                 "snapSettleCover": [],
