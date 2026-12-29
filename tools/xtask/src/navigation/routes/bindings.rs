@@ -176,10 +176,10 @@ impl Trace {
             &file.path,
             line,
         );
-        self.methods.insert(("run".into(), Some("crates/dtnext-shard/src/update.rs".into())));
+        self.methods.insert(("run".into(), Some("engine/shard/src/update.rs".into())));
         self.methods.insert((
             factory.into(),
-            Some("crates/dtnext-shard/src/update/shop.rs".into()),
+            Some("engine/shard/src/update/shop.rs".into()),
         ));
     }
 

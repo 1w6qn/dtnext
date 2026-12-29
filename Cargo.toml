@@ -1,41 +1,41 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/dtnext-client-bridge",
-    "crates/dtnext-config",
-    "crates/dtnext-ops",
-    "crates/dtnext-plugins",
-    "crates/dtnext-multiplay-types",
-    "crates/dtnext-match",
-    "crates/dtnext-net",
-    "crates/dtnext-bin",
-    "tools/base-plan",
-    "tools/bench",
-    "crates/dtnext-data",
-    "crates/dtnext-json",
-    "crates/dtnext-log",
-    "crates/dtnext-unityfs",
-    "crates/dtnext-contract",
-    "crates/dtnext-state",
-    "crates/dtnext-store",
-    "crates/dtnext-shard",
-    "crates/dtnext-social",
-    "crates/dtnext-rules-core",
-    "crates/dtnext-rules-drops",
-    "crates/dtnext-rules-arkhub",
-    "crates/dtnext-rules-base",
-    "crates/dtnext-rules-gacha",
-    "crates/dtnext-rules-rlv2",
-    "crates/dtnext-rules",
-    "crates/dtnext-manage",
+    "apps/console",
+    "apps/server",
+    "engine/match",
+    "engine/net",
+    "engine/ops",
+    "engine/plugins",
+    "engine/shard",
+    "engine/social",
+    "engine/state",
+    "engine/store",
+    "foundation/client-bridge",
+    "foundation/config",
+    "foundation/data",
+    "foundation/json",
+    "foundation/log",
+    "foundation/unityfs",
+    "protocol/contract",
+    "protocol/multiplay",
+    "rules/arkhub",
+    "rules/base",
+    "rules/core",
+    "rules/drops",
+    "rules/gacha",
+    "rules/game",
+    "rules/rlv2",
     "tools/apk-build",
+    "tools/base-plan",
     "tools/battle-plan",
     "tools/battle-plan/stream",
+    "tools/bench",
     "tools/contract-gen",
     "tools/data-package",
-    "tools/prts-kb",
     "tools/il2cpp/bridge",
     "tools/il2cpp/metadata",
+    "tools/prts-kb",
 ]
 
 [workspace.package]
@@ -46,30 +46,30 @@ rust-version = "1.80"
 
 [workspace.dependencies]
 contract-gen = { path = "tools/contract-gen", default-features = false }
-dtnext-config = { path = "crates/dtnext-config" }
-dtnext-contract = { path = "crates/dtnext-contract" }
-dtnext-data = { path = "crates/dtnext-data" }
-dtnext-json = { path = "crates/dtnext-json" }
-dtnext-log = { path = "crates/dtnext-log", default-features = false }
-dtnext-manage = { path = "crates/dtnext-manage" }
-dtnext-match = { path = "crates/dtnext-match" }
-dtnext-multiplay-types = { path = "crates/dtnext-multiplay-types" }
-dtnext-net = { path = "crates/dtnext-net" }
-dtnext-ops = { path = "crates/dtnext-ops" }
+dtnext-config = { path = "foundation/config" }
+dtnext-contract = { path = "protocol/contract" }
+dtnext-data = { path = "foundation/data" }
+dtnext-json = { path = "foundation/json" }
+dtnext-log = { path = "foundation/log", default-features = false }
+dtnext-manage = { path = "apps/console" }
+dtnext-match = { path = "engine/match" }
+dtnext-multiplay-types = { path = "protocol/multiplay" }
+dtnext-net = { path = "engine/net" }
+dtnext-ops = { path = "engine/ops" }
 dtnext-plan-stream = { path = "tools/battle-plan/stream" }
-dtnext-plugins = { path = "crates/dtnext-plugins" }
-dtnext-rules = { path = "crates/dtnext-rules" }
-dtnext-rules-arkhub = { path = "crates/dtnext-rules-arkhub" }
-dtnext-rules-base = { path = "crates/dtnext-rules-base" }
-dtnext-rules-core = { path = "crates/dtnext-rules-core" }
-dtnext-rules-drops = { path = "crates/dtnext-rules-drops" }
-dtnext-rules-gacha = { path = "crates/dtnext-rules-gacha" }
-dtnext-rules-rlv2 = { path = "crates/dtnext-rules-rlv2" }
-dtnext-shard = { path = "crates/dtnext-shard" }
-dtnext-social = { path = "crates/dtnext-social" }
-dtnext-state = { path = "crates/dtnext-state" }
-dtnext-store = { path = "crates/dtnext-store" }
-dtnext-unityfs = { path = "crates/dtnext-unityfs" }
+dtnext-plugins = { path = "engine/plugins" }
+dtnext-rules = { path = "rules/game" }
+dtnext-rules-arkhub = { path = "rules/arkhub" }
+dtnext-rules-base = { path = "rules/base" }
+dtnext-rules-core = { path = "rules/core" }
+dtnext-rules-drops = { path = "rules/drops" }
+dtnext-rules-gacha = { path = "rules/gacha" }
+dtnext-rules-rlv2 = { path = "rules/rlv2" }
+dtnext-shard = { path = "engine/shard" }
+dtnext-social = { path = "engine/social" }
+dtnext-state = { path = "engine/state" }
+dtnext-store = { path = "engine/store" }
+dtnext-unityfs = { path = "foundation/unityfs" }
 il2cpp-metadata = { path = "tools/il2cpp/metadata" }
 
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "signal", "macros", "sync"] }

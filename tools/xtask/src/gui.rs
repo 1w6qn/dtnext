@@ -6,7 +6,7 @@ use std::{
     process::Command,
 };
 
-pub(crate) const MANIFEST: &str = "tools/gpui/Cargo.toml";
+pub(crate) const MANIFEST: &str = "apps/launcher/Cargo.toml";
 pub(crate) const TARGET: &str = "x86_64-pc-windows-msvc";
 
 fn executable() -> PathBuf {
@@ -106,7 +106,7 @@ fn cargo(action: &str, options: CargoOptions) -> Result<Command> {
     }
     cmd.arg(action)
         .args(["--manifest-path", MANIFEST, "--target", TARGET]);
-    if Path::new("tools/gpui/Cargo.lock").is_file() {
+    if Path::new(MANIFEST).with_file_name("Cargo.lock").is_file() {
         cmd.arg("--locked");
     }
     options.add_offline(&mut cmd);

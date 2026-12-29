@@ -1,4 +1,4 @@
-#[path = "../../../../crates/dtnext-data/src/schema/spec.rs"]
+#[path = "../../../../foundation/data/src/schema/spec.rs"]
 mod spec;
 
 use super::read_json;

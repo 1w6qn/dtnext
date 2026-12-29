@@ -9,7 +9,7 @@ DoctorateNext 许可声明
 - tools/apk-build 保留原有 GPL-3.0-or-later 包许可。其引用或移植的
   LocalArk 内容保留各自原许可与源码署名；GPL 第 3 版正文见
   tools/apk-build/LICENSE。
-- tools/gpui/vendor/proc-macro-error2 保留 MIT OR Apache-2.0，
+- apps/launcher/vendor/proc-macro-error2 保留 MIT OR Apache-2.0，
   两份原许可证随该目录保存。其他第三方依赖和随附文件各自适用原许可。
 - 明日方舟及其客户端、素材和内容包，以及企鹅物流、PRTS 等第三方
   数据或文本，不在本项目授权范围内。依照其权利人和数据源的原有条款使用。

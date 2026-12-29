@@ -33,12 +33,12 @@ fn exports(file: &File) -> Result<BTreeMap<String, String>> {
     Ok(names)
 }
 
-const RULES: &str = "crates/dtnext-rules/src";
+const RULES: &str = "rules/game/src";
 
 fn rule_exports(files: &[File]) -> Result<BTreeMap<String, String>> {
     let root = files
         .iter()
-        .find(|f| f.path == "crates/dtnext-rules/src/lib.rs")
+        .find(|f| f.path == "rules/game/src/lib.rs")
         .context("找不到 dtnext-rules 的公开入口")?;
     exports(root)
 }
@@ -109,9 +109,9 @@ impl Trace {
         if self.rules.is_empty() {
             return Ok(());
         }
-        let files = source::files(&["crates/dtnext-rules*"], &[])?;
+        let files = source::files(&["rules"], &[])?;
         let aliases = rule_exports(&files)?;
-        let mut packages = BTreeSet::new();
+        let mut rule_files = BTreeSet::new();
         let mut matched_action = false;
         for rule in &self.rules {
             let public = rule
@@ -134,9 +134,7 @@ impl Trace {
                 .next()
                 .filter(|m| !matches!(*m, "rules" | "dtnext_rules"));
             let definition = format!("pub fn {name}(");
-            for file in files.iter().filter(|f| {
-                f.path.starts_with("crates/dtnext-rules") && f.text.contains(&definition)
-            }) {
+            for file in files.iter().filter(|f| f.text.contains(&definition)) {
                 if let Some(source) = source.filter(|f| f.text.contains(&definition)) {
                     if source.path != file.path {
                         continue;
@@ -144,7 +142,6 @@ impl Trace {
                 } else if let Some(module) = module
                     && !file.path.ends_with(&format!("/{module}.rs"))
                     && !file.path.contains(&format!("/{module}/"))
-                    && !file.path.contains(&format!("-{module}/"))
                 {
                     continue;
                 }
@@ -171,7 +168,7 @@ impl Trace {
                         let label = export
                             .map_or_else(|| rule.clone(), |target| format!("{rule} → {target}"));
                         report.add("rule", label, &file.path, ts[i].line);
-                        packages.insert(file.path.split('/').nth(1).unwrap());
+                        rule_files.insert(file.path.as_str());
                     }
                 });
                 for body in bodies {
@@ -182,7 +179,15 @@ impl Trace {
                 }
             }
         }
-        if !packages.is_empty() {
+        if !rule_files.is_empty() {
+            let workspace = crate::check::WorkspacePackages::primary()?;
+            let mut packages = BTreeSet::new();
+            for file in rule_files {
+                let package = workspace
+                    .owner(file)
+                    .with_context(|| format!("找不到 {file} 所属的包"))?;
+                packages.insert(package);
+            }
             if !self.updates.is_empty() {
                 packages.insert("dtnext-net");
             }

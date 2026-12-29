@@ -4,7 +4,7 @@ use source::StatePath;
 use std::collections::VecDeque;
 
 pub(super) fn collect(key: &str, report: &mut Report) -> Result<()> {
-    let contracts = Contracts::from_directory(Path::new("contracts"))?;
+    let contracts = Contracts::from_directory(Path::new("protocol"))?;
     let route = find(&contracts, key)?;
     let mut locations = Locations::default();
     if let Some(route) = &route {
@@ -26,7 +26,7 @@ pub(super) fn collect(key: &str, report: &mut Report) -> Result<()> {
     if route.as_ref().is_none_or(|r| !r.implemented) {
         report
             .checks
-            .insert("cargo xtask check --plan contracts".into());
+            .insert("cargo xtask check --plan protocol/endpoints".into());
     }
     similar(&contracts, route.as_ref(), key, report, &mut locations)
 }

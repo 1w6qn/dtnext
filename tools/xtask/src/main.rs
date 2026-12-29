@@ -137,7 +137,7 @@ fn dispatch() -> Result<()> {
         "autochess-schema" => maintenance::autochess_schema(rest),
         "release" => release::run(rest),
         "client-plugins" => gui::client_plugins(rest),
-        "client-test" => execute(Command::new("python").arg("scripts/client_test.py").args(rest), false),
+        "client-test" => execute(Command::new("python").arg("scripts/client/cli.py").args(rest), false),
         "run" => build::run_tool(rest),
         _ => build::run_tool(&args),
     }

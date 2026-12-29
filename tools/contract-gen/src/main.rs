@@ -6,8 +6,11 @@ use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 use contract_gen::Contracts;
 
-const OUTPUT: &str = "crates/dtnext-contract/src/generated.rs";
-const RESPONSE_CODES: &str = "contracts/response-codes.json";
+const OUTPUT: &str = "protocol/contract/src/generated.rs";
+const MANIFEST: &str = "protocol/endpoints.json";
+const SERVICE_CODES: &str = "protocol/service-codes.json";
+const TYPE_MAP: &str = "protocol/type-map.json";
+const RESPONSE_CODES: &str = "protocol/response-codes.json";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -18,16 +21,16 @@ const RESPONSE_CODES: &str = "contracts/response-codes.json";
 struct Args {
     #[command(subcommand)]
     command: Option<Command>,
-    #[arg(long, default_value = "contracts/endpoints.json")]
+    #[arg(long, default_value = MANIFEST)]
     manifest: PathBuf,
     /// 默认更新仓库入口与校验摘要。指定其他输出路径时导出完整 Rust 源码。
     #[arg(long, default_value = OUTPUT)]
     out: PathBuf,
     /// 客户端 ServiceCode 面清单：用于路径校验与覆盖率报告。
-    #[arg(long, default_value = "contracts/service-codes.json")]
+    #[arg(long, default_value = SERVICE_CODES)]
     surface: PathBuf,
     /// 客户端路径 -> 请求/响应类映射（由 type-map 子命令生成），用于类型名校验。
-    #[arg(long, default_value = "contracts/type-map.json")]
+    #[arg(long, default_value = TYPE_MAP)]
     type_map: PathBuf,
     /// 统一错误响应清单（code -> HTTP status + body）：生成 dtnext_contract::errors。
     #[arg(long, default_value = RESPONSE_CODES)]
@@ -75,9 +78,9 @@ fn main_inner() -> Result<()> {
     }
 
     let source = if args.out == Path::new(OUTPUT)
-        && args.manifest == Path::new("contracts/endpoints.json")
-        && args.surface == Path::new("contracts/service-codes.json")
-        && args.type_map == Path::new("contracts/type-map.json")
+        && args.manifest == Path::new(MANIFEST)
+        && args.surface == Path::new(SERVICE_CODES)
+        && args.type_map == Path::new(TYPE_MAP)
         && args.errors == Path::new(RESPONSE_CODES)
         && args.results == Path::new(RESPONSE_CODES)
     {

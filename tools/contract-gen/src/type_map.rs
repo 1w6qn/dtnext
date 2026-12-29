@@ -12,12 +12,12 @@ pub(super) struct Args {
     #[arg(long)]
     reference: PathBuf,
     /// 提供完整服务路径列表的 ServiceCode 清单。
-    #[arg(long, default_value = "contracts/service-codes.json")]
+    #[arg(long, default_value = super::SERVICE_CODES)]
     service_codes: PathBuf,
     /// 手工覆盖清单：启发式匹配不到的路径用人工证据补上。
-    #[arg(long, default_value = "contracts/type-overrides.json")]
+    #[arg(long, default_value = "protocol/type-overrides.json")]
     overrides: PathBuf,
-    #[arg(long, default_value = "contracts/type-map.json")]
+    #[arg(long, default_value = super::TYPE_MAP)]
     out: PathBuf,
     /// 只校验输出是否与生成结果一致，不写文件。
     #[arg(long)]

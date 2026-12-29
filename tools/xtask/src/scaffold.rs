@@ -62,7 +62,7 @@ impl Draft {
 
 pub(crate) fn run(args: &[String]) -> Result<()> {
     let options = Options::parse_from(args);
-    let contracts = Contracts::from_directory(Path::new("contracts"))?;
+    let contracts = Contracts::from_directory(Path::new("protocol"))?;
     let ops = operations()?;
     let plan = Plan::resolve(&options, &contracts, &ops)?;
     let mut registration =
@@ -122,7 +122,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
 }
 
 fn register_rules(registration: &mut String, domain: &str, group: Option<&str>) -> String {
-    let root = "crates/dtnext-rules/src";
+    let root = "rules/game/src";
     let (parent, path) = match group {
         Some(group) => (
             format!("{root}/activities/{group}.rs"),
@@ -152,7 +152,7 @@ pub fn refresh(_state: &mut PlayerState, _package: &Package, _now: i64) -> RuleR
 "#
     ));
     registration.push_str(&format!(r#"
-// 如需在线刷新，完成 refresh 后加入 crates/dtnext-shard/src/activities/refresh.rs
+// 如需在线刷新，完成 refresh 后加入 engine/shard/src/activities/refresh.rs
 // 在 refresh_personal_activities 的 refresh_group 列表中按执行顺序插入
 refresh!({op}, rules::{domain}::refresh).open(rules::{domain}::rewarding),
 "#));
@@ -174,11 +174,11 @@ fn register_binding(
         "server/game_modes", "server/multiplayer",
     ]
     .iter()
-    .map(|dir| format!("crates/dtnext-net/src/{dir}/{domain}.rs"))
+    .map(|dir| format!("engine/net/src/{dir}/{domain}.rs"))
     .find(|path| Path::new(path).is_file())
     .unwrap_or_else(|| format!("用 cargo xtask locate 定位 {domain} 的现有处理模块"));
     let policy = format!("{}_UPDATE", operation.strip_prefix("OP_").unwrap_or(operation));
-    let policy_file = format!("crates/dtnext-shard/src/{shard}.rs");
+    let policy_file = format!("engine/shard/src/{shard}.rs");
     if !fs::read_to_string(&policy_file)?.contains(&format!("const {policy}:")) {
         registration.push_str(&format!(
             r#"

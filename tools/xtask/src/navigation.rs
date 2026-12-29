@@ -42,9 +42,9 @@ enum Query {
     /// 查分区路径和专用读写接口。动态路径和跨函数别名需结合调用方确认
     State {
         partition: String,
-        /// 只扫描指定目录或 Rust 文件
-        #[arg(long, default_value = "crates")]
-        path: String,
+        /// 只扫描指定目录或 Rust 文件，缺省扫描服务端源码
+        #[arg(long)]
+        path: Option<String>,
     },
     /// 按路径、服务名、处理器或请求类型查找已实现的相似端点
     Examples { keyword: String },
@@ -238,7 +238,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         Query::Examples { keyword } => routes::examples(&keyword, &mut report)?,
         Query::Impact { all: true, .. } => overview(&mut report)?,
         Query::Impact { target, .. } => impact(target.as_deref(), &mut report)?,
-        Query::State { partition, path } => source::state(&partition, &path, &mut report)?,
+        Query::State { partition, path } => source::state(&partition, path.as_deref(), &mut report)?,
         Query::Coupling(history) => coupling::analyze(history, false, &mut report)?,
         Query::Hotspots(history) => coupling::analyze(history, true, &mut report)?,
     }

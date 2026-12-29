@@ -53,7 +53,7 @@ impl Locations {
 pub(super) fn examples(keyword: &str, report: &mut Report) -> Result<()> {
     let keyword = keyword.trim().to_lowercase();
     ensure!(!keyword.is_empty(), "请指定关键词");
-    let contracts = Contracts::from_directory(Path::new("contracts"))?;
+    let contracts = Contracts::from_directory(Path::new("protocol"))?;
     let mut sources = Locations::default();
     let mut hits = contracts
         .routes()
@@ -96,7 +96,7 @@ fn find<'a>(contracts: &'a Contracts, key: &str) -> Result<Option<Route<'a>>> {
 }
 
 pub(super) fn locate(key: &str, report: &mut Report) -> Result<()> {
-    let contracts = Contracts::from_directory(Path::new("contracts"))?;
+    let contracts = Contracts::from_directory(Path::new("protocol"))?;
     let route = find(&contracts, key)?
         .with_context(|| format!("未找到端点 {key}，可用 examples 搜索关键词"))?;
     trace(&route, report, false, &mut Locations::default())
@@ -120,7 +120,7 @@ fn trace(
     let mut trace = Trace::default();
     let operations = source::operations()?;
     if let Some(op) = operations.iter().find(|op| op.domain.as_deref() == Some(domain)) {
-        let binding = "crates/dtnext-net/src/bindings/ordinary.rs";
+        let binding = "engine/net/src/bindings/ordinary.rs";
         let line = fs::read_to_string(binding)?
             .lines()
             .position(|s| s.contains("for_each_delta_handler!($domain, emit)"))
@@ -155,8 +155,8 @@ fn trace(
     } else {
         let net = source::files(
             &[
-                "crates/dtnext-net/src/server",
-                "crates/dtnext-net/src/bindings",
+                "engine/net/src/server",
+                "engine/net/src/bindings",
             ],
             &[],
         )?;

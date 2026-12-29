@@ -22,7 +22,7 @@ type BenchClient = Client<hyper_util::client::legacy::connect::HttpConnector, Fu
 #[derive(Debug, Parser)]
 #[command(
     name = "dtnext-bench",
-    about = "DoctorateNext load generator (single endpoint, or M1 mixed multi-player)"
+    about = "DoctorateNext · Pulse 压测工具（单端点或 M1 混合多玩家）"
 )]
 struct Args {
     /// 单端点模式：target URL（--mix 时忽略）

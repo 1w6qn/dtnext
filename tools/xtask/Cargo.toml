@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 contract-gen = { path = "../contract-gen", default-features = false }
-dtnext-client-bridge = { path = "../../crates/dtnext-client-bridge" }
+dtnext-client-bridge = { path = "../../foundation/client-bridge" }
 anyhow = "1"
 chrono = "0.4"
 clap = { version = "4", features = ["derive"] }

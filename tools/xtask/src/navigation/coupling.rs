@@ -1,14 +1,14 @@
 use super::{BTreeMap, BTreeSet, History, Report, Result, ensure};
-use crate::check::WorkspacePackages;
+use crate::check::{WorkspacePackages, contract_input, source_path};
 use anyhow::Context;
 use serde_json::json;
-use std::cmp::Reverse;
+use std::{cmp::Reverse, path::Path};
 
 fn source(path: &str) -> bool {
-    ((path.starts_with("crates/") || path.starts_with("tools/"))
+    (source_path(Path::new(path))
         && (path.ends_with(".rs") || path.ends_with("/Cargo.toml"))
         && !path.ends_with("/generated.rs"))
-        || (path.starts_with("contracts/") && path.ends_with(".json"))
+        || (path.ends_with(".json") && contract_input(Path::new(path)))
 }
 
 pub(super) fn analyze(
@@ -26,16 +26,7 @@ pub(super) fn analyze(
         "--commits 和 --min 必须为正，--max-files 至少为 2"
     );
     let filter = path.unwrap_or_default().replace('\\', "/");
-    let head = crate::git(&[
-        "ls-tree",
-        "-rz",
-        "--name-only",
-        "HEAD",
-        "--",
-        "crates",
-        "tools",
-        "contracts",
-    ])?;
+    let head = crate::git(&["ls-tree", "-rz", "--name-only", "HEAD"])?;
     let head = crate::command::git_paths(&head)?;
     let history = String::from_utf8(crate::git(&[
         "log",
@@ -73,16 +64,16 @@ pub(super) fn analyze(
             } else {
                 old
             };
-            let eligible = source(old) || source(path);
-            changed += usize::from(eligible);
             // 撤销重构时文件可能被删除又原样恢复。只在路径和内容都匹配时接回旧历史。
             if let Some(current) = additions.remove(&(path, blob)) {
                 live.entry(path).or_insert(current);
             }
+            // 已追溯到 HEAD 源码的旧文件可能不在当前目录结构中。
+            changed += usize::from(live.contains_key(path) || source(old) || source(path));
             let Some(&current) = live.get(path) else {
                 continue;
             };
-            if eligible && status != "D" {
+            if status != "D" {
                 files.insert(current);
             }
             if status == "A" {

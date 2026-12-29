@@ -19,7 +19,7 @@ use tempfile::NamedTempFile;
 const PAGES: &str = "data/prts/pages";
 const INDEX: &str = "data/prts/index.json";
 
-/// PRTS Wiki 机制知识库同步与检索
+/// DoctorateNext · Oracle PRTS 机制知识库同步与检索
 #[derive(Parser)]
 #[command(bin_name = "cargo xtask kb")]
 enum Kb {

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::navigation::commit;
 
-const REFRESH: &str = "crates/dtnext-shard/src/activities/refresh.rs";
+const REFRESH: &str = "engine/shard/src/activities/refresh.rs";
 
 impl Trace {
     fn enum_command(&mut self, file: &File, ts: &[Token], i: usize, report: &mut Report) {
@@ -82,7 +82,7 @@ impl Trace {
         {
             return Ok(());
         }
-        let files = source::files(&["crates/dtnext-shard/src"], &[])?;
+        let files = source::files(&["engine/shard/src"], &[])?;
         let via_player_ops = self.updates.is_empty();
         if !via_player_ops {
             self.update_policies(&files, report)?;

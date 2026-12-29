@@ -23,6 +23,19 @@ const XTASK: &str = "xtask";
 const GUI: &str = "dtnext-gpui";
 const XTASK_MANIFEST: &str = "tools/xtask/Cargo.toml";
 
+pub(crate) const SOURCE_ROOTS: &[&str] =
+    &["apps", "engine", "foundation", "protocol", "rules", "tools"];
+
+pub(crate) fn source_path(path: &Path) -> bool {
+    SOURCE_ROOTS.iter().any(|root| path.starts_with(root))
+}
+
+pub(crate) fn contract_input(path: &Path) -> bool {
+    path.starts_with("protocol/endpoints")
+        || (path.parent() == Some(Path::new("protocol"))
+            && path.extension().is_some_and(|s| s == "json"))
+}
+
 fn target_path(target: &str) -> Result<String> {
     let target = target.replace('\\', "/");
     if !target.contains('/') {
@@ -83,11 +96,25 @@ impl Checks {
             return Ok(());
         }
         match file {
+            _ if explicit && SOURCE_ROOTS.contains(&file) => {
+                let primary = WorkspacePackages::load(workspace)?;
+                for (manifest, name) in &primary.members {
+                    if manifest.starts_with(path) {
+                        self.packages.insert(name.clone());
+                    }
+                }
+                for (manifest, name) in [(gui::MANIFEST, GUI), (XTASK_MANIFEST, XTASK)] {
+                    if Path::new(manifest).starts_with(path) {
+                        self.packages.insert(name.into());
+                    }
+                }
+                self.contracts |= matches!(file, "protocol" | "tools");
+            }
             _ if file == "contract-gen" || path.starts_with("tools/contract-gen") => {
                 self.contracts = true;
                 self.packages.insert("contract-gen".into());
             }
-            _ if path.starts_with("contracts") => {
+            _ if contract_input(path) => {
                 self.contracts = true;
                 if dependents {
                     self.packages.insert("dtnext-contract".into());
@@ -104,7 +131,7 @@ impl Checks {
             "Cargo.toml" | "Cargo.lock" | ".cargo/config.toml" | "workspace" => {
                 self.workspace = true;
             }
-            _ if file == GUI || path.starts_with("tools/gpui") => {
+            _ if file == GUI || path.starts_with("apps/launcher") => {
                 self.packages.insert(GUI.into());
             }
             _ if file == XTASK || path.starts_with("tools/xtask") => {
@@ -114,8 +141,8 @@ impl Checks {
                 }
                 self.packages.insert(XTASK.into());
             }
-            _ if explicit || path.starts_with("tools") || path.starts_with("crates") => {
-                self.contracts |= file == "crates/dtnext-contract/src/generated.rs";
+            _ if explicit || source_path(path) => {
+                self.contracts |= file == "protocol/contract/src/generated.rs";
                 self.include_package(file, explicit, WorkspacePackages::load(workspace)?)?;
             }
             _ => {}
@@ -136,7 +163,7 @@ impl Checks {
         // 嵌套工具可能有独立清单，取最近的祖先包。
         let manifest = Path::new(file)
             .ancestors()
-            .take_while(|dir| dir.starts_with("tools") || dir.starts_with("crates"))
+            .take_while(|dir| source_path(dir))
             .map(|dir| dir.join("Cargo.toml"))
             .find(|candidate| candidate.is_file());
         if let Some(manifest) = manifest {
@@ -228,7 +255,7 @@ struct Options {
     /// 共享接口变化时追加一层直接依赖方，含独立的 xtask 和 GPUI 工作区
     #[arg(long)]
     dependents: bool,
-    /// 包名、工具 ID、源码路径或 workspace。缺省按 HEAD 及未跟踪文件选择
+    /// 包名、工具 ID、源码路径、顶层源码目录或 workspace。缺省按 HEAD 及未跟踪文件选择
     targets: Vec<String>,
 }
 

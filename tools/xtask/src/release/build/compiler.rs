@@ -118,7 +118,7 @@ impl Build<'_> {
             "-Cpanic=abort",
             "-Cstrip=symbols",
             "-Clink-arg=/Brepro",
-            "tools/xtask/desktop/launcher.rs",
+            "apps/launcher/bootstrap.rs",
         ]);
         if check {
             launcher

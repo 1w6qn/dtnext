@@ -10,7 +10,7 @@ pub(super) struct File {
     tokens: OnceCell<Vec<Token>>,
 }
 
-pub(crate) const OPERATIONS: &str = "crates/dtnext-shard/src/persist.rs";
+pub(crate) const OPERATIONS: &str = "engine/shard/src/persist.rs";
 
 pub(crate) struct Operation {
     pub name: String,
@@ -161,7 +161,7 @@ pub(super) fn references(symbol: &str, report: &mut Report) -> Result<Vec<String
         "请指定 Rust 符号、包或已有文件"
     );
     let mut paths = Vec::new();
-    for file in files(&["crates", "tools"], &[name])? {
+    for file in files(crate::check::SOURCE_ROOTS, &[name])? {
         let tokens = file.tokens()?;
         let mut seen = BTreeSet::new();
         walk(tokens, "", &mut |ts, i, scope| {
@@ -340,13 +340,15 @@ pub(super) fn access(ts: &[Token], i: usize) -> Option<(&'static str, StatePath<
     Some((kind, StatePath::Argument(unborrowed(arg))))
 }
 
-pub(super) fn state(partition: &str, path: &str, report: &mut Report) -> Result<()> {
+pub(super) fn state(partition: &str, path: Option<&str>, report: &mut Report) -> Result<()> {
     ensure!(!partition.is_empty(), "请指定分区名");
-    let root = path.replace('\\', "/");
-    ensure!(
-        std::path::Path::new(&root).exists(),
-        "路径不存在「{path}」。"
-    );
+    let path = path.map(|p| p.replace('\\', "/"));
+    let roots = if let Some(root) = path.as_deref() {
+        ensure!(std::path::Path::new(root).exists(), "路径不存在「{root}」。");
+        vec![root]
+    } else {
+        vec!["apps/console", "apps/server", "engine", "foundation", "protocol", "rules"]
+    };
     let literal = format!("{partition:?}");
     let mut needles = vec![literal.as_str()];
     needles.extend(
@@ -355,7 +357,7 @@ pub(super) fn state(partition: &str, path: &str, report: &mut Report) -> Result<
             .filter(|(p, _, _)| *p == partition)
             .map(|(_, method, _)| method),
     );
-    for file in files(&[&root], &needles)? {
+    for file in files(&roots, &needles)? {
         let tokens = file.tokens()?;
         let mut aliases = BTreeMap::new();
         walk(tokens, "", &mut |ts, i, scope| {
@@ -392,7 +394,8 @@ pub(super) fn state(partition: &str, path: &str, report: &mut Report) -> Result<
         });
     }
     report.notes.push(format!(
-        "在 {root} 按字面量、局部路径和专用接口查找分区 {partition}。动态路径、间接调用和同名方法需确认。"
+        "在 {} 按字面量、局部路径和专用接口查找分区 {partition}。动态路径、间接调用和同名方法需确认。",
+        roots.join("、")
     ));
     Ok(())
 }

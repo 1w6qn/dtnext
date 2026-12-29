@@ -127,7 +127,7 @@ impl WorkspacePackages {
             .collect()
     }
 
-    fn primary() -> Result<Self> {
+    pub(crate) fn primary() -> Result<Self> {
         let mut workspace = Self::default();
         workspace.read("Cargo.toml")?;
         Ok(workspace)
@@ -165,7 +165,7 @@ impl WorkspacePackages {
     }
 
     pub(crate) fn owner(&self, file: &str) -> Option<&str> {
-        if file.starts_with("contracts/") {
+        if super::contract_input(Path::new(file)) {
             return Some("dtnext-contract");
         }
         Path::new(file).ancestors().skip(1).find_map(|dir| {

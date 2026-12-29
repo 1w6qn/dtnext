@@ -12,7 +12,7 @@ use il2cpp_bridge::DEFAULT_PIPE;
 #[command(
     name = "il2cpp-bridge",
     version,
-    about = "IL2CPP 运行时桥客户端：读写游戏字段、调用托管方法（需要先加载桥库）"
+    about = "DoctorateNext · Relay IL2CPP 运行时桥客户端，可读写游戏字段、调用托管方法（需要先加载桥库）"
 )]
 struct Cli {
     /// Windows 命名管道名或回环 TCP 端点，例如 tcp://127.0.0.1:18791（Android 经 adb forward；令牌从 DTNEXT_BRIDGE_TOKEN 读取）。

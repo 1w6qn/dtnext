@@ -29,9 +29,9 @@ fn copy_entry(zip: &mut ZipArchive<File>, stage: &Path, path: &str) -> Result<()
 
 fn runtime(stage: &Path, commit: &str) -> Result<()> {
     // 固定到同一提交，避免把开发机的本地配置、存档或缓存打进包里。
-    for file in desktop_static_files() {
-        let bytes = git(&["cat-file", "blob", &format!("{commit}:{file}")])?;
-        ensure!(!bytes.is_empty(), "缺少桌面运行文件 {file}");
+    for (source, file) in desktop_static_files() {
+        let bytes = git(&["cat-file", "blob", &format!("{commit}:{source}")])?;
+        ensure!(!bytes.is_empty(), "缺少桌面运行文件 {source}");
         let dest = stage.join(file);
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::write(dest, bytes)?;

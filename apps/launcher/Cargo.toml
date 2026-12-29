@@ -1,0 +1,60 @@
+[package]
+name = "dtnext-gpui"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+# Keep GPUI's Windows MSVC toolchain and dependency graph separate from the server build.
+[workspace]
+
+[dependencies]
+dtnext-data = { path = "../../foundation/data" }
+dtnext-ops = { path = "../../engine/ops" }
+zeroize = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+dtnext-log = { path = "../../foundation/log", default-features = false }
+dtnext-json = { path = "../../foundation/json" }
+dtnext-client-bridge = { path = "../../foundation/client-bridge" }
+gpui = { version = "=0.2.2", default-features = false }
+gpui-component = { version = "=0.5.1", default-features = false }
+anyhow = "1"
+percent-encoding = "2"
+chrono = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+base64 = "0.22"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
+sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
+tempfile = "3"
+toml = "0.8"
+uuid = { version = "1", features = ["v4"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock",
+    "Win32_Security", "Win32_Security_Credentials", "Win32_Security_WinTrust", "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip",
+    "Win32_System_Registry", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader",
+] }
+
+[build-dependencies]
+embed-resource = "3"
+
+[patch.crates-io]
+# Fix the proc_macro visibility mismatch in the GPUI-only dependency graph.
+proc-macro-error2 = { path = "vendor/proc-macro-error2" }
+
+[profile.dev]
+debug = 0
+
+# GPUI rasterizes SVGs on the UI thread the first time a size is displayed.
+[profile.dev.package.tiny-skia]
+opt-level = 2
+
+[profile.dev.package.resvg]
+opt-level = 2

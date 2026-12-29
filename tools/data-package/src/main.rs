@@ -57,7 +57,7 @@ use clap::{Parser, Subcommand};
 #[derive(Debug, Parser)]
 #[command(
     name = "data-package",
-    about = "DoctorateNext 数据包工具",
+    about = "DoctorateNext · Forge 数据包工具",
     after_help = "资源历史脚本（在仓库根目录独立运行）\n  \
                   python tools/data-package/history/resource_history.py --help\n  \
                   python tools/data-package/history/register_cdn_snapshot.py --help"

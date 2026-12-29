@@ -15,10 +15,8 @@ pub const RELEASE_CHECKSUMS: &str = "SHA256SUMS.txt";
 pub const DESKTOP_INVENTORY_FIELD: &str = "runtimeInventory";
 pub const DESKTOP_INVENTORY_VERSION: u64 = 2;
 
-const DESKTOP_VENDOR_LICENSES: &[&str] = &[
-    "tools/gpui/vendor/proc-macro-error2/LICENSE-APACHE",
-    "tools/gpui/vendor/proc-macro-error2/LICENSE-MIT",
-];
+// 清单 v2 的安装路径由已发布的更新器校验，与源码目录独立。
+pub const DESKTOP_VENDOR_DIR: &str = "tools/gpui/vendor/proc-macro-error2";
 
 pub fn release_static_files(include_gameplay: bool) -> impl Iterator<Item = &'static str> {
     PROJECT_LICENSE_FILES
@@ -27,8 +25,16 @@ pub fn release_static_files(include_gameplay: bool) -> impl Iterator<Item = &'st
         .copied()
 }
 
-pub fn desktop_static_files() -> impl Iterator<Item = &'static str> {
-    release_static_files(true).chain(DESKTOP_VENDOR_LICENSES.iter().copied())
+pub fn desktop_static_files() -> impl Iterator<Item = (String, String)> {
+    let licenses = ["LICENSE-APACHE", "LICENSE-MIT"].map(|name| {
+        (
+            format!("apps/launcher/vendor/proc-macro-error2/{name}"),
+            format!("{DESKTOP_VENDOR_DIR}/{name}"),
+        )
+    });
+    release_static_files(true)
+        .map(|file| (file.to_owned(), file.to_owned()))
+        .chain(licenses)
 }
 
 #[derive(Clone, Copy)]
@@ -68,8 +74,8 @@ impl DesktopBundle {
 
     pub fn files(self) -> impl Iterator<Item = String> {
         desktop_static_files()
-            .chain([RELEASE_MANIFEST, RELEASE_CHECKSUMS])
-            .map(str::to_owned)
+            .map(|(_, dest)| dest)
+            .chain([RELEASE_MANIFEST.to_owned(), RELEASE_CHECKSUMS.to_owned()])
             .chain(
                 self.entries()
                     .flat_map(|(_, file)| [file.to_owned(), sidecar_name(file)]),

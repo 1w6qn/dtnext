@@ -185,9 +185,9 @@ impl<'a> Plan<'a> {
             }
         } else {
             let manifest = match self.group {
-                Some("side_story") => "contracts/endpoints/activity-side-stories.json",
-                Some(_) => "contracts/endpoints/activity.json",
-                None => "contracts/endpoints/ 对应领域清单",
+                Some("side_story") => "protocol/endpoints/activity-side-stories.json",
+                Some(_) => "protocol/endpoints/activity.json",
+                None => "protocol/endpoints/ 对应领域清单",
             };
             registration.push_str(&format!("\n// 按服务码、客户端类型和抓包核对 contract.json，合入 {manifest}。\n// 完成业务规则后再将 activation.json 合并至同一条契约。\n"));
         }

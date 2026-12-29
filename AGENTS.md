@@ -33,4 +33,4 @@ Rust 明日方舟私服服务端，默认中文。文档仅留根目录 `AGENTS.
 - 默认只审阅本轮差异。用户要求或解决问题必需时才追加最小范围检查，结论明确即停，不主动审计、联调或全量回归。
 - 不新增自动化测试，避免全仓格式化。只改注释、格式或本文件不构建。确需编译可先用 `cargo xtask check --plan` 预览，共享接口变更时用 `--dependents` 包含直接依赖方，仅对受影响的包或文件检查或构建一次。
 - Windows 主工作区优先用 `tmp/rust` 下的 GNU 工具链，GPUI 用 MSVC。根目录用 `cargo xtask help` 查看入口，按需用子命令 `build --server-only`、`run <工具> --help` 或 `release --help`。
-- 改端点同步更新 `contracts/` 清单与处理分支，运行 `cargo xtask contract` 生成 `crates/dtnext-contract/src/generated.rs`。改客户端类型映射用 `cargo xtask contract type-map --reference <目录>` 或设置 `ARKNIGHTS_REF`，核对 `contracts/type-overrides.json`。
+- 改端点同步更新 `protocol/` 清单与处理分支，运行 `cargo xtask contract` 生成 `protocol/contract/src/generated.rs`。改客户端类型映射用 `cargo xtask contract type-map --reference <目录>` 或设置 `ARKNIGHTS_REF`，核对 `protocol/type-overrides.json`。

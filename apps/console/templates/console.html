@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>DoctorateNext · Terminal 管理控制台</title>
+  <link rel="stylesheet" href="/console/static/console.css">
+  <script type="module" src="/console/static/console.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-brand" viewBox="0 0 24 24"><path d="M3 15V6l5-3h8l5 5v8l-5 5h-8m-5-2 6-6 4 4 7-7"/></symbol>
+    <symbol id="icon-overview" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/></symbol>
+    <symbol id="icon-players" viewBox="0 0 24 24"><circle cx="9" cy="7" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M16 4a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5v2"/></symbol>
+    <symbol id="icon-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+    <symbol id="icon-stack" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5zm-9 9 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="icon-store" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></symbol>
+    <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11zm-3-10 2 2 4-4"/></symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></symbol>
+    <symbol id="icon-theme" viewBox="0 0 24 24"><path d="M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3Z"/></symbol>
+    <symbol id="icon-logout" viewBox="0 0 24 24"><path d="M10 4H5v16h5m-1-8h12m-4-4 4 4-4 4"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></symbol>
+    <symbol id="icon-upload" viewBox="0 0 24 24"><path d="M12 16V3m-4 4 4-4 4 4M4 15v5h16v-5"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v13m-4-4 4 4 4-4M4 16v5h16v-5"/></symbol>
+    <symbol id="icon-clear" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 4v5m4-5v5"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="icon-catalog" viewBox="0 0 24 24"><path d="M3 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-3H3zm18 0h-6a3 3 0 0 0-3 3v14a4 4 0 0 1 4-3h5z"/></symbol>
+  </svg>
+
+  <main class="login" id="loginPanel" hidden>
+    <div class="login-brand">
+      <div class="brand">
+        <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#icon-brand"/></svg></span>
+        <div><strong>DoctorateNext</strong><span>管理控制台</span></div>
+      </div>
+    </div>
+    <div class="login-body">
+      <div class="login-content">
+        <span class="metric-icon blue"><svg class="icon" aria-hidden="true"><use href="#icon-shield"/></svg></span>
+        <h1>登录控制台</h1>
+        <p class="muted">使用服务端生成的管理 token 登录。</p>
+        <form id="loginForm" autocomplete="off">
+          <label for="tokenInput">管理 token</label>
+          <input type="password" id="tokenInput" placeholder="输入或粘贴 token" spellcheck="false" autocomplete="off" aria-describedby="tokenHint" required>
+          <p class="field-hint" id="tokenHint">默认位置 <code>run/admin-token</code></p>
+          <p class="feedback error" id="loginError" role="alert" hidden></p>
+          <button class="primary login-submit" type="submit" id="loginBtn">登录</button>
+        </form>
+      </div>
+    </div>
+  </main>
+
+  <div class="app" id="app" hidden>
+    <a class="skip-link" href="#mainContent">跳到主要内容</a>
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#icon-brand"/></svg></span>
+        <div class="sidebar-brand-text"><strong>DoctorateNext</strong><span>管理控制台</span></div>
+      </div>
+      <nav class="navigation" aria-label="管理功能">
+        <a href="#overview" data-page="overview" title="运行概览" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#icon-overview"/></svg><span>运行概览</span></a>
+        <a href="#players" data-page="players" title="玩家管理"><svg class="icon" aria-hidden="true"><use href="#icon-players"/></svg><span>玩家管理</span></a>
+        <a href="#catalog" data-page="catalog" title="游戏内容"><svg class="icon" aria-hidden="true"><use href="#icon-catalog"/></svg><span>游戏内容</span></a>
+        <a href="#system" data-page="system" title="服务诊断"><svg class="icon" aria-hidden="true"><use href="#icon-shield"/></svg><span>服务诊断</span></a>
+        <a href="#capture" data-page="capture" title="请求抓包"><svg class="icon" aria-hidden="true"><use href="#icon-activity"/></svg><span>请求抓包</span></a>
+      </nav>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="location">
+          <span class="brand-mark mobile-mark"><svg class="icon" aria-hidden="true"><use href="#icon-brand"/></svg></span>
+          <span class="location-root">管理控制台</span><span class="location-divider" aria-hidden="true">/</span><span id="currentPage">运行概览</span>
+        </div>
+        <div class="topbar-actions">
+          <span class="health" role="status"><span class="dot" id="healthDot"></span><span id="healthText">连接中</span></span>
+          <button type="button" class="icon-button" id="themeBtn" title="切换深色模式" aria-label="深色模式" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-theme"/></svg></button>
+          <button type="button" class="icon-button" id="logoutBtn" title="退出登录" aria-label="退出登录"><svg class="icon" aria-hidden="true"><use href="#icon-logout"/></svg></button>
+        </div>
+      </header>
+
+      <main class="content" id="mainContent" tabindex="-1">
+        <section class="page" id="overview" aria-labelledby="overviewTitle">
+          <div class="page-head">
+            <div><h1 id="overviewTitle" tabindex="-1">运行概览</h1><p class="muted" id="overviewUpdated">每 10 秒自动刷新</p></div>
+            <button type="button" id="refreshBtn"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>刷新</button>
+          </div>
+
+          <div class="metrics">
+            <div class="metric">
+              <span class="metric-icon blue"><svg class="icon" aria-hidden="true"><use href="#icon-players"/></svg></span>
+              <span class="metric-label">玩家总数</span>
+              <strong id="cardPlayers">—</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-icon violet"><svg class="icon" aria-hidden="true"><use href="#icon-stack"/></svg></span>
+              <span class="metric-label">分片数量</span>
+              <strong id="cardShards">—</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-icon mint"><svg class="icon" aria-hidden="true"><use href="#icon-store"/></svg></span>
+              <span class="metric-label">存储状态</span>
+              <strong id="cardStore">—</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-icon amber"><svg class="icon" aria-hidden="true"><use href="#icon-shield"/></svg></span>
+              <span class="metric-label">管理会话</span>
+              <strong id="cardSessions">—</strong>
+            </div>
+          </div>
+
+          <div class="overview-grid">
+            <section class="panel">
+              <div class="panel-head"><h2 id="shardsTitle">分片状态</h2><span class="muted" id="shardCount"></span></div>
+              <div class="table-scroll">
+                <table aria-labelledby="shardsTitle">
+                  <thead><tr><th scope="col">分片</th><th scope="col" class="number">玩家数</th><th scope="col">状态库</th><th scope="col" class="number">WAL 大小</th></tr></thead>
+                  <tbody id="shardRows"><tr><td colspan="4" class="empty-cell">正在读取分片…</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="panel runtime">
+              <div class="panel-head"><h2>服务信息</h2></div>
+              <div class="runtime-summary">
+                <svg class="icon" aria-hidden="true"><use href="#icon-clock"/></svg>
+                <span>持续运行</span>
+                <strong id="uptime">—</strong>
+              </div>
+              <dl class="runtime-meta">
+                <div><dt>服务版本</dt><dd id="cardVersion" class="mono">—</dd></div>
+                <div><dt>管理模式</dt><dd id="readonlyText">—</dd></div>
+                <div><dt>内容包 SHA-256</dt><dd id="resourceContent" class="mono">—</dd></div>
+                <div><dt>内容包所属发布</dt><dd id="resourceRelease" class="mono">—</dd></div>
+                <div><dt>战斗规则 SHA-256</dt><dd id="resourceBattlePolicy" class="mono">—</dd></div>
+                <div><dt>新人资源关</dt><dd id="resourceNewcomerRules" class="mono">—</dd></div>
+                <div><dt>连战范围</dt><dd id="resourceContinuousRules" class="mono">—</dd></div>
+                <div><dt>信用结转</dt><dd id="resourceCreditLimit" class="mono">—</dd></div>
+                <div><dt>理智恢复（未记录周期时）</dt><dd id="resourceApRegeneration" class="mono" title="不推断任何玩家已记账周期">—</dd></div>
+              </dl>
+            </section>
+          </div>
+        </section>
+
+        <section class="page" id="players" aria-labelledby="playersTitle" hidden>
+          <div class="page-head">
+            <div><h1 id="playersTitle" tabindex="-1">玩家管理</h1><p class="muted">查询玩家状态、操作时间轴和存档分区</p></div>
+            <button type="button" id="saveImportToggle" aria-controls="saveImportPanel" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#icon-upload"/></svg>导入官服存档</button>
+          </div>
+
+          <section class="panel import-panel" id="saveImportPanel" aria-labelledby="saveImportTitle" hidden>
+            <h2 id="saveImportTitle">导入官服存档</h2>
+            <p class="muted" id="saveImportReadonly" hidden>当前为只读模式。导入需要在服务端配置中设置 <code>[manage] readonly = false</code>。</p>
+            <form class="import-form" id="saveImportForm" autocomplete="off" hidden>
+              <label>目标 UID<input id="saveImportUid" maxlength="64" spellcheck="false" required></label>
+              <label>存档 JSON<input id="saveImportFile" type="file" accept=".json,application/json" required></label>
+              <button class="primary" type="submit" id="saveImportBtn">预览导入</button>
+            </form>
+            <p id="saveImportStatus" class="feedback" role="status" hidden></p>
+          </section>
+
+          <div class="detail-layout player-layout">
+            <section class="panel list-panel">
+              <div class="panel-head"><h2 id="playerListTitle">玩家列表</h2><span class="muted" id="playerCount" role="status"></span></div>
+              <form class="toolbar" id="searchForm" autocomplete="off">
+                <label class="search-field"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input type="search" id="qInput" aria-label="玩家 UID" placeholder="输入完整 UID 或前缀" spellcheck="false"></label>
+                <button class="primary" type="submit" id="searchBtn">搜索</button>
+              </form>
+              <div class="table-scroll">
+                <table aria-labelledby="playerListTitle">
+                  <thead><tr><th scope="col">玩家 UID</th><th scope="col" class="number">分片</th></tr></thead>
+                  <tbody id="playerRows"><tr><td colspan="2" class="empty-cell">输入 UID 以查找玩家</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+
+            <aside class="panel detail" id="detailPanel" aria-labelledby="playerDetailTitle" hidden>
+              <div class="panel-head">
+                <h2 id="playerDetailTitle" tabindex="-1">玩家详情</h2>
+                <div class="actions">
+                  <button type="button" id="timelineJump" aria-controls="playerTimeline"><svg class="icon" aria-hidden="true"><use href="#icon-clock"/></svg>操作时间轴</button>
+                  <button class="detail-close icon-button" type="button" id="closePlayerBtn" aria-label="关闭玩家详情，返回列表" title="关闭玩家详情，返回列表"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg><span>返回列表</span></button>
+                </div>
+              </div>
+              <div class="detail-body">
+                <dl class="detail-meta">
+                  <dt>UID</dt><dd class="mono" id="detailUid">—</dd>
+                  <dt>分片</dt><dd id="detailShard">—</dd>
+                  <dt>状态版本</dt><dd id="detailVersion">—</dd>
+                </dl>
+                <div id="luaGrantPanel" hidden>
+                  <button type="button" id="luaGrantBtn">发放 Lua 控制台授权码</button>
+                  <p class="muted" id="luaGrantStatus" role="status"></p>
+                  <input id="luaGrantCode" type="text" readonly autocomplete="off" aria-label="Lua 控制台一次性授权码" hidden>
+                </div>
+                <form id="buildingFastForward" class="player-action actions" hidden>
+                  <label for="buildingDelta">基建快进（秒）</label>
+                  <input id="buildingDelta" type="number" min="1" max="86400" step="1" value="3600" required>
+                  <button type="submit" id="buildingFastForwardButton">预览快进</button>
+                  <p class="muted" id="buildingFastForwardStatus" role="status"></p>
+                </form>
+                <h3>存档分区</h3>
+                <ul class="partitions" id="partitionList"></ul>
+                <h3 id="partitionTitle">分区内容 <span class="muted" id="partitionMeta"></span> <button type="button" id="partitionHistory" class="row-link" hidden>追溯整个分区</button></h3>
+                <div class="jsonview" id="partitionView" role="region" tabindex="0" aria-labelledby="partitionTitle">选择分区以查看内容</div>
+              </div>
+            </aside>
+          </div>
+          <section class="panel" id="playerTimeline" aria-labelledby="timelineTitle" hidden>
+            <div class="panel-head">
+              <div>
+                <h2 id="timelineTitle" tabindex="-1">操作时间轴 <span class="mono muted" id="timelineUid"></span></h2>
+                <p class="panel-note muted">只读 · 点击字段或物品可追溯来源。仅显示已提交的变更，替换整份存档后重新记录。</p>
+              </div>
+              <button type="button" id="timelineRefresh"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>刷新</button>
+            </div>
+            <form class="toolbar timeline-filter" id="timelineFilter" autocomplete="off">
+              <label>来源
+                <select id="timelineSource" name="source">
+                  <option value="">全部来源</option>
+                </select>
+              </label>
+              <label>物品 ID 或资源<input type="search" name="itemId" placeholder="30012、gold、ap" spellcheck="false"></label>
+              <label>分区或字段路径<input type="search" name="path" placeholder="/status/gold" spellcheck="false" list="timelinePaths"></label>
+              <label>操作或指令<input type="search" name="operation" placeholder="操作号、名称或请求路径" spellcheck="false" list="timelineOperations"></label>
+              <datalist id="timelineOperations"></datalist>
+              <datalist id="timelinePaths"></datalist>
+              <div class="actions">
+                <button class="primary" type="submit">筛选</button>
+                <button type="button" id="timelineClear">清除筛选</button>
+              </div>
+            </form>
+            <p class="muted module-hint" id="timelineStatus" role="status"></p>
+            <p class="feedback amber module-hint" id="timelineWarning" hidden>部分记录缺少字段变化或奖励明细，追溯结果可能不完整。</p>
+            <div id="timelineBody" hidden>
+              <div class="timeline-track">
+                <button type="button" id="timelinePrev">上一条</button>
+                <input type="range" id="timelineRange" aria-label="按提交顺序选择操作" min="0" step="1" aria-controls="timelineDetail">
+                <button type="button" id="timelineNext">下一条</button>
+              </div>
+              <div class="timeline-layout">
+                <div id="timelineList" role="group" aria-label="操作记录，按上下方向键切换"></div>
+                <div id="timelineDetail">
+                  <h3 id="timelineCurrent"></h3>
+                  <p id="timelineMeta" class="muted"></p>
+                  <div class="catalog-categories" id="timelineModes" role="group" aria-label="查看方式">
+                    <button type="button" data-mode="event" aria-pressed="true">操作详情</button>
+                    <button type="button" data-mode="compare" aria-pressed="false">区间比较</button>
+                    <button type="button" data-mode="partition" aria-pressed="false">当时状态</button>
+                  </div>
+                  <form id="timelineInspect" autocomplete="off" hidden>
+                    <div class="actions" id="timelineCompare">
+                      <label for="timelineFrom">起始序号</label>
+                      <input type="text" id="timelineFrom" inputmode="numeric" pattern="[0-9]+" maxlength="20" list="timelineStarts" required>
+                      <datalist id="timelineStarts"></datalist>
+                      <span id="timelineTo"></span>
+                    </div>
+                    <div class="actions">
+                      <label for="timelinePath">字段路径</label>
+                      <input type="search" id="timelinePath" class="mono" list="timelinePaths" spellcheck="false" aria-describedby="timelinePathHint">
+                      <button id="timelineRead" type="submit">查看</button>
+                    </div>
+                    <p id="timelinePathHint" class="field-hint">以 / 开头，字段名中的 ~ 写作 ~0，/ 写作 ~1。</p>
+                  </form>
+                  <p id="timelineMessage" class="muted" role="status"></p>
+                  <div id="timelineResult"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel" id="playerBackups" aria-labelledby="backupTitle" hidden>
+            <div class="panel-head"><h2 id="backupTitle">存档备份</h2><button type="button" id="backupRefresh">刷新</button></div>
+            <p class="muted module-hint">仅备份玩家存档，不包含邮箱、社交和支付记录。恢复前请让玩家退出客户端。</p>
+            <form class="module-switch actions" id="backupForm" hidden>
+              <label for="backupLabel">备份备注</label>
+              <input id="backupLabel" type="text" maxlength="60" placeholder="可选">
+              <button class="primary" type="submit" id="backupCreate">创建备份</button>
+            </form>
+            <p id="backupStatus" class="muted module-hint" role="status"></p>
+            <div class="table-scroll" role="region" aria-labelledby="backupTitle" tabindex="0">
+              <table class="backup-table" aria-label="玩家备份"><thead><tr><th scope="col">备注</th><th scope="col">创建时间</th><th scope="col">大小</th><th scope="col">内容包</th><th scope="col">操作</th></tr></thead><tbody id="backupRows"></tbody></table>
+            </div>
+          </section>
+
+            <section class="panel" id="operatorMail" aria-labelledby="operatorMailTitle" hidden>
+              <div class="panel-head"><h2 id="operatorMailTitle">玩家邮件</h2><button type="button" id="mailRefresh">刷新</button></div>
+              <p id="mailStatus" class="muted module-hint" role="status"></p>
+              <div id="mailRows" class="mail-rows"></div>
+              <div class="module-switch actions">
+                <button type="button" id="mailPrev" disabled>上一页</button>
+                <button type="button" id="mailNext" disabled>下一页</button>
+              </div>
+              <details id="mailCompose" class="mail-compose" hidden>
+                <summary id="mailComposeTitle">撰写定向邮件／补发道具</summary>
+                <form id="mailForm">
+                  <label for="mailSender">发件人原生 ID</label><input id="mailSender" placeholder="留空使用罗德岛">
+                  <label id="mailStampField" hidden>原生盖戳<select id="mailStamp"></select></label>
+                  <label for="mailSubject">标题</label><input id="mailSubject" required maxlength="80">
+                  <label for="mailContent">正文</label><textarea id="mailContent" rows="4" maxlength="2000"></textarea>
+                  <label for="mailDays">有效天数</label><input type="number" id="mailDays" min="1" max="90" value="30" required>
+                  <label for="mailItems">附件（可选）</label>
+                  <textarea id="mailItems" rows="3" placeholder="每行填写物品 ID、数量和可选的独立过期时间，例如 4001 1000"></textarea>
+                  <p class="muted">最多 10 项，过期时间可填 Unix 秒或带时区的 RFC 3339 时间。任一附件过期后，整封邮件的附件都无法领取。</p>
+                  <div class="actions">
+                    <button class="primary" type="submit" id="mailPreview">预览邮件</button>
+                    <button type="button" id="mailEditCancel" hidden>取消编辑</button>
+                  </div>
+                </form>
+                <div id="mailRetry" hidden>
+                  <p class="muted">上次操作未收到回执，重试会沿用同一编号，不会重复发放。</p>
+                  <button type="button" id="mailRetryBtn">重试上次操作</button>
+                </div>
+              </details>
+            </section>
+        </section>
+
+        <section class="page" id="capture" aria-labelledby="captureTitle" hidden>
+          <div class="page-head">
+            <div><h1 id="captureTitle" tabindex="-1">请求抓包</h1><p class="muted">本服 HTTP 与官方客户端上报</p></div>
+            <div class="actions">
+              <button type="button" id="captureExportBtn"><svg class="icon" aria-hidden="true"><use href="#icon-download"/></svg>导出</button>
+              <button type="button" class="danger-outline" id="captureClearBtn"><svg class="icon" aria-hidden="true"><use href="#icon-clear"/></svg>清空</button>
+            </div>
+          </div>
+
+          <div class="detail-layout capture-layout">
+            <section class="panel list-panel">
+              <div class="panel-head">
+                <div><h2 id="captureListTitle">请求记录</h2><p class="muted panel-note" id="captureMeta">环形缓冲区</p></div>
+                <div class="actions"><button type="button" id="capturePauseBtn">暂停</button><button type="button" class="icon-button" id="captureRefreshBtn" aria-label="刷新抓包" title="刷新抓包"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg></button></div>
+              </div>
+              <form class="toolbar capture-filters" id="captureFilters">
+                <label class="search-field"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input type="search" id="captureText" aria-label="过滤路径、UID 或查询串" placeholder="路径 / UID / 查询串" spellcheck="false"></label>
+                <select id="captureSource" aria-label="来源">
+                  <option value="">全部来源</option><option value="server">本服游戏端口</option><option value="official-pc">官方客户端</option>
+                </select>
+                <select id="captureStatus" aria-label="HTTP 状态">
+                  <option value="">全部状态</option><option value="2xx">2xx</option><option value="4xx">4xx</option><option value="5xx">5xx</option>
+                </select>
+                <button type="submit">筛选</button>
+              </form>
+              <div class="table-scroll" role="region" aria-labelledby="captureListTitle" tabindex="0">
+                <table class="capture-table" aria-labelledby="captureListTitle">
+                  <thead><tr><th scope="col">序号</th><th scope="col" class="wide-col">来源</th><th scope="col" class="wide-col">时间</th><th scope="col">方法</th><th scope="col">路径</th><th scope="col">状态</th><th scope="col" class="wide-col number">耗时</th><th scope="col" class="wide-col number">请求 / 响应</th></tr></thead>
+                  <tbody id="captureRows"><tr><td colspan="8" class="empty-cell">正在读取抓包记录…</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+
+            <aside class="panel detail" id="captureDetail" aria-labelledby="captureDetailTitle" hidden>
+              <div class="panel-head"><h2 id="captureDetailTitle" tabindex="-1">请求详情 <span class="muted mono" id="captureSeq"></span></h2><button class="detail-close icon-button" type="button" id="closeCaptureBtn" aria-label="关闭请求详情，返回列表" title="关闭请求详情，返回列表"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg><span>返回列表</span></button></div>
+              <div class="detail-body">
+                <dl class="detail-meta">
+                  <dt>来源</dt><dd id="captureOrigin">—</dd>
+                  <dt>时间</dt><dd id="captureTime">—</dd>
+                  <dt>方法</dt><dd class="mono" id="captureMethod">—</dd>
+                  <dt>路径</dt><dd class="mono" id="capturePath">—</dd>
+                  <dt>状态</dt><dd id="captureStatusText">—</dd>
+                  <dt>耗时</dt><dd id="captureDuration">—</dd>
+                  <dt>UID</dt><dd class="mono" id="captureUid">—</dd>
+                  <dt>UA</dt><dd id="captureUa">—</dd>
+                  <dt>说明</dt><dd id="captureNote">—</dd>
+                </dl>
+                <h3 id="requestBodyTitle">请求体 <span class="muted" id="captureReqMeta"></span></h3>
+                <pre class="jsonview" id="captureReqBody" tabindex="0" aria-labelledby="requestBodyTitle">（无）</pre>
+                <h3 id="responseBodyTitle">响应体 <span class="muted" id="captureRespMeta"></span></h3>
+                <pre class="jsonview" id="captureRespBody" tabindex="0" aria-labelledby="responseBodyTitle">（无）</pre>
+              </div>
+            </aside>
+          </div>
+        </section>
+        <section id="catalog" class="page" aria-labelledby="catalogTitle" hidden>
+          <div class="page-head">
+            <div><h1 id="catalogTitle" tabindex="-1">游戏内容</h1><p class="muted">当前服务使用的内容包</p></div>
+          </div>
+          <div class="panel">
+            <div class="catalog-categories" role="group" aria-label="内容分类">
+              <button type="button" data-catalog="activities" aria-pressed="true">活动</button>
+              <button type="button" data-catalog="pools" aria-pressed="false">寻访</button>
+              <button type="button" data-catalog="items" aria-pressed="false">物品</button>
+            </div>
+            <form id="catalogSearch" class="toolbar" role="search">
+              <label class="search-field"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input id="catalogQuery" type="search" maxlength="100" aria-label="搜索内容目录" placeholder="名称、ID 或类型"></label>
+              <button class="primary" type="submit">查询</button>
+            </form>
+            <p id="catalogMeta" class="muted module-hint" role="status"></p>
+            <div class="table-scroll" role="region" aria-label="内容目录" tabindex="0">
+              <table class="catalog-table" aria-label="内容目录">
+                <thead><tr id="catalogColumns"></tr></thead>
+                <tbody id="catalogRows"></tbody>
+              </table>
+            </div>
+            <div class="catalog-footer actions">
+              <button type="button" id="catalogPrev" disabled>上一页</button><button type="button" id="catalogNext" disabled>下一页</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="system" class="page" aria-labelledby="systemTitle" hidden>
+          <div class="page-head">
+            <div><h1 id="systemTitle" tabindex="-1">服务诊断</h1><p id="systemStatus" class="muted" role="status"></p></div>
+            <button type="button" id="systemRefresh"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>刷新</button>
+          </div>
+          <div class="system-grid">
+            <section class="panel">
+              <div class="panel-head"><h2>管理配置</h2></div>
+              <dl id="systemConfig" class="module-fields"></dl>
+            </section>
+            <section class="panel">
+              <div class="panel-head"><h2>分片指标</h2></div>
+              <dl id="systemMetrics" class="module-fields"></dl>
+            </section>
+          </div>
+          <section class="panel" aria-labelledby="bridgeTitle">
+            <div class="panel-head">
+              <div>
+                <h2 id="bridgeTitle">客户端桥 · 离线快照</h2>
+                <p class="muted panel-note">可选桥 CLI 的 info、plugins 和桌面 client-inspect JSON。一起选择 Windows 和 Android 的 info 可对照平台能力。</p>
+                <p class="muted panel-note">文件仅在浏览器读取，不上传、不保存。刷新服务指标不会更新快照。</p>
+                <p class="panel-note" role="status" id="bridgeStatus"></p>
+              </div>
+              <div class="actions">
+                <input type="file" id="bridgeFiles" accept=".json,application/json" multiple hidden>
+                <button type="button" id="bridgeChoose">选择快照</button>
+                <button type="button" id="bridgeClear" hidden>清除</button>
+              </div>
+            </div>
+            <ul id="bridgeHints" aria-label="快照对照提示" hidden></ul>
+            <div id="bridgeSnapshots" class="system-grid"></div>
+          </section>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <dialog class="confirm" id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmMessage"></p>
+    <form method="dialog" class="actions">
+      <button value="cancel" autofocus>取消</button>
+      <button class="primary" id="confirmBtn" value="confirm">确认</button>
+    </form>
+  </dialog>
+  <div class="toast" id="toast" role="status"></div>
+</body>
+</html>
