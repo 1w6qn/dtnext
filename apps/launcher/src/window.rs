@@ -1,5 +1,6 @@
 mod appearance;
 mod art;
+mod checkin;
 mod client;
 mod console;
 mod controls;
@@ -79,6 +80,7 @@ enum Page {
     Server,
     Logs,
     OfficialObservation,
+    Checkin,
     Settings,
 }
 
@@ -90,6 +92,7 @@ impl Page {
         (Self::Client, "monitor"),
         (Self::Server, "server"),
         (Self::OfficialObservation, "requests"),
+        (Self::Checkin, "pulse"),
         (Self::Logs, "terminal"),
         (Self::Settings, "settings"),
     ];
@@ -103,6 +106,7 @@ impl Page {
             Self::Server => tr("服务端"),
             Self::Logs => tr("运行日志"),
             Self::OfficialObservation => tr("官服抓包"),
+            Self::Checkin => tr("账号自动化"),
             Self::Settings => tr("设置"),
         }
     }
@@ -115,6 +119,7 @@ struct Preferences {
     start: Page,
     minimize: bool,
     custom: CustomColors,
+    checkin_dir: Option<String>,
 }
 
 struct LocaleChanged;
@@ -142,6 +147,7 @@ struct Desktop {
     backups: BackupView,
     logs: logs::Logs,
     observation: official::observation::Observation,
+    checkin: checkin::Automation,
     official: bool,
     history: bool,
     dialog: DialogSlot,
@@ -175,6 +181,7 @@ impl Desktop {
             backups: BackupView::Slots,
             logs: logs::Logs::new(window, cx),
             observation: Default::default(),
+            checkin: checkin::Automation::new(window, cx),
             official: false,
             history: false,
             dialog: DialogSlot::default(),
@@ -184,6 +191,9 @@ impl Desktop {
         desktop.refresh(window, cx);
         if desktop.page == Page::OfficialObservation {
             desktop.observation_check(cx);
+        }
+        if desktop.page == Page::Checkin {
+            desktop.checkin_refresh(cx);
         }
         cx.spawn_in(window, async move |this, cx| {
             let mut ticks = 0;
@@ -199,10 +209,14 @@ impl Desktop {
                         if ticks >= 8
                             && window.is_window_active()
                             && !app.jobs.busy()
-                            && matches!(app.page, Page::Home | Page::Server)
+                            && matches!(app.page, Page::Home | Page::Server | Page::Checkin)
                         {
                             ticks = 0;
-                            app.refresh_service(cx);
+                            if app.page == Page::Checkin {
+                                app.checkin_tick(cx);
+                            } else {
+                                app.refresh_service(cx);
+                            }
                         }
                     })
                     .is_err()
@@ -227,10 +241,13 @@ impl Desktop {
         if page == Page::OfficialObservation {
             self.observation_check(cx);
         }
+        if page == Page::Checkin {
+            self.checkin_refresh(cx);
+        }
         cx.notify();
     }
 
-    fn sidebar(&self, narrow: bool, cx: &Context<Self>) -> Div {
+    fn sidebar(&self, narrow: bool, cx: &Context<Self>) -> Stateful<Div> {
         let p = self.theme.palette();
         let mut bar = col()
             .w(px(if narrow { 62. } else { 192. }))
@@ -265,7 +282,7 @@ impl Desktop {
                 link.tooltip(move |w, c| gpui_component::tooltip::Tooltip::new(title).build(w, c))
             }));
         }
-        bar
+        bar.id("sidebar").overflow_y_scroll()
     }
 }
 
@@ -283,6 +300,7 @@ impl Render for Desktop {
             Page::Server => self.server_page(compact, cx),
             Page::Logs => self.logs_page(window, cx),
             Page::OfficialObservation => self.observation_page(compact, cx),
+            Page::Checkin => self.checkin_page(compact, cx),
             Page::Settings => self.settings(compact, cx),
         };
         let gutter = if compact {

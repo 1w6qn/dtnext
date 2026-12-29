@@ -43,6 +43,67 @@ pub(crate) fn tr(zh: &str) -> &str {
         "服务端" => "Server",
         "运行日志" => "Logs",
         "官服抓包" => "Live capture",
+        "账号自动化" => "Automation",
+        "启动账号自动化" => "Start automation",
+        "停止账号自动化" => "Stop automation",
+        "将运行此目录里的 checkin。原有计划会立即检查，可能补跑错过的任务。关闭启动器后仍会定时运行。" => {
+            "This starts checkin from the selected folder. It checks schedules immediately and may catch up on missed runs. The scheduler stays active after you close the launcher."
+        }
+        "将同时关闭实时会话、中断正在执行的任务并暂停定时计划。再次启动后恢复调度。" => {
+            "This closes live sessions, interrupts active runs and pauses schedules until the next start."
+        }
+        "checkin 用户名" => "checkin username",
+        "checkin 管理员或成员口令" => "checkin password",
+        "选择 checkin 根目录" => "Select the checkin project folder",
+        "请输入 checkin 口令" => "Enter your checkin password",
+        "正在登录 checkin…" => "Signing in to checkin…",
+        "正在退出 checkin…" => "Signing out of checkin…",
+        "正在启动 checkin…" => "Starting checkin…",
+        "正在停止 checkin…" => "Stopping checkin…",
+        "请至少选择一个账号和一项任务。" => "Select at least one account and one task.",
+        "正在提交运行请求…" => "Submitting run…",
+        "已开始运行，可在运行记录中查看进度。" => "Started. Open run history to follow progress.",
+        "演练仍会登录外部账号并同步档案，可能影响其他设备的登录状态。" => {
+            "A dry run signs in to the selected accounts and syncs profiles. This may affect sessions on other devices."
+        }
+        "将真实登录并按账号配置执行所选任务，可能消耗游戏资源或导致账号受限。请确认已获得账号授权。" => {
+            "This signs in and performs the selected tasks according to account settings. It may spend resources or result in account restrictions. Confirm you have permission to use these accounts."
+        }
+        "支持官服、B 服、国际服、日服、韩服和森空岛。账号、排班、养成目标、任务编排和通知均沿用 checkin 配置。" => {
+            "Use checkin settings for accounts, shifts, progression goals, task sequences and notifications across CN, Bilibili, Global, JP, KR and Skland."
+        }
+        "请选择已安装依赖的 checkin 目录，需 Node.js 22 或更高版本。启动时会检查已有定时计划。" => {
+            "Select a checkin folder with its dependencies installed. Requires Node.js 22 or later. Existing schedules are checked at startup."
+        }
+        "确认演练" => "Confirm dry run",
+        "确认正式运行" => "Confirm live run",
+        "外部账号" => "External accounts",
+        "任务范围" => "Tasks",
+        "开始演练" => "Start dry run",
+        "演练" => "Dry run",
+        "正式运行" => "Run now",
+        "账号与编排" => "Accounts & tasks",
+        "实时模式" => "Live",
+        "运行记录" => "Run history",
+        "定时与通知" => "Schedules & alerts",
+        "首次使用" => "First-time setup",
+        "在浏览器中创建 checkin 管理员、添加外部账号并设置计划。完成后回到此页登录。" => {
+            "Create a checkin administrator, add accounts and set schedules in your browser. Then return here to sign in."
+        }
+        "打开初始化向导" => "Open setup",
+        "登录 checkin" => "Sign in to checkin",
+        "使用 checkin 控制台账号。游戏账号和密码只在原版控制台管理。" => {
+            "Use your checkin console credentials here. Manage game credentials in the original console."
+        }
+        "登录" => "Sign in",
+        "未启用" => "Disabled",
+        "今日进度" => "Today",
+        "本次运行" => "View run",
+        "全选" => "Select all",
+        "请先到「账号与编排」添加并启用账号。" => "Add and enable accounts under Accounts & tasks.",
+        "仅筛选本次任务，仍遵循各账号的开关、顺序和执行条件。" => {
+            "This selection applies once. Each account keeps its task settings, order and conditions."
+        }
         "设置" => "Settings",
         "启动器" => "Launcher",
         "启动器已就绪" => "Launcher ready",

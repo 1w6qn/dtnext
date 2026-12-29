@@ -1,4 +1,5 @@
 //! 后台任务复用桌面可执行文件。每个任务独占自己的标准流、进程生命周期和工作目录。
+pub(crate) mod checkin;
 mod client;
 mod history;
 mod launch;

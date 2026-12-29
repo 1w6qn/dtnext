@@ -45,6 +45,7 @@ fn help() {
   build [工具... | --server-only] [--release]  构建主工作区，另支持 --production
   run [--offline] [工具] [参数 ...]       默认 server，工具名也可直接作为子命令
   gui [--check | --build-only]           构建或打开桌面窗口
+  checkin <tasks|run|web|start|status|stop>  外部账号自动化，--help 查看目录、账号和任务参数
   client-plugins [--game-dir 路径]         检查客户端插件
   client-test <计划.json> [参数]           批量验收本地客户端，--help 查看计划格式（Python 3）
   client-bridge <build|install|update> ...  构建、安装或更新客户端桥
@@ -132,6 +133,7 @@ fn dispatch() -> Result<()> {
         "client-restore" => client::restore::run(rest),
         "contract" => command::contract(rest),
         "gui" => gui::run(CargoOptions::default(), rest.iter().map(String::as_str)),
+        "checkin" => execute(Command::new("node").arg("tools/checkin/main.cjs").args(rest), false),
         "bench-multi" => maintenance::bench_multi(rest),
         "autochess-schema" => maintenance::autochess_schema(rest),
         "release" => release::run(rest),

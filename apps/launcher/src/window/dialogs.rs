@@ -59,6 +59,7 @@ pub(super) enum Dialog {
     StartPage,
     Slot(Option<String>, Entity<InputState>, bool),
     OfficialImport(official::import::Draft),
+    Checkin(checkin::Action),
     Colors([Entity<InputState>; 4]),
     Acquire(Option<PathBuf>),
     Release(library::Release),
@@ -74,7 +75,7 @@ pub(super) enum Dialog {
 }
 
 impl Desktop {
-    fn preferences(&mut self, prefs: Preferences, cx: &mut Context<Self>) {
+    pub(super) fn preferences(&mut self, prefs: Preferences, cx: &mut Context<Self>) {
         match save(&self.repo, "desktop.json", &prefs) {
             Ok(()) => {
                 let language_changed = self.prefs.locale != prefs.locale;
@@ -345,6 +346,7 @@ impl Desktop {
 
     fn confirm(&mut self, w: &mut Window, c: &mut Context<Self>) {
         match self.dialog.current.as_ref() {
+            Some(Dialog::Checkin(action)) => self.checkin_confirm(action.clone(), w, c),
             Some(Dialog::Slot(id, input, maxed)) => {
                 let name = input.read(c).value().to_string();
                 let id = id.clone();
@@ -473,6 +475,10 @@ impl Desktop {
                 tr("官服只读导入"),
                 dialog_body().child(self.official_import_body(draft, cx)),
             ),
+            Dialog::Checkin(action) => {
+                let (title, body, submit) = action.confirmation(self.theme.palette());
+                Modal::new(title, body).submit(submit)
+            }
             Dialog::Colors(inputs) => {
                 Modal::new(tr("自定义主题"), self.color_editor(inputs)).submit(tr("应用主题"))
             }
