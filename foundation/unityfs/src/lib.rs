@@ -273,8 +273,10 @@ pub fn objects(sf: &[u8], class: i32) -> Result<Vec<&[u8]>> {
         if enable_type_tree && version >= 12 {
             let node_count = r.i32le()? as usize;
             let sb_size = r.i32le()? as usize;
+            // SerializedFile v19 added a 64-bit refTypeHash to each type tree node.
+            let node_size = if version >= 19 { 32 } else { 24 };
             let nodes = node_count
-                .checked_mul(32)
+                .checked_mul(node_size)
                 .and_then(|n| n.checked_add(sb_size))
                 .context("invalid type tree")?;
             r.skip(nodes)?;

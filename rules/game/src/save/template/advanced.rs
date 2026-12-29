@@ -72,7 +72,9 @@ fn seed_campaign(state: &mut PlayerState, package: &Package, now: i64) -> RuleRe
             continue;
         }
         let path = ["campaignsV2", "instances", &stage, "maxKills"];
-        if state.get_i64_or_zero(&path) < kills {
+        if !state.contains(&path[..3]) {
+            state.set_value(&path[..3], json!({"maxKills": kills, "rewardStatus": []}))?;
+        } else if state.get_i64_or_zero(&path) < kills {
             state.set_i64(&path, kills)?;
         }
         let sweep_path = ["campaignsV2", "sweepMaxKills", &stage];

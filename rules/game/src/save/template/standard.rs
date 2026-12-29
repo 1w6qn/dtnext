@@ -21,8 +21,9 @@ pub(super) fn seed(
     state.try_update(|draft| {
 
         settle_welcome_check_in(draft, package, now)?;
-        let settled_credit = super::base::entitlements::seed(draft, package, now)?;
+        // 基建信用结算会通过任务刷新推进最后在线日，先按月历顺序补齐模板签到。
         settle_ordinary_check_in(draft, package, now)?;
+        let settled_credit = super::base::entitlements::seed(draft, package, now)?;
         crate::checkin::refresh_daily(draft, package, now)?;
         crate::open_server::refresh_daily(draft, package, now)?;
         crate::open_server::v3::refresh_daily(draft, package, now)?;

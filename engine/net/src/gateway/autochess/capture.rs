@@ -6,6 +6,7 @@ use std::{
     sync::Mutex,
 };
 
+use dtnext_rules::autochess::data::is_regulation_version;
 use serde_json::{json, Value};
 
 pub(super) struct Capture(Mutex<File>);
@@ -40,7 +41,7 @@ impl Capture {
             return Ok(());
         };
         if old["modeId"] != "mode_single_funny"
-            || old["versionId"] != "V3_1"
+            || !old["versionId"].as_str().is_some_and(is_regulation_version)
             || old["phase"] != "battle"
             || old["round"].as_u64() != Some(round)
             || report["fromRejoin"] != false

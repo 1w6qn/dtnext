@@ -94,9 +94,9 @@ fn normalize_catalog(package: &Package, row: &mut Value) -> Option<()> {
         normalize_reward(milestone)?;
     }
     for (table, field, kind) in [
-        ("effectInfoDataDict", "effectType", "enum__Torappu_AutoChessEffectType"),
-        ("trapChessDataDict", "itemType", "enum__Torappu_AutoChessItemType"),
-        ("trapShopChessDatas", "itemType", "enum__Torappu_AutoChessItemType"),
+        ("effectInfoDataDict", "effectType", "enum__Torappu_Act1VAutoChessEffectType"),
+        ("trapChessDataDict", "itemType", "enum__Torappu_Act1VAutoChessTrapChessType"),
+        ("trapShopChessDatas", "itemType", "enum__Torappu_Act1VAutoChessTrapChessType"),
     ] {
         for entry in row.get_mut(table)?.as_object_mut()?.values_mut() {
             normalize_enum(package, entry.get_mut(field)?, kind)?;

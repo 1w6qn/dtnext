@@ -87,7 +87,12 @@ pub fn meta_from_record(
         mission_group: rec.str("MissionGroup").unwrap_or("").to_string(),
         periodical_point: rec.i64("PeriodicalPoint")?,
         have_sub_mission_to_unlock: rec.bool("HaveSubMissionToUnlock")?,
-        count_end_ts: rec.i64("CountEndTs")?,
+        // 2.4.01 的任务声明还没有独立统计截止时间，任务随所属组关闭。
+        count_end_ts: if rec.class().field("CountEndTs").is_some() {
+            rec.i64("CountEndTs")?
+        } else {
+            -1
+        },
         rewards: Vec::new(),
     })
 }

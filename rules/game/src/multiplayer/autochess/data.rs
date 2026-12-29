@@ -12,7 +12,7 @@ pub(super) const LEGACY_TYPE: &str = "AUTOCHESS_SEASON";
 pub(super) const MODE_TYPE_ENUM: &str = dtnext_data::enums::AUTOCHESS_MODE;
 const MODE_DIFFICULTY_ENUM: &str = dtnext_data::enums::AUTOCHESS_DIFFICULTY;
 
-pub(super) fn is_regulation_version(version_id: &str) -> bool {
+pub fn is_regulation_version(version_id: &str) -> bool {
     matches!(version_id, VERSION_ID | REGULATION_EXPANSION_ID)
 }
 
@@ -39,7 +39,13 @@ impl AutoChessData {
         }
         let root = package.root(TABLE)?;
         let shared = JsonFormat::Strict.record(root.table("AutoChessData")?)?;
-        let seasons = JsonFormat::Strict.field(root.table("Activity")?, "DefaultAutoChessData")?;
+        let activity = root.table("Activity")?;
+        let field = if activity.class().field(LEGACY_TYPE).is_some() {
+            LEGACY_TYPE
+        } else {
+            "DefaultAutoChessData"
+        };
+        let seasons = JsonFormat::Strict.field(activity, field)?;
         if seasons
             .as_object()?
             .iter()

@@ -150,11 +150,11 @@ pub(super) fn refresh(state: &mut PlayerState, season: &Value, activity: &str, n
         }
         state.set_i64(&daily_day, day)?;
     }
-    refresh_modes(state, season, activity)?;
+    refresh_modes(state, season, activity, now)?;
     refresh_bands(state, season, activity, now)
 }
 
-fn refresh_modes(state: &mut PlayerState, season: &Value, activity: &str) -> RuleResult {
+fn refresh_modes(state: &mut PlayerState, season: &Value, activity: &str, now: i64) -> RuleResult {
     let rows = season["modeDataDict"].as_object().or_internal("卫戍协议缺少历史模式配置")?;
     let training_id = season["constData"]["trainingModeId"]
         .as_str().or_internal("卫戍协议缺少历史教程配置")?;
@@ -170,6 +170,9 @@ fn refresh_modes(state: &mut PlayerState, season: &Value, activity: &str) -> Rul
         .get(&state_path(activity, &["mode"]))
         .unwrap_or_default();
     for (id, row) in rows {
+        if row["startTime"].as_i64().is_some_and(|start| now < start) {
+            continue;
+        }
         let current = &saved[id];
         let prerequisite = row["preposedMode"].as_str().filter(|mode| !mode.is_empty());
         let required = match (activity, row["modeDifficulty"].as_str()) {
@@ -269,7 +272,7 @@ pub(super) fn settle(
             &state_path(activity, &["mode", facts.mission.mode_id, "completeCnt"]),
             1,
         )?;
-        refresh_modes(state, season, activity)?;
+        refresh_modes(state, season, activity, now)?;
     }
     update_bands(state, season, activity, difficulty, facts)?;
 
