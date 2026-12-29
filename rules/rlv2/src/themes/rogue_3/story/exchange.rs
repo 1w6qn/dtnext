@@ -5,7 +5,7 @@ use crate::rogue_3::story::THEME;
 const EXCHANGE: &[&str] = &["rlv2", "run", "sami", "exchange"];
 const TOTEM_FAMILY: &str = "ro3_sacrifice2";
 
-pub(crate) fn grant_trade_hope(pkg: &Package, current: &Value, player: &mut Value, trigger: &str) {
+pub(crate) fn grant_trade_hope(state: &mut PlayerState, pkg: &Package, current: &Value, player: &mut Value, trigger: &str) {
     let id = "rogue_3_relic_explore_2";
     if !has_relic(current, id) {
         return;
@@ -16,8 +16,7 @@ pub(crate) fn grant_trade_hope(pkg: &Package, current: &Value, player: &mut Valu
         .map(|count| count as i64)
         .sum();
     if amount > 0 {
-        let max = &mut player["property"]["population"]["max"];
-        *max = json!(max.as_i64().unwrap_or(0).saturating_add(amount));
+        crate::economy::credit_hope(state, player, amount);
     }
 }
 
@@ -113,7 +112,7 @@ pub(crate) fn resolve(
         let scene_id = format!("scene_{family}_{}", rarity - 1);
         scene["content"]["scene"] =
             crate::choice::pinned_scene_content_native(pkg, &detail, &current, &player, &scene_id)?;
-        grant_trade_hope(pkg, &current, &mut player, "gift_on_sacrifice");
+        grant_trade_hope(state, pkg, &current, &mut player, "gift_on_sacrifice");
         run_counter_add(state, &["samiExchange"], 1);
         if totem {
             crate::rogue_3_chaos::record_changes(state, pkg, &current, now)?;

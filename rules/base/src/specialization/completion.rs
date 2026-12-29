@@ -160,7 +160,6 @@ pub(crate) fn clear_stale_completed_training(
     edit.complete(level);
     edit.save(state, inst)?;
     reset_training_room_waiting(state, slot, now)?;
-    crate::ext::ext_remove(state, &["building", "trainingMaxPoint", slot])?;
     wisdom::cancel_plan(state, slot)?;
     Ok(true)
 }

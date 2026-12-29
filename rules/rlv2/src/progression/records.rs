@@ -49,6 +49,21 @@ impl ExplorationCounts {
 
     pub(crate) fn played_normal(&self) -> bool {
         self.0["modeCnt"]["NORMAL"].i64_or_zero() > 0
+            || self.normal_grade().is_some()
+            || self.endings("NORMAL").next().is_some()
+    }
+
+    pub(crate) fn has_normal_ending(
+        state: &mut PlayerState, theme: &str, matches: impl Fn(&str) -> bool,
+    ) -> bool {
+        if Self::load(state, theme).endings("NORMAL").any(&matches) {
+            return true;
+        }
+        state.get(&["rlv2", "outer", theme, "record", "bandCnt"]).is_some_and(|bands| {
+            bands.object_values().any(|row| {
+                row.object_entries().any(|(id, count)| matches(id) && count.i64_or_zero() > 0)
+            })
+        })
     }
 
     pub(crate) fn normal_grade(&self) -> Option<i64> {

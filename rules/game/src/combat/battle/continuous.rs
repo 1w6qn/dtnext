@@ -136,7 +136,7 @@ enum BatchStage {
     ArchivedMainline,
 }
 
-fn mainline_sub_stage(package: &Package, stage_id: &str, zone: &str, now: i64) -> Option<BatchStage> {
+fn mainline_stage(package: &Package, stage_id: &str, zone: &str, now: i64) -> Option<BatchStage> {
     let (kind, row) = zone_with_type(package, zone)?;
     match kind {
         "MAINLINE" => Some(BatchStage::Standard),
@@ -165,8 +165,8 @@ fn batch_stage(package: &Package, stage_id: &str, now: i64) -> Option<BatchStage
     }
     let zone = row.str("ZoneId").unwrap_or("");
     match row.enum_name("StageType", dtnext_data::enums::STAGE_TYPE)? {
-        "MAIN" | "DAILY" => Some(BatchStage::Standard),
-        "SUB" => mainline_sub_stage(package, stage_id, zone, now),
+        "DAILY" => Some(BatchStage::Standard),
+        "MAIN" | "SUB" => mainline_stage(package, stage_id, zone, now),
         "ACTIVITY" => {
             // Reissued stages retain their IDs but use the current activity's zone.
             (stage_id.rsplit_once('_').is_some_and(|(id, _)| ActivityPeriod::Play.is_open(package, id, now))
@@ -382,6 +382,7 @@ pub fn advance(
             stage_id,
             &BattleStartOptions {
                 is_replay: true,
+                is_retro: flag(&round.pending, "isRetro"),
                 ..Default::default()
             },
             &round.pending["squad"],

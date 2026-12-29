@@ -278,6 +278,7 @@ pub(super) fn sync_rogue_4_recycle(shop: &mut Value, current: &Value, detail: &R
 }
 
 pub(super) fn recycle_rogue_4_fragment(
+    state: &mut PlayerState,
     current: &mut Value,
     player: &mut Value,
     shop: &mut Value,
@@ -292,9 +293,10 @@ pub(super) fn recycle_rogue_4_fragment(
         .filter(|fragment| fragment["used"].as_bool() != Some(true))
         .or_bad_request("没有这缕可回购的思绪")?;
     let weight = fragment["weight"].as_i64().or_bad_request("思绪负荷缺失")?;
-    let gold = player["property"]["gold"].as_i64().or_bad_request("源石锭余额缺失")?;
-
-    player["property"]["gold"] = json!(gold.saturating_add(rogue_4_recycle_price(weight)));
+    player["property"]["gold"].as_i64().or_bad_request("源石锭余额缺失")?;
+    crate::economy::credit_gold(
+        state, player, crate::rogue_4_mechanics::THEME, rogue_4_recycle_price(weight), false,
+    );
     fragment["used"] = json!(true);
     crate::rogue_4_mechanics::update_weight(current);
     shop["recycleCount"] = json!(remaining - 1);

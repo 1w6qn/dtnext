@@ -136,8 +136,8 @@ pub(crate) const SHOP_3:MerchantRules=MerchantRules {
     double_ticket_price:true,refresh_limit:|state,pkg,_,theme,investigation|{
         Ok(native_growth::run(state,pkg,theme,Growth::MerchantRefresh).max(i64::from(investigation)))
     },
-    trade_bonus:Some(|_,pkg,_,current,player,_|{
-        crate::rogue_3_exchange::grant_trade_hope(pkg,current,player,"gift_on_buy");
+    trade_bonus:Some(|state,pkg,_,current,player,_|{
+        crate::rogue_3_exchange::grant_trade_hope(state,pkg,current,player,"gift_on_buy");
         Ok(())
     }),reprice:Some(reprice_vision_offer),finish_stock:Some(finish_travel_stock),..ORDINARY_SHOP
 };
@@ -152,8 +152,8 @@ pub(crate) const SHOP_4:MerchantRules=MerchantRules {
 pub(crate) const SHOP_5:MerchantRules=MerchantRules {
     copper_extensions:true,rarity_price:true,
     refresh_limit:|state,pkg,_,_,_|crate::rogue_5_mechanics::shop_refresh_limit(state,pkg,false),
-    trade_bonus:Some(|_,pkg,_,current,player,_|{
-        crate::rogue_5_mechanics::trade_hope(pkg,current,player,"gift_on_buy");
+    trade_bonus:Some(|state,pkg,_,current,player,_|{
+        crate::rogue_5_mechanics::trade_hope(state,pkg,current,player,"gift_on_buy");
         Ok(())
     }),portal_item:Some(crate::rogue_5_mechanics::WHISTLE),regional_market:Some(SKY_MARKET),supplement:Some(supplement_copper_stock),
     present_stock:Some(present_copper_prices),finish_stock:Some(finish_copper_stock),..ORDINARY_SHOP

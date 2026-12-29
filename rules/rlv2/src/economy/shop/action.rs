@@ -136,7 +136,7 @@ fn apply_shop_action(
                 &mut pushes,
             )?
         } else if merchant.graded_collection {
-            recycle_rogue_4_fragment(&mut current, &mut player, &mut shop, recycle_index)?;
+            recycle_rogue_4_fragment(state, &mut current, &mut player, &mut shop, recycle_index)?;
             true
         } else {
             false

@@ -4,15 +4,10 @@ use dtnext_data::{Package, Record, record::key_values};
 use crate::common::enrollment_open;
 use serde_json::{json, Value};
 
-
-// 2.7.91 内容包用 UnlockDesc 描述黑流树海和水月的三次见证条件。
-const WITNESS_GOAL: i64 = 3;
-
-pub(crate) fn repeated_ending_progress(count: i64) -> Value {
-    witness_progress(count, WITNESS_GOAL)
-}
-
-fn witness_progress(count: i64, goal: i64) -> Value {
+fn witness_progress(slot: &Value, clears: i64, goal: i64) -> Value {
+    // 官服导入档可能只保留图鉴进度。累计记录已经包含本次结局，不能再重复相加。
+    let previous = slot["progress"][0].as_i64().unwrap_or(0);
+    let count = clears.max(previous.saturating_add(1));
     if count >= goal {
         json!({"state": 1, "progress": null})
     } else {
@@ -137,7 +132,7 @@ pub(crate) fn project_witnessed_clear(
         let Some(goal) = witness_goal(detail, &row, ending) else { continue; };
         let slot = &mut outer["collect"]["endBook"][id];
         if slot["state"].as_i64().unwrap_or(0) < 1 {
-            *slot = witness_progress(count.max(0), goal);
+            *slot = witness_progress(slot, count, goal);
         }
     }
 }
@@ -209,28 +204,20 @@ pub(crate) fn project_battle_conditions(
 }
 
 pub fn repair_ending_progress(pkg: &Package, theme: &str, outer: &mut Value) {
-    let sort_order = match theme {
-        "rogue_2" => 2,
-        "rogue_6" => 3,
-        _ => return,
-    };
     let entries = some_or!(outer.pointer_mut("/collect/endBook").and_then(Value::as_object_mut), return);
     if entries.is_empty() {
         return;
     }
-    let Some(books) = pkg.rogue_detail(theme)
-        .and_then(|detail| detail.table("ArchiveComp"))
+    let Some(detail) = pkg.rogue_detail(theme) else { return };
+    let Some(books) = detail.table("ArchiveComp")
         .and_then(|archive| archive.table("Endbook"))
         .and_then(|archive| archive.list("Endbook"))
     else {
         return;
     };
     for book in (0..books.len()).filter_map(|i| books.table(i)?.table("Value")) {
-        let items = some_or!(book.list("ClientEndbookItemDatas"), continue);
-        for item in items.records() {
-            if item.i64("SortId") != Some(sort_order) {
-                continue;
-            }
+        let Some(ending) = book.nonempty_str("EndingId") else { continue };
+        for item in book.records("ClientEndbookItemDatas") {
             let entry = some_or!(item.str("EndBookId").and_then(|id| entries.get_mut(id)), continue);
             if entry["state"].as_i64() != Some(0) {
                 continue;
@@ -238,7 +225,9 @@ pub fn repair_ending_progress(pkg: &Package, theme: &str, outer: &mut Value) {
             // PC 2.7.91 的 EndbookModel 无条件读取未解锁条目的 progress[0] 和 progress[1]。
             if let Some(progress) = entry.get_mut("progress").and_then(Value::as_array_mut) {
                 if matches!(progress.as_slice(), [count] if count.is_i64()) {
-                    progress.push(json!(WITNESS_GOAL));
+                    if let Some(goal) = witness_goal(&detail, &item, ending) {
+                        progress.push(json!(goal));
+                    }
                 }
             }
         }

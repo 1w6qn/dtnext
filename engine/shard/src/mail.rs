@@ -399,7 +399,13 @@ impl ShardWorker {
             &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player,
             &list,
         );
-        let claim = mail::receive(&mut list, mail_id, request_type, now);
+        let claim = mail::receive(
+            &mut list,
+            mail_id,
+            request_type,
+            now,
+            self.resources.package.as_deref(),
+        );
         if claim.claims.is_empty() {
             return Ok(ShardReply::plain(response::mail_receive_mail_body(b"[]", EMPTY_DELTA)));
         }

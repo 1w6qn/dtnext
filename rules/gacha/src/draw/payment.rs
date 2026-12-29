@@ -36,11 +36,19 @@ impl GachaTables {
         };
         let path = ["gacha", "limit", pool_id, "freeDay"];
         let day = reset::game_day_key(now);
-        if ext_get_i64(state, &path) == Some(day) {
+        let issued = ext_get_i64(state, &path);
+        if issued.is_some_and(|last| last >= day) {
             return Ok(false);
         }
+        let balance = free_path(pool_id);
+        // 官服存档只有当日剩余次数，零也表示本日已经发过。
+        if issued.is_none() && state.get_i64(&balance).is_some() {
+            if let Some(imported) = reset::imported_day(state).filter(|&last| last >= day) {
+                return ext_set_i64(state, &path, imported);
+            }
+        }
         ext_set_i64(state, &path, day)?;
-        state.set_i64(&free_path(pool_id), free.count)?;
+        state.set_i64(&balance, free.count)?;
         Ok(true)
     }
 }

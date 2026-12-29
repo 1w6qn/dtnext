@@ -4,6 +4,7 @@ use crate::ext::{ext_read, ext_set_i64};
 use crate::prelude::*;
 use super::Resource;
 
+pub const LOCATIONS: [&[&str]; 2] = [&["consumable"], &["reslock", "consumable"]];
 const CURSOR: &[&str] = &["consumable", "instanceCursor"];
 
 // ItemUtil.ConsumableInfo.IsValid 将 ts 视为首个不可使用的时间点。
@@ -45,7 +46,7 @@ fn instances(state: &mut PlayerState, item: &str) -> RuleResult<BTreeMap<i32, In
 fn next_instance_id(state: &mut PlayerState) -> RuleResult<i32> {
     let mut maximum = ext_read::<i32>(state, CURSOR)?.unwrap_or_default();
     RuleError::internal_if(maximum < 0, "消耗品实例游标无效")?;
-    for path in [&["consumable"][..], &["reslock", "consumable"]] {
+    for path in LOCATIONS {
         let Some(items) = state.object_row(path) else { continue };
         RuleError::internal_if(!items.is_object(), "消耗品库存无效")?;
         for (_, instances) in items.entries() {

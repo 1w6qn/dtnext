@@ -1,5 +1,4 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::report::{merge_activity_battle_stats, report_fields};
 use serde::Deserialize;
 use super::{
     BattleStartOptions, ObsidianBattleEntry, ObsidianEdition, StandardBattleFinishOutcome,
@@ -8,7 +7,7 @@ use super::{
 use crate::act27side::event as volcano;
 use crate::act32side::battle as crystal_arrow;
 use crate::act3d0::battle as obsidian;
-use crate::activities::shared::battle::{BattleReport, BattleStage};
+use crate::activities::shared::battle::BattleStage;
 use crate::activities::shared::stages::{
     resolve_obsidian_stage, resolve_stage_at, stage_record_at,
 };
@@ -163,36 +162,6 @@ impl<'a> Activities<'a> {
             deep_sea: act17side::battle::Setup::from_pending(pending),
             gunsmith: act42side::Battle::from_pending(package, stage_id, started_at, pending),
         })
-    }
-
-    pub(super) fn merge_report(
-        &self,
-        stage_id: &str,
-        report: &mut Value,
-        battle_data: Option<&Value>,
-        kills: i64,
-    ) -> i64 {
-        let report_policy = if self.act27_id.is_some()
-            || matches!(self.shared, SharedStage::Act9d0 | SharedStage::DefaultActivity)
-        {
-            BattleReport::MergeStatsAndKills
-        } else {
-            self.kind.report()
-        };
-        if report_policy != BattleReport::Standard
-            || self.act24_id.is_some()
-            || stage_id.starts_with("main_08-")
-            || crate::quest::zone_mission_id(stage_id).is_some()
-            || matches!(self.mainss_activity, Some("act3mainss" | "act4mainss"))
-            || self.interlock.is_some()
-        {
-            merge_activity_battle_stats(report, battle_data);
-        }
-        if report_policy == BattleReport::MergeStatsAndKills {
-            report_fields(report).2
-        } else {
-            kills
-        }
     }
 
     pub(super) fn resolve_stage(&self, stage_id: &str) -> Option<StandardBattleStage> {

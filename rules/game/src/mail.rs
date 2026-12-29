@@ -375,19 +375,34 @@ pub fn prepare_reward_mail(
     gacha: Option<&crate::GachaTables>,
     now: i64,
 ) -> RuleResult<Option<(PlayerState, Vec<(i64, MailTemplate)>)>> {
+    use crate::credit_shop::PENDING_OVERFLOW_NOTICE;
     use crate::mission::collection;
 
+    let notice = crate::ext::ext_read::<(i64, i64)>(state, PENDING_OVERFLOW_NOTICE)?
+        .filter(|&(created, _)| created <= now);
     let gifts = gacha.map(|tables| tables.pending_limited_gifts(state, now)).unwrap_or_default();
     let compensation = match package {
         Some(pkg) => crate::checkin::pending_newbie_compensation(state, pkg, now)?
             .map(|(at, days)| (pkg, at, days)),
         None => None,
     };
-    if gifts.is_empty() && compensation.is_none() && !collection::has_pending_refunds(state) {
+    if notice.is_none() && gifts.is_empty() && compensation.is_none() && !collection::has_pending_refunds(state) {
         return Ok(None);
     }
     let mut prepared = state.fork();
     let mut deliveries = Vec::new();
+    if let Some((created_at, limit)) = notice {
+        crate::ext::ext_remove(&mut prepared, PENDING_OVERFLOW_NOTICE)?;
+        if now < created_at.saturating_add(DEFAULT_EXPIRE_SECS) {
+            deliveries.push((created_at, MailTemplate {
+                mail_type: TYPE_FROM_SYSTEM.to_owned(),
+                from: "npc_007_closure".to_owned(),
+                subject: "信用商店提醒".to_owned(),
+                content: format!("博士，您首次超出 {limit} 点的信用已为您保留。此后每天凌晨 4 点将清除超出上限的部分，请及时使用。"),
+                ..Default::default()
+            }));
+        }
+    }
     for refund in collection::take_refunds(&mut prepared)? {
         deliveries.push((refund.created_at, MailTemplate {
             mail_type: TYPE_FROM_SYSTEM.to_owned(),
@@ -673,6 +688,7 @@ pub fn receive(
     mail_id: i64,
     request_type: Option<&str>,
     now: i64,
+    package: Option<&dtnext_data::Package>,
 ) -> MailClaim {
     let requested = request_type.map(mail_type);
     let Some(mail) = list.iter_mut().find(|mail| {
@@ -680,20 +696,32 @@ pub fn receive(
     }) else {
         return MailClaim::default();
     };
-    if mail.receive_at != -1 || mail.expired(now) {
-        return MailClaim::default();
-    }
     let mut claim = MailClaim::default();
-    claim.credit(mail, now);
+    claim.credit(mail, now, package);
     claim
 }
 
 impl MailClaim {
-    fn credit(&mut self, mail: &mut MailItem, now: i64) {
+    fn credit(
+        &mut self,
+        mail: &mut MailItem,
+        now: i64,
+        package: Option<&dtnext_data::Package>,
+    ) -> &'static str {
+        if mail.receive_at != -1 {
+            return "already";
+        }
+        // 配置错误留给发放事务报错，不能视作附件到期。
+        if mail.expired(now)
+            || matches!(mail.claim_deadline(package), Ok(Some(end)) if now >= end)
+        {
+            return "expired";
+        }
         mail.receive_at = now;
         mail.state = 1;
         self.claims.push((mail.mail_id, now));
         self.items.extend(mail.items.iter().cloned());
+        "credited"
     }
 }
 
@@ -711,17 +739,7 @@ pub fn receive_all(
         if mail.is_survey() || !filter.matches(mail) {
             continue;
         }
-        // 批领只跳过过期邮件；显式请求配置错误的附件仍由发放事务整批拒绝。
-        let status = if mail.receive_at != -1 {
-            "already"
-        } else if mail.expired(now)
-            || matches!(mail.claim_deadline(package), Ok(Some(end)) if now >= end)
-        {
-            "expired"
-        } else {
-            claim.credit(mail, now);
-            "credited"
-        };
+        let status = claim.credit(mail, now, package);
         claim.batch_rows.push((normalize_type(&mail.ty), mail.mail_id, status));
     }
     claim

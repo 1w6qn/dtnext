@@ -83,9 +83,6 @@ pub fn prepare_fixed_orders(state: &mut PlayerState, package: &Package, now: i64
         if state.get_i64(&tr_path(&slot, "state")) != Some(1) {
             continue;
         }
-        let level = state
-            .get_i64(&["building", "roomSlots", &slot, "level"])
-            .unwrap_or(1);
         if initialize
             && state.get_str(&["building", "roomSlots", &slot, "roomId"]).as_deref()
                 == Some("TRADING")
@@ -99,7 +96,8 @@ pub fn prepare_fixed_orders(state: &mut PlayerState, package: &Package, now: i64
             }
             let limit = tr_path(&slot, "stockLimit");
             if state.get_i64(&limit).is_none() {
-                state.set_i64(&limit, constants.order_limit(level))?;
+                let (_, capacity) = constants.station_level_and_limit(state, &slot);
+                state.set_i64(&limit, capacity)?;
             }
             state.set_value(&tr_path(&slot, "stock"), Value::Array(Vec::new()))?;
             state.set_i64(&tr_path(&slot, "lastUpdateTime"), now)?;
@@ -120,7 +118,7 @@ pub fn prepare_fixed_orders(state: &mut PlayerState, package: &Package, now: i64
             let traits = trade_order_traits(state, Some(package), &slot);
             let strategy = state.get_str(&tr_path(&slot, "strategy"));
             let Some(order) = generate_order(
-                uid, pending, level, strategy.as_deref().unwrap_or("O_GOLD"), traits, &constants, &mut points, true,
+                uid, pending, work.level, strategy.as_deref().unwrap_or("O_GOLD"), traits, &constants, &mut points, true,
             ) else { continue };
             state.set_i64(&tr_next_path(&slot, "order"), pending)?;
             state.set_i64(&tr_next_path(&slot, "processPoint"), points)?;

@@ -125,7 +125,7 @@ pub(crate) fn is_sky_shop(current: &Value, zone: &str, node: &str) -> bool {
         .and_then(|zone| crate::portal::sky_node_kind(current, zone, node)) == Some("SHOP")
 }
 
-pub(crate) fn trade_hope(pkg: &Package, current: &Value, player: &mut Value, trigger: &str) {
+pub(crate) fn trade_hope(state: &mut PlayerState, pkg: &Package, current: &Value, player: &mut Value, trigger: &str) {
     let id = "rogue_5_population";
     let amount: i64 = rogue_5_copper::active_buffs(pkg, current).into_iter()
         .filter(|buff| buff.key == trigger && buff.text("id").as_deref() == Some(id))
@@ -134,8 +134,7 @@ pub(crate) fn trade_hope(pkg: &Package, current: &Value, player: &mut Value, tri
         .sum();
     if amount > 0 {
         let gain = rogue_5_copper::gain_count(pkg, current, id, amount);
-        let hope = &mut player["property"]["population"]["max"];
-        *hope = json!(hope.as_i64().unwrap_or(0).saturating_add(gain));
+        crate::economy::credit_hope(state, player, gain);
     }
 }
 

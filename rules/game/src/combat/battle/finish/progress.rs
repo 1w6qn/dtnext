@@ -115,8 +115,6 @@ impl Settlement<'_, super::cost::Cost> {
         let enemy_stats = self
             .stats
             .and_then(|stats| stats.get("enemyStats"))
-            .filter(|rows| rows.is_array())
-            .or_else(|| self.battle_data?.pointer("/stats/enemyStats"))
             .unwrap_or(&Value::Null);
         mission::on_battle_finish_with_enemy_stats(state, package, now, mission_ctx, enemy_stats)?;
         // 本场消耗和战报结算后再开放特勤周任务，从下一场开始累计。

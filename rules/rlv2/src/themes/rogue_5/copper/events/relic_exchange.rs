@@ -181,7 +181,7 @@ pub(crate) fn resolve(
             );
             ids.extend(draw(random, pool, extra));
         }
-        rogue_5_mechanics::trade_hope(pkg, &current, &mut player, "gift_on_sacrifice");
+        rogue_5_mechanics::trade_hope(&mut candidate, pkg, &current, &mut player, "gift_on_sacrifice");
         player["pending"][0] = common::exchange_result(&mut candidate, &scene, &accept, ids)?;
         candidate.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", instance])?;
     }

@@ -1,4 +1,3 @@
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -15,7 +14,7 @@ pub struct MissionIndex {
     pub weekly: Vec<Arc<MissionDef>>,
     weekly_by_group: HashMap<String, Vec<Arc<MissionDef>>>,
     unlockable: HashMap<String, BTreeMap<Arc<str>, Arc<MissionDef>>>,
-    pub(super) periodic_limits: HashMap<String, i64>,
+    pub(super) periodic_tiers: HashMap<String, Vec<Arc<MissionDef>>>,
     pub groups: BTreeMap<String, SubGroup>,
 }
 
@@ -50,7 +49,7 @@ impl MissionIndex {
             sub.resolve_head(pkg, group, &definitions);
         }
         let mut index = Self {
-            periodic_limits: periodic_limits(&definitions),
+            periodic_tiers: HashMap::new(),
             definitions,
             groups,
             by_template: HashMap::new(),
@@ -81,6 +80,14 @@ impl MissionIndex {
             }
             if uses_independent_counter(meta) {
                 continue;
+            }
+            if periodic_counter_slot(meta).is_some() {
+                let mut tier = meta.as_ref();
+                loop {
+                    self.periodic_tiers.entry(tier.id.clone()).or_default().push(Arc::clone(meta));
+                    let Some(prior) = periodic_predecessor(tier, &self.definitions) else { break };
+                    tier = prior;
+                }
             }
             if let Some(template) = MissionTemplate::parse(&meta.template) {
                 self.by_template
@@ -237,25 +244,4 @@ pub fn periodic_predecessor<'a>(
             .all(|(i, (a, b))| i == slot || a == b)
         && target_of(prior) < target_of(meta))
     .then_some(prior)
-}
-
-// 延后领取时链头仍需累计至后续最高档。按目标递减传播，不依赖任务 ID 排序。
-fn periodic_limits(definitions: &HashMap<String, Arc<MissionDef>>) -> HashMap<String, i64> {
-    let mut chain: Vec<_> = definitions
-        .values()
-        .filter_map(|meta| {
-            let prior = periodic_predecessor(meta, definitions)?;
-            Some((target_of(meta), meta.id.as_str(), prior.id.as_str()))
-        })
-        .collect();
-    chain.sort_by_key(|(target, _, _)| Reverse(*target));
-    let mut limits = HashMap::<String, i64>::new();
-    for (target, id, prior) in chain {
-        let limit = limits.get(id).copied().unwrap_or(target);
-        limits
-            .entry(prior.to_owned())
-            .and_modify(|v| *v = (*v).max(limit))
-            .or_insert(limit);
-    }
-    limits
 }

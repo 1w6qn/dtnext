@@ -68,7 +68,7 @@ struct Provider {
     alias: Option<String>,
     friend: bool,
     starred: bool,
-    pending: bool,
+    can_request: bool,
 }
 
 /// excluded 是目录内已排序、去重的好友与自身位置。
@@ -123,14 +123,13 @@ async fn providers(
             .chain(std::iter::once(uid));
         let offset = if ticket { rotation.wrapping_mul(64) } else { rotation };
         let candidates = select_strangers(&registered, excluded, offset, 64)
-            .map(|other| {
-                Provider {
-                    uid: other.clone(),
-                    alias: None,
-                    friend: false,
-                    starred: false,
-                    pending: social.has_request(other, uid) || social.has_request(uid, other),
-                }
+            .map(|other| Provider {
+                uid: other.clone(),
+                alias: None,
+                friend: false,
+                starred: false,
+                can_request: !social.has_request(uid, other)
+                    && social.check_send_request(uid, other, now, state.social.friend_rules()).is_ok(),
             });
         let mut friends: Vec<_> = friends
             .iter()
@@ -140,7 +139,7 @@ async fn providers(
                 alias: (!friend.alias.is_empty()).then(|| friend.alias.clone()),
                 friend: true,
                 starred: friend.star,
-                pending: false,
+                can_request: false,
             })
             .collect();
         friends.sort_by_key(|friend| !friend.starred);
@@ -166,7 +165,7 @@ async fn providers(
                 "aliasName": candidate.alias,
                 "isFriend": candidate.friend,
                 "isStarFriend": candidate.starred,
-                "canRequestFriend": !candidate.friend && !candidate.pending
+                "canRequestFriend": candidate.can_request
                     && profile["friendPrivate"].as_bool() != Some(true),
             });
             for key in [

@@ -210,6 +210,10 @@ fn read_pool(
         }
         "CLASSIC" | "CLASSIC_DOUBLE" => {
             let meta = dynamic("DynMeta")?;
+            pool.main_5_rarity_char_id = meta["rare5CharList"][0]
+                .as_str()
+                .or_internal("中坚池五星主选干员无效")?
+                .to_owned();
             pool.main_6_rarity_char_id = meta
                 .field_str("main6RarityCharId")
                 .or_internal("中坚池主选干员无效")?

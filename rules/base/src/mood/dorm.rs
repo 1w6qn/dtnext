@@ -533,32 +533,22 @@ pub(super) fn dorm_control(
             continue;
         }
         for buff in buffs {
-            if elapsed_clock_active && buff.buff_id.starts_with("control_dorm_rec_tag") {
-                if let Some(points) = parse_control_dorm_points(&buff.description) {
-                    elite_dorm_recovery = elite_dorm_recovery.max(points);
+            let Some(points) = parse_control_dorm_points(&buff.description) else { continue };
+            let family = match buff_group_key(&buff.buff_id) {
+                "control_dorm_rec_tag" => {
+                    if elapsed_clock_active {
+                        elite_dorm_recovery = elite_dorm_recovery.max(points);
+                    }
+                    continue;
                 }
-                continue;
-            }
-            if let Some(points) = parse_control_dorm_points(&buff.description) {
-                let family = buff_group_key(&buff.buff_id);
-                let key = if elapsed_clock_active && family == "control_dorm_rec2" {
-                    "control_dorm_rec"
-                } else {
-                    family
-                }
-                .to_string();
-                let entry = control_best.entry(key).or_insert(f64::MIN);
-                if points > *entry {
-                    *entry = points;
-                }
-            }
+                "control_dorm_rec2" if elapsed_clock_active => "control_dorm_rec",
+                family => family,
+            };
+            let best = control_best.entry(family.to_owned()).or_default();
+            *best = best.max(points);
         }
     }
-    let dorm_global: f64 = control_best
-        .values()
-        .copied()
-        .filter(|value| *value > f64::MIN)
-        .sum();
+    let dorm_global = control_best.values().sum();
     let elite_dorm_names = if elite_dorm_recovery > 0.0 {
         term_member_names(package, "cc.g.elite")
     } else {

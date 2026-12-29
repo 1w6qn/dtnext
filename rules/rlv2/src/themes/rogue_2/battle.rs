@@ -313,9 +313,7 @@ pub(crate) fn finish(
     };
     add_hp(player, "current", final_hp - combat_hp);
     if hope != 0 {
-        let before = player["property"]["population"]["max"].i64_or_zero();
-        player["property"]["population"]["max"] = json!(before.saturating_add(hope));
-        run_counter_add(state, &["hopeGained"], hope);
+        crate::economy::credit_hope(state, player, hope);
     }
     if gold != 0 {
         add_property_i64(player, "gold", gold);

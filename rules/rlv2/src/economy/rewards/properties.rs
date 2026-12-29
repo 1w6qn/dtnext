@@ -46,17 +46,17 @@ impl Grant<'_, '_> {
 
     pub(super) fn change_hope(&mut self, count: i64) {
         let track = self.counts_hope();
-        let key = if count >= 0 { "max" } else { "cost" };
-        let delta = if count >= 0 { count } else { -count };
         if let Some(property) = self.player.get_mut("property").filter(|v| v.is_object()) {
             let population = &mut property["population"];
             if !population.is_object() {
                 *population = json!({});
             }
-            let before = population["max"].i64_or_zero();
-            common::increment(&mut population[key], delta);
-            if track {
-                collection::gain_hope(self.state, population["max"].i64_or_zero().saturating_sub(before));
+            if count < 0 {
+                common::increment(&mut population["cost"], count.saturating_neg());
+            } else if track {
+                crate::economy::credit_hope(self.state, self.player, count);
+            } else {
+                common::increment(&mut population["max"], count);
             }
         }
     }

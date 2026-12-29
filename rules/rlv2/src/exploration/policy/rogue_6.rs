@@ -43,9 +43,7 @@ fn enter_grid(f: &mut NextFloor<'_, '_, '_>) -> RuleResult<Vec<Value>> {
     } else if node_type == Some(16_777_216) {
         remain
     } else {
-        let hope = player["property"]["population"]["max"].i64_or_zero();
-        player["property"]["population"]["max"] = json!(hope.saturating_add(remain));
-        run_counter_add(state, &["hopeGained"], remain);
+        crate::economy::credit_hope(state, player, remain);
         0
     };
     super::rogue_6_difficulty::apply_floor_toll(pkg, current, player);

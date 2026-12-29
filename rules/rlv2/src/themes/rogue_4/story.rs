@@ -20,8 +20,9 @@ const CESSATION: &str = "rogue_4_fragment_D_22";
 pub(crate) const TRAVEL_ZONE: &str = "zone_portal_travel_1";
 
 fn ending_completed(state: &mut PlayerState, required: Option<&str>) -> bool {
-    ExplorationCounts::load(state, THEME).endings("NORMAL")
-        .any(|id| id.starts_with("ro4_ending_") && required.is_none_or(|required| required == id))
+    ExplorationCounts::has_normal_ending(state, THEME, |id| {
+        id.starts_with("ro4_ending_") && required.is_none_or(|required| required == id)
+    })
 }
 
 fn holds_fragment(current: &Value, id: &str) -> bool {

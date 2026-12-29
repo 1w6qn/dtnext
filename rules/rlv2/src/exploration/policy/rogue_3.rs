@@ -107,8 +107,7 @@ fn filter_scene(v: &mut NodeVisit<'_, '_, '_>, scene: &mut Value) -> RuleResult 
 }
 fn after_queue(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
     if rogue_3_story::portal_variation(v.current, &v.landing.zone_key) == Some("variation_shelter") {
-        let max = &mut v.current["player"]["property"]["population"]["max"];
-        *max = json!(max.i64_or_zero().saturating_add(2));
+        crate::economy::credit_hope(v.state, &mut v.current["player"], 2);
     }
     Ok(())
 }

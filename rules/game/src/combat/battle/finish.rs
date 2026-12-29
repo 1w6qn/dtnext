@@ -1,5 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::report::report_fields;
+use dtnext_rules_core::report::{merge_activity_battle_stats, report_fields};
 
 use super::{
     activity, archive, compatibility, continuous, drop_patterns,
@@ -35,6 +35,7 @@ pub(super) fn battle_finish_checked(
         .as_i64()
         .or_internal("开战凭证缺少登录时间")?;
     let mut report = decode(login_time)?;
+    merge_activity_battle_stats(&mut report, battle_data);
     let (battle_id, complete_state, kills) = report_fields(&report);
     if battle_id.is_empty()
         || pending["battleId"] != battle_id
@@ -53,7 +54,6 @@ pub(super) fn battle_finish_checked(
     else {
         return Ok(Outcome::rejected());
     };
-    let kills = activities.merge_report(stage_id, &mut report, battle_data, kills);
     let mut stage = some_or!(
         activities.resolve_stage(stage_id),
         return Ok(Outcome::rejected())
@@ -85,6 +85,10 @@ pub(super) fn battle_finish_checked(
     let is_practice = continuous::flag(&pending, "isPractice");
     if !is_practice {
         activities.configure_trial(&mut stage, complete_state, &report)?;
+        if pending.get("permit").is_some() {
+            // 后勤许可证免除本关理智和声望，保留信赖及独立付费的兼容关收益。
+            stage.exp_gain = 0;
+        }
     }
     Settlement {
         phase: Pending,

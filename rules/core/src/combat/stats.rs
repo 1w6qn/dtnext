@@ -53,6 +53,10 @@ fn defeat_event(kind: &str) -> bool {
     matches!(kind, "HP_ZERO" | "KILL") || fall_event(kind)
 }
 
+pub fn enemy_fell(key: &Value) -> bool {
+    enemy_counter(key).is_some_and(fall_event)
+}
+
 pub fn enemy_killed(key: &Value) -> bool {
     enemy_counter(key).is_some_and(defeat_event)
 }
@@ -69,7 +73,7 @@ pub fn event_count(extra: &Value, enemies: &Value, unit: &str, event: &str) -> O
     if enemies.is_array() && (fall || event == "killed") {
         return required_total(enemies, |key| {
             key["enemyId"] == unit && if fall {
-                enemy_counter(key).is_some_and(fall_event)
+                enemy_fell(key)
             } else {
                 enemy_killed(key)
             }

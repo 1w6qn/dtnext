@@ -136,10 +136,7 @@ pub(crate) fn victory_effects(
                 Some("rogue_3_gold") => {
                     rogue_3_modes::grant_gold(state, player, count);
                 }
-                Some("rogue_3_population") => {
-                    let max = &mut player["property"]["population"]["max"];
-                    *max = json!(max.as_i64().unwrap_or(0).saturating_add(count));
-                }
+                Some("rogue_3_population") => crate::economy::credit_hope(state, player, count),
                 _ => {}
             }
         }

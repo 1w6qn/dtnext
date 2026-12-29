@@ -372,6 +372,14 @@ pub(super) fn record_capacity(state: &mut PlayerState, theme: &str, property: &V
     }
 }
 
+pub(super) fn credit_hope(state: &mut PlayerState, player: &mut Value, amount: i64) {
+    let balance = &mut player["property"]["population"]["max"];
+    let before = balance.i64_or_zero();
+    let after = before.saturating_add(amount);
+    *balance = json!(after);
+    collection::gain_hope(state, after.saturating_sub(before));
+}
+
 pub(super) fn credit_gold(state:&mut PlayerState,player:&mut Value,theme:&str,count:i64,bank_receipt:bool) {
     let rules=wallet(theme);
     (rules.credit)(state,player,count);

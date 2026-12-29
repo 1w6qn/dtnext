@@ -138,14 +138,34 @@ pub(super) fn is_dispersed(state: &mut PlayerState, inst: i64) -> bool {
         .is_some_and(|ap| ap <= 0.0)
 }
 
+fn set_seat_states(state: &mut PlayerState, slot: &str, phase: i64) -> RuleResult {
+    for role in ["trainer", "trainee"] {
+        let inst = state.get_i64_or_zero(&seat_path(slot, role, "charInstId"));
+        let status = if inst > 0 { phase } else { SEAT_EMPTY };
+        state.set_i64(&seat_path(slot, role, "state"), status)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn mark_training_complete(state: &mut PlayerState, slot: &str) -> RuleResult {
+    set_seat_states(state, slot, SEAT_COMPLETE)
+}
+
+fn clear_training_plan(state: &mut PlayerState, slot: &str) -> RuleResult {
+    state.set_i64(&seat_path(slot, "trainee", "targetSkill"), -1)?;
+    state.set_f64(&seat_path(slot, "trainee", "processPoint"), 0.0)?;
+    state.set_f64(&seat_path(slot, "trainee", "speed"), 1.0)?;
+    crate::ext::ext_remove(state, &["building", "trainingMaxPoint", slot])?;
+    Ok(())
+}
+
 pub(super) fn reset_training_room_waiting(
     state: &mut PlayerState,
     slot: &str,
     now: i64,
 ) -> RuleResult {
-    state.set_i64(&seat_path(slot, "trainee", "state"), SEAT_WAITING)?;
-    state.set_i64(&seat_path(slot, "trainee", "targetSkill"), -1)?;
-    state.set_i64(&seat_path(slot, "trainer", "state"), SEAT_WAITING)?;
+    clear_training_plan(state, slot)?;
+    set_seat_states(state, slot, SEAT_WAITING)?;
     state.set_i64(
         &[
             "building",
@@ -196,28 +216,12 @@ fn reconcile_room_seats(state: &mut PlayerState, slot: &str, room: &Value) -> Ru
     let trainee = ids.get(1).copied().filter(|id| *id > 0).unwrap_or(-1);
     let current = trainee_state(room);
     let keep_plan = matches!(current, SEAT_TRAINING | SEAT_COMPLETE);
-    let trainer_state = if trainer <= 0 {
-        SEAT_EMPTY
-    } else if keep_plan {
-        current
-    } else {
-        SEAT_WAITING
-    };
     state.set_i64(&seat_path(slot, "trainer", "charInstId"), trainer)?;
-    state.set_i64(&seat_path(slot, "trainer", "state"), trainer_state)?;
     if !keep_plan && trainee != trainee_inst(room) {
-        let new_state = if trainee > 0 {
-            SEAT_WAITING
-        } else {
-            SEAT_EMPTY
-        };
         state.set_i64(&seat_path(slot, "trainee", "charInstId"), trainee)?;
-        state.set_i64(&seat_path(slot, "trainee", "state"), new_state)?;
-        state.set_i64(&seat_path(slot, "trainee", "targetSkill"), -1)?;
-        state.set_f64(&seat_path(slot, "trainee", "processPoint"), 0.0)?;
-        state.set_f64(&seat_path(slot, "trainee", "speed"), 1.0)?;
+        clear_training_plan(state, slot)?;
     }
-    Ok(())
+    set_seat_states(state, slot, if keep_plan { current } else { SEAT_WAITING })
 }
 
 pub(super) fn write_training_start(
@@ -230,7 +234,6 @@ pub(super) fn write_training_start(
 ) -> RuleResult {
     let speed = effective_training_speed(state, slot_id);
     state.set_i64(&seat_path(slot_id, "trainee", "charInstId"), char_inst_id)?;
-    state.set_i64(&seat_path(slot_id, "trainee", "state"), SEAT_TRAINING)?;
     state.set_i64(&seat_path(slot_id, "trainee", "targetSkill"), target_skill)?;
     state.set_value(
         &seat_path(slot_id, "trainee", "processPoint"),
@@ -251,7 +254,7 @@ pub(super) fn write_training_start(
     ]) {
         state.set_i64(&seat_path(slot_id, "trainer", "charInstId"), -1)?;
     }
-    state.set_i64(&seat_path(slot_id, "trainer", "state"), SEAT_TRAINING)?;
+    set_seat_states(state, slot_id, SEAT_TRAINING)?;
     state.set_i64(
         &[
             "building",
@@ -317,6 +320,11 @@ pub(super) fn effective_training_speed(state: &mut PlayerState, slot_id: &str) -
         .unwrap_or(0.0)
 }
 
+pub(crate) fn remaining_training_seconds(total: f64, progress: f64, speed: f64) -> f64 {
+    let remaining = crate::room::speed::stable_points(total - progress, total);
+    crate::room::speed::work_ratio(remaining.max(0.0), speed)
+}
+
 pub(crate) fn refresh_training_speeds(state: &mut PlayerState, now: i64) -> RuleResult<usize> {
     let rooms = some_or!(training_rooms(state), return Ok(0));
     let mut changed = 0;
@@ -346,8 +354,8 @@ pub(crate) fn refresh_training_speeds(state: &mut PlayerState, now: i64) -> Rule
                     .and_then(|value| value.as_f64())
                     .unwrap_or(0.0);
             if inst > 0 && skill >= 0 && max_point > 0.0 {
-                let remaining = (max_point - process).max(0.0);
-                let eta = now.saturating_add((remaining / speed).ceil() as i64);
+                let seconds = remaining_training_seconds(max_point, process, speed);
+                let eta = now.saturating_add(seconds.ceil() as i64);
                 let Some(mut edit) = training_skill(state, inst, skill) else {
                     continue;
                 };

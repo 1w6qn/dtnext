@@ -107,6 +107,9 @@ pub fn upgrade_specialization(
         }
     }
     reset_training_room_waiting(state, room.slot, now)?;
+    if trainee_state(room.data) == SEAT_TRAINING && crate::accrue::building_clock(state).is_some() {
+        crate::recompute_char_scales_at(state, Some(package), now)?;
+    }
     out.applied = true;
     out.instant = true;
     out.complete_time = now;
@@ -258,7 +261,7 @@ fn schedule_training(
     let reduction = training_time_reduction(state, package, room, out.char_inst_id)?;
     let max_point = ((lvl_up_time as f64 * (1.0 - reduction)).round() as i64).max(1);
     let effective_speed = effective_training_speed(state, room.slot).max(0.01);
-    let completion_seconds = (max_point as f64 / effective_speed).ceil() as i64;
+    let completion_seconds = super::remaining_training_seconds(max_point as f64, 0.0, effective_speed).ceil() as i64;
     let deadline = now.saturating_add(completion_seconds.max(1));
     edit.start(deadline);
     edit.save(state, out.char_inst_id)?;

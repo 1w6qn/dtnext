@@ -86,6 +86,7 @@ pub struct PoolInfo {
     pub guarantee_target_6_count: i64,
     pub loop_target_6_count: i64,
     pub guarantee_target_6_char: String,
+    pub main_5_rarity_char_id: String,
     pub main_6_rarity_char_id: String,
     pub sub_6_rarity_char_id: String,
     pub attain_rare_6_num: i64,

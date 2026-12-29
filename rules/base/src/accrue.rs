@@ -221,7 +221,7 @@ fn accrue_training_with_package(
         }
         let speed = trainee.get("speed").and_then(Value::as_f64).unwrap_or(1.0).max(0.0);
         let before = trainee.get("processPoint").and_then(Value::as_f64).unwrap_or_default();
-        let after = before + elapsed * speed;
+        let after = crate::room::speed::stable_points(before + elapsed * speed, before);
         // 客户端 trainee 不含 maxPoint，训练上限保存在 dnExt。
         let max_point =
             crate::ext::ext_get(player, &["building", "trainingMaxPoint", slot_id.as_str()])
@@ -244,7 +244,7 @@ fn accrue_training_with_package(
         };
         if let Some(package) = package {
             let through = if completed && max_point > 0.0 && speed > 0.0 {
-                ts_f.min(last + ((max_point - before) / speed).max(0.0))
+                ts_f.min(last + crate::specialization::remaining_training_seconds(max_point, before, speed))
             } else if completed && complete_at > 0 {
                 ts_f.min(complete_at as f64)
             } else {
@@ -264,7 +264,7 @@ fn accrue_training_with_package(
         };
         player.set_f64(&crate::specialization::seat_path(&slot_id, "trainee", "processPoint"), progress)?;
         if completed {
-            player.set_i64(&crate::specialization::seat_path(&slot_id, "trainee", "state"), 2)?;
+            crate::specialization::mark_training_complete(player, &slot_id)?;
             out.rooms_completed += 1;
         }
         player.set_i64(&["building", "rooms", "TRAINING", &slot_id, "lastUpdateTime"], ts)?;

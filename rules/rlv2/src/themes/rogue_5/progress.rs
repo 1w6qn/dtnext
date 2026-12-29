@@ -10,10 +10,15 @@ fn highest_clear(state: &mut PlayerState, outer: &Value) -> Option<i64> {
         .filter(|grade| *grade >= 0)
 }
 
-fn played_normal(outer: &Value) -> bool {
+fn played_normal(state: &mut PlayerState, outer: &Value) -> bool {
     outer["buff"]["score"].i64_or_zero() > 0
         || outer["record"]["history"].array_items()
             .any(|row| row["mode"].as_str() == Some("NORMAL"))
+        || ExplorationCounts::load(state, THEME).played_normal()
+        || common::band_grades(outer).any(|(ending, grade)| ending.starts_with("ro5_ending_") && grade >= 0)
+        || outer["record"]["bandCnt"].object_values().any(|band| {
+            band.object_entries().any(|(id, count)| id.starts_with("ro5_ending_") && count.i64_or_zero() > 0)
+        })
 }
 
 fn challenges<'a>(detail: &Record<'a>) -> impl Iterator<Item = (&'a str, Record<'a>)> {
@@ -58,7 +63,7 @@ pub(crate) fn check_entry(
             }
         }
         "MONTH_TEAM" if grade == 0 => {
-            RuleError::reject_if(!played_normal(&outer) && saved(mode, grade) == 0, "请先进行一次常规行动")?;
+            RuleError::reject_if(!played_normal(state, &outer) && saved(mode, grade) == 0, "请先进行一次常规行动")?;
             let member = monthly::monthly_member(pkg, detail, THEME, predefined, now)
                 .or_bad_request("该界园游客尚未开放")?;
             return monthly::build_character(pkg, THEME, member).map(Some);
@@ -187,7 +192,7 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let Some(mut outer) = state.get(OUTER).filter(Value::is_object) else { return Ok(()) };
     let before = outer.clone();
     seed_mode::sync(&mut outer, &detail, now, None);
-    if !played_normal(&outer) {
+    if !played_normal(state, &outer) {
         if outer != before {
             state.set_value(OUTER, outer)?;
         }

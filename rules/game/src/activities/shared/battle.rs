@@ -99,13 +99,6 @@ pub(crate) enum BattleStage {
     Other,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BattleReport {
-    Standard,
-    MergeStats,
-    MergeStatsAndKills,
-}
-
 impl BattleStage {
     pub fn classify(stage: &str) -> Self {
         use BattleStage::*;
@@ -125,16 +118,6 @@ impl BattleStage {
             _ => SideStory::for_stage(stage)
                 .filter(|story| story.standard_stage(stage))
                 .map_or(Other, |story| story.kind),
-        }
-    }
-
-    pub fn report(self) -> BattleReport {
-        use BattleStage::*;
-        match self {
-            Act32Side | ArkOdc => BattleReport::MergeStatsAndKills,
-            Act5d0 | Act19Side | Act25Side | Act29Side | Act36Side | Act38Side | Act42Side
-            | Act46Side | Act55Side => BattleReport::MergeStats,
-            Act12Side | Act24Side | Act44Side | Act54Side | Other => BattleReport::Standard,
         }
     }
 }

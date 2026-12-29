@@ -163,16 +163,14 @@ pub fn parse_room_wide_relief_points(description: &str) -> Option<f64> {
 }
 
 pub fn parse_control_dorm_points(description: &str) -> Option<f64> {
-    if !description.contains("宿舍") || !description.contains("干员的心情每小时恢复") {
+    let (_, scope) = description.split_once("宿舍")?;
+    let (target, recovery) = scope.split_once("的心情每小时恢复")?;
+    // 精英干员等术语在目标名称和效果之间带有多层结束标签。
+    if !target.trim_end_matches("</>").ends_with("干员") {
         return None;
     }
-    let anchor = description.find("干员的心情每小时恢复")?;
-    let (_kind, value) = parse_next_stat_tag(&description[anchor..])?;
-    if value > 0.0 {
-        Some(value)
-    } else {
-        None
-    }
+    let (_, value) = parse_next_stat_tag(recovery)?;
+    (value > 0.0).then_some(value)
 }
 
 pub fn parse_mood_eliminate(description: &str) -> bool {

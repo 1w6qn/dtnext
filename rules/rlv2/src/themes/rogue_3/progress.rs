@@ -97,11 +97,8 @@ pub(crate) fn enter_zone(state: &mut PlayerState, pkg: &Package, current: &mut V
     }
 }
 
-fn highest_clear(outer: &Value) -> Option<i64> {
-    common::band_grades(outer)
-        .filter(|(id, _)| id.starts_with("ro3_ending_") && *id != "ro3_ending_c")
-        .map(|(_, grade)| grade)
-        .max()
+fn highest_clear(state: &mut PlayerState, outer: &Value) -> Option<i64> {
+    common::completed_grade(outer, "ro3_ending_", &ExplorationCounts::load(state, THEME))
 }
 
 fn normal_played(state: &mut PlayerState, outer: &Value) -> bool {
@@ -125,7 +122,7 @@ pub(crate) fn check_entry(
     let grade = args.mode_grade;
     RuleError::reject_if(!common::difficulty_open(detail, mode, grade, now), "该行动难度尚未开放")?;
     let outer = state.get(OUTER).unwrap_or(Value::Null);
-    RuleError::reject_if(mode == "NORMAL" && !common::normal_available(&outer, grade, highest_clear(&outer)), "请先完成上一级挑战自然")?;
+    RuleError::reject_if(mode == "NORMAL" && !common::normal_available(&outer, grade, highest_clear(state, &outer)), "请先完成上一级挑战自然")?;
     // 导入的存档可能缺少旧对局记录，已解锁的模式仍然有效。
     if mode != "NORMAL" && !normal_played(state, &outer)
         && outer["collect"]["modeGrade"][mode][grade.to_string()]["state"].i64_or_zero() == 0
@@ -144,8 +141,8 @@ pub(crate) fn check_entry(
     Ok(())
 }
 
-fn project_grades(outer: &mut Value, detail: &Record<'_>, now: i64) {
-    let highest = highest_clear(outer);
+fn project_grades(state: &mut PlayerState, outer: &mut Value, detail: &Record<'_>, now: i64) {
+    let highest = highest_clear(state, outer);
     for mode in ["NORMAL", "MONTH_TEAM", "CHALLENGE"] {
         for (grade, row) in common::mode_grades(detail, mode) {
             if !common::enrollment_open(detail, row.str("EnrollId"), now) {
@@ -191,7 +188,7 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     }
     let played = normal_played(state, &outer);
     crate::rogue_3_modes::sync_outer(state, pkg, &detail, &mut outer, played, now);
-    project_grades(&mut outer, &detail, now);
+    project_grades(state, &mut outer, &detail, now);
     for section in ["collect", "monthTeam", "challenge"] {
         if outer[section] != before[section] {
             state.set_value(&["rlv2", "outer", THEME, section], outer[section].take())?;
@@ -201,19 +198,7 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
 }
 
 pub(crate) fn has_clear(state: &mut PlayerState, ending: &str) -> bool {
-    if ExplorationCounts::load(state, THEME).ending_count("NORMAL", ending) > 0 {
-        return true;
-    }
-    state
-        .get(&["rlv2", "outer", THEME, "record", "bandCnt"])
-        .and_then(|rows| {
-            rows.as_object().map(|bands| {
-                bands
-                    .values()
-                    .any(|band| band[ending].i64_or_zero() > 0)
-            })
-        })
-        .unwrap_or(false)
+    ExplorationCounts::has_normal_ending(state, THEME, |id| id == ending)
 }
 
 pub(crate) fn settle(
@@ -231,12 +216,13 @@ pub(crate) fn settle(
     if success && !ending.is_empty() {
         let grade = (mode == "NORMAL" && ending != "ro3_ending_c").then(|| brief["modeGrade"].i64_or_zero());
         let counts = ExplorationCounts::record(state, THEME, mode, grade, Some(ending))?;
-        let count = ["NORMAL", "MONTH_TEAM"].into_iter()
-            .map(|mode| counts.ending_count(mode, ending))
-            .fold(0_i64, i64::saturating_add);
-        crate::endbook::project_witnessed_clear(pkg, &detail, THEME, outer, ending, count, now);
         if matches!(mode, "NORMAL" | "MONTH_TEAM") {
+            let count = counts.ending_count("NORMAL", ending)
+                .saturating_add(counts.ending_count("MONTH_TEAM", ending));
+            crate::endbook::project_witnessed_clear(pkg, &detail, THEME, outer, ending, count, now);
             crate::endbook::project_battle_conditions(state, pkg, &detail, outer, ending, now);
+        } else {
+            crate::endbook::project_ending_picture(pkg, &detail, THEME, outer, ending, now);
         }
     }
     if mode != "NORMAL" {
@@ -254,6 +240,6 @@ pub(crate) fn settle(
         }
     }
     crate::rogue_3_modes::sync_outer(state, pkg, &detail, outer, true, now);
-    project_grades(outer, &detail, now);
+    project_grades(state, outer, &detail, now);
     Ok(())
 }

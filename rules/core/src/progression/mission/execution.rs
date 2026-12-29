@@ -154,9 +154,9 @@
     }
 
     pub enum ProgressUpdate {
-        /// 达标后停计。未领取的周期链头须继续记录后继所需的累计量。
+        /// 达标后停计。
         Increment(i64),
-        /// 战报累计允许在已达标后继续增加。
+        /// 非周期战报允许在已达标后继续增加。
         Accumulate(i64),
         /// 按内容定义回算目标，保留存档中的超额进度。
         Maximum(i64),
@@ -185,6 +185,9 @@
             index: &MissionIndex,
             meta: &MissionDef,
         ) -> RuleResult<bool> {
+            if let Some(tiers) = index.periodic_tiers.get(&meta.id) {
+                return self.apply_tiers(state, tiers);
+            }
             // 导入后可能先收到业务事件，再进行首次同步。缺失进度不能吞掉这次事件。
             let mut current = first_progress(state, meta).unwrap_or_default();
             if current.target <= 0 {
@@ -194,9 +197,7 @@
             let mut next = current;
             match self {
                 Self::Increment(delta) if delta > 0 => {
-                    let required = current.target;
-                    let limit = index.periodic_limits.get(&meta.id).copied().unwrap_or(0);
-                    if required <= 0 || current.value >= required.max(limit) {
+                    if current.reached() {
                         return Ok(false);
                     }
                     next.value = current.value.saturating_add(delta);
@@ -215,5 +216,32 @@
                 return Ok(false);
             }
             next.write(state, meta, MISSION_STATE_ACTIVE)
+        }
+
+        fn apply_tiers(
+            self,
+            state: &mut PlayerState,
+            tiers: &[Arc<MissionDef>],
+        ) -> RuleResult<bool> {
+            // 领取前置只改变可领状态。同条件各档共享累计值，分别按目标封顶。
+            let mut total = 0;
+            let mut pending = Vec::with_capacity(tiers.len());
+            for tier in tiers {
+                let phase = state_of(state, &tier.ty, &tier.id);
+                if matches!(phase, MISSION_STATE_LOCKED | MISSION_STATE_ACTIVE) {
+                    total = total.max(saved_value(state, tier));
+                    pending.push((tier, phase));
+                }
+            }
+            let value = match self {
+                Self::Increment(delta) | Self::Accumulate(delta) if delta > 0 => total.saturating_add(delta),
+                Self::Maximum(observed) if observed >= 0 => total.max(observed),
+                _ => return Ok(false),
+            };
+            let mut changed = false;
+            for (tier, phase) in pending {
+                changed |= set_node(state, tier, phase, target_of(tier), value)?;
+            }
+            Ok(changed)
         }
     }

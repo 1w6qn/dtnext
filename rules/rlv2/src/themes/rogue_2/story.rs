@@ -443,7 +443,7 @@ pub(crate) fn record_clear(
             common::record_band(outer, band, ending, grade, grade);
         }
     }
-    endbook::project_ending_picture(pkg, detail, THEME, outer, ending, now);
+    endbook::project_witnessed_clear(pkg, detail, THEME, outer, ending, counts.total_clears(ending), now);
     let books = some_or!(super::archive::archive_rows(detail, "Endbook"), return Ok(()));
     let Some(book) = books.records()
         .filter_map(|row| row.table("Value"))
@@ -451,7 +451,6 @@ pub(crate) fn record_clear(
     else {
         return Ok(());
     };
-    let clears = counts.total_clears(ending);
     let battle_condition = crate::ext::ext_get(state, ENDBOOK_BATTLE)
         .is_some_and(|value| value.as_str() == Some(ending));
     for item in book.records("ClientEndbookItemDatas") {
@@ -463,7 +462,6 @@ pub(crate) fn record_clear(
         }
         outer["collect"]["endBook"][id] = match item.i64("SortId") {
             Some(1) => json!({"state": 1, "progress": null}),
-            Some(2) => endbook::repeated_ending_progress(clears),
             Some(3) if battle_condition => json!({"state": 1, "progress": null}),
             _ => continue,
         };

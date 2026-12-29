@@ -7,6 +7,7 @@ const CREDIT_UNLOCK_FIELD: &str = "CreditUnlockGroup";
 pub const RESET_OFFSET_SECS: i64 = 4 * 3600;
 const OPENING_SPENT: &[&str] = &["shop", "socialDayOpeningSpent"];
 const DAY_KEY: [&str; 2] = ["shop", "socialDay"];
+pub(crate) const PENDING_OVERFLOW_NOTICE: &[&str] = &["shop", "creditOverflowNotice"];
 const FIRST_OVERFLOW: &[&str] = &["shop", "creditOverflowKept"];
 const CARRYOVER_DAY: &[&str] = &["shop", "creditCarryoverDay"];
 
@@ -42,6 +43,8 @@ pub fn settle_daily_carryover(
             if balance > limit {
                 let first = crate::ext::ext_get_i64(candidate, FIRST_OVERFLOW).unwrap_or(0) == 0;
                 if first {
+                    let at = crate::reset::game_day_start_from_key(previous + 1);
+                    crate::ext::ext_set(candidate, PENDING_OVERFLOW_NOTICE, json!([at, limit]))?;
                     crate::ext::ext_set_i64(candidate, FIRST_OVERFLOW, 1)?;
                 }
                 // 首次超额只豁免一个结算日，离线期间的第二个凌晨仍须清零超额部分。

@@ -86,6 +86,49 @@ impl Clock {
         }
     }
 
+    fn update_cap(&mut self, state: &mut PlayerState, package: &Package, raw: Clock, now: i64) {
+        let level = state.get_i64_or_zero(&["status", "level"]);
+        let levels = crate::gamedata::player_levels(package);
+        let Some(curve) = levels.as_ref() else { return };
+        let Some(latest) = curve.max_ap(level) else { return };
+        if raw.cap == latest || ext_get_i64(state, EDITED_CAP) == Some(raw.cap) {
+            return;
+        }
+        if raw.cap <= 0 {
+            self.cap = latest;
+            self.at = self.at.max(now);
+            return;
+        }
+        let base = curve.level_up_ap(level);
+        let Some(previous) = curve.previous_max_ap(level) else { return };
+        if Some(raw.cap) != base && raw.cap != previous {
+            return;
+        }
+        let registered = state.get_i64_or_zero(&["status", "registerTs"]);
+        let last = raw.at.max(state.get_i64_or_zero(&["status", "lastOnlineTs"]));
+        // 上限和补偿一起入账。缺少版本更新前的注册、登录记录时只纠正旧默认值。
+        for (activity, cap) in [(crate::activity::act38side::ORIGINAL, previous), ("act4mainss", latest)] {
+            if self.cap >= cap {
+                continue;
+            }
+            let start = package.activity_info(activity).and_then(|row| row.i64("StartTime")).filter(|&ts| ts > 0);
+            if start.is_some_and(|ts| now < ts) {
+                break;
+            }
+            let predates = start.is_some_and(|ts| (1..ts).contains(&last));
+            if raw.cap == previous && !predates {
+                return;
+            }
+            if self.balance >= self.cap {
+                self.at = self.at.max(now);
+            }
+            if predates && start.is_some_and(|ts| (1..ts).contains(&registered)) {
+                self.balance = self.balance.saturating_add(cap - self.cap);
+            }
+            self.cap = cap;
+        }
+    }
+
     fn convert(self, now: i64, next: i64) -> Self {
         if self.period == Some(next) {
             return self.settle(now);
@@ -126,11 +169,12 @@ impl Reading {
             at: state.get_i64_or_zero(AT),
             period: ext_get_i64(state, PERIOD).filter(|&x| x > 0),
         };
-        Self {
-            raw,
-            effective: content_period.map_or(raw, |period| raw.convert(now, period)),
-            content_period,
+        let mut effective = raw;
+        if let (Some(package), Some(period)) = (package, content_period) {
+            effective = raw.convert(now, period);
+            effective.update_cap(state, package, raw, now);
         }
+        Self { raw, effective, content_period }
     }
 
     fn write(&self, state: &mut PlayerState) -> RuleResult {
@@ -176,29 +220,6 @@ pub fn refresh_ap_clock(
         return Ok(());
     }
     let clock = &mut reading.effective;
-    let level = state.get_i64_or_zero(&["status", "level"]);
-    let corrected = package.and_then(|package| {
-        let levels = crate::gamedata::player_levels(package);
-        let curve = levels.as_ref().as_ref()?;
-        if clock.cap > 0 {
-            let before_anniversary = curve.previous_max_ap(level) == Some(clock.cap)
-                && package.activity_info("act4mainss").and_then(|row| row.i64("StartTime"))
-                    .is_some_and(|start| (1..start).contains(&reading.raw.at));
-            if (!before_anniversary && curve.level_up_ap(level) != Some(clock.cap))
-                || ext_get_i64(state, EDITED_CAP) == Some(clock.cap)
-            {
-                return None;
-            }
-        }
-        curve.max_ap(level)
-    });
-    if let Some(cap) = corrected {
-        // 只纠正旧默认值。旧上限已经停表的时间不能按新上限重复结算。
-        if clock.balance >= clock.cap {
-            clock.at = now.max(clock.at);
-        }
-        clock.cap = cap;
-    }
     if clock.at <= 0 && clock.cap > 0 && now > 0 {
         clock.at = now;
     } else if reading.raw.period == clock.period && reading.raw.cap == clock.cap {

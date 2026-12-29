@@ -120,7 +120,7 @@ fn ap_buy_threshold(package: &Package) -> Option<i64> {
 }
 
 pub struct ExpiredConsumables {
-    instances: Vec<(i64, String, String)>,
+    instances: Vec<(&'static [&'static str], String, String)>,
     ap: std::collections::BTreeMap<i64, i64>,
 }
 
@@ -130,7 +130,18 @@ impl ExpiredConsumables {
     ) -> RuleResult<(Option<Self>, i64)> {
         let mut next = i64::MAX;
         let mut expired = Self { instances: Vec::new(), ap: Default::default() };
-        let Some(items) = state.object_rows(&["consumable"]) else { return Ok((None, next)) };
+        for path in consumable::LOCATIONS {
+            next = next.min(expired.scan_stock(state, package, now, path)?);
+        }
+        expired.instances.sort_unstable();
+        Ok(((!expired.instances.is_empty()).then_some(expired), next))
+    }
+
+    fn scan_stock(
+        &mut self, state: &mut PlayerState, package: &Package, now: i64, path: &'static [&'static str],
+    ) -> RuleResult<i64> {
+        let mut next = i64::MAX;
+        let Some(items) = state.object_rows(path) else { return Ok(next) };
         for (id, stock) in items {
             for (inst, row) in stock.entries() {
                 let Some(ts) = row.get_i64("ts").filter(|&ts| ts > 0) else { continue };
@@ -152,21 +163,20 @@ impl ExpiredConsumables {
                             let ap = supply.require_i64("Ap")?;
                             RuleError::internal_if(ap <= 0, "理智药剂回复量无效")?;
                             if count > 0 {
-                                let total = expired.ap.entry(ts).or_default();
+                                let total = self.ap.entry(ts).or_default();
                                 *total = total.saturating_add(ap.saturating_mul(count));
                             }
                         }
                     }
-                    "EXTERMINATION_AGENT" | "VOUCHER_CGACHA" | "VOUCHER_PICK"
-                    | "RENAMING_CARD" | "MATERIAL_ISSUE_VOUCHER" => {}
-                    _ if crate::gacha::TicketSource::for_kind(kind).is_some() => {}
+                    // 寻访数据契约由商店按期次兑换为寻访参数模型。
+                    "LMTGS_COIN" => continue,
+                    _ if dtnext_rules_core::item::is_consumable_type(kind) => {}
                     _ => continue,
                 }
-                expired.instances.push((ts, id.to_string(), inst.to_owned()));
+                self.instances.push((path, id.to_string(), inst.to_owned()));
             }
         }
-        expired.instances.sort_unstable();
-        Ok(((!expired.instances.is_empty()).then_some(expired), next))
+        Ok(next)
     }
 
     pub fn apply(self, state: &mut PlayerState, package: &Package) -> RuleResult {
@@ -179,8 +189,8 @@ impl ExpiredConsumables {
             }
             crate::system_push::enqueue(state, "apSupplyAutoUse", json!({}))?;
         }
-        for (_, id, inst) in self.instances {
-            state.remove_value_with_delta(&["consumable", &id, &inst])?;
+        for (path, id, inst) in self.instances {
+            state.remove_value_with_delta(&[path, &[id.as_str(), inst.as_str()]].concat())?;
         }
         Ok(())
     }

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::battle_stats::char_counter;
+use dtnext_rules_core::battle_stats::{char_counter, enemy_fell, nonnegative_stat};
 use dtnext_rules_core::character::{char_row, character_rarity, record_profession, ProfileRow};
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_state::ObjectRow;
@@ -215,6 +215,20 @@ impl StatView {
                 view.damage.entry(id.to_owned()).or_default().total = Some(value.saturating_neg().max(0));
             } else if value > 0 {
                 view.extra.insert(name.clone(), value);
+            }
+        }
+        // 客户端可同时上报两种计数。逐敌人补齐缺项，保留显式的零值。
+        for row in stats["enemyStats"].array_items() {
+            let key = &row["Key"];
+            if !enemy_fell(key) {
+                continue;
+            }
+            let Some(id) = key.field_str("enemyId") else { continue };
+            let name = format!("SIMPLE,{id},fall_down");
+            if stats["extraBattleInfo"].get(&name).is_none() {
+                let Some(count) = nonnegative_stat(&row["Value"]) else { continue };
+                view.has_extra = true;
+                add_count(&mut view.extra, &name, count);
             }
         }
         if let Some(rows) = stats.field_object("charList") {

@@ -15,8 +15,11 @@ pub(super) fn saved_records(state: &mut PlayerState) -> Value {
     outer
 }
 
-fn highest_clear(outer: &Value) -> Option<i64> {
-    common::best_grade_with_history(outer, "ro6_ending_").filter(|grade| *grade >= 0)
+fn highest_clear(state: &mut PlayerState, outer: &Value, endings: &BTreeMap<String, EndingClear>) -> Option<i64> {
+    common::best_grade_with_history(outer, "ro6_ending_")
+        .max(ExplorationCounts::load(state, THEME).normal_grade())
+        .max(endings.values().map(|row| row.grade).max())
+        .filter(|grade| *grade >= 0)
 }
 
 pub(crate) fn check_entry(
@@ -26,7 +29,8 @@ pub(crate) fn check_entry(
     now: i64,
 ) -> RuleResult {
     let outer = saved_records(state);
-    let unlocked = common::normal_grade_state(grade, highest_clear(&outer)) > 0
+    let endings = ending_clears(state, &outer, "NORMAL");
+    let unlocked = common::normal_grade_state(grade, highest_clear(state, &outer, &endings)) > 0
         || state.get_i64(&["rlv2", "outer", THEME, "collect", "modeGrade", "NORMAL", &grade.to_string(), "state"])
             .is_some_and(|s| s > 0);
     RuleError::reject_if(!common::difficulty_open(detail, "NORMAL", grade, now), "该保密等级尚未开放")?;
@@ -34,14 +38,19 @@ pub(crate) fn check_entry(
     Ok(())
 }
 
-fn sync_grades(outer: &mut Value, detail: &Record<'_>, now: i64) {
-    let clear = highest_clear(outer);
+fn sync_clears(
+    state: &mut PlayerState, outer: &mut Value, detail: &Record<'_>, now: i64,
+) -> BTreeMap<String, EndingClear> {
+    let endings = ending_clears(state, outer, "NORMAL");
+    let clear = highest_clear(state, outer, &endings);
     for (grade, row) in common::mode_grades(detail, "NORMAL") {
         if !common::enrollment_open(detail, row.str("EnrollId"), now) {
             continue;
         }
         common::sync_grade(outer, "NORMAL", grade, common::normal_grade_state(grade, clear));
     }
+    open_clear_bands(outer, detail, now, &endings);
+    endings
 }
 
 fn unlocked_band(outer: &Value, id: &str) -> bool {
@@ -87,6 +96,13 @@ pub fn ending_clears(
             row.count = row.count.max(count);
         }
     }
+    let counts = ExplorationCounts::load(state, THEME);
+    for id in counts.endings(mode).filter(|id| id.starts_with("ro6_ending_")) {
+        let row = clears.entry(id.to_owned()).or_default();
+        row.count = row.count.max(counts.ending_count(mode, id));
+    }
+    // 最近对局、分队和累计记录可能覆盖同一次通关，分别计数后取最大值。
+    let mut history = BTreeMap::<&str, i64>::new();
     for entry in outer["record"]["history"].array_items() {
         if entry["result"].as_i64() != Some(1) || entry["mode"].as_str() != Some(mode) {
             continue;
@@ -96,7 +112,9 @@ pub fn ending_clears(
             .filter(|id| id.starts_with("ro6_ending_"))
         {
             let row = clears.entry(id.to_owned()).or_default();
-            row.count = row.count.max(1);
+            let count = history.entry(id).or_default();
+            *count += 1;
+            row.count = row.count.max(*count);
             row.grade = row.grade.max(entry["modeGrade"].i64_or_zero());
             row.last = row.last.max(entry["endTs"].i64_or_zero());
         }
@@ -238,9 +256,7 @@ pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResu
     {
         outer["collect"]["band"]["rogue_6_band_22"] = json!({"state":1,"progress":null});
     }
-    sync_grades(&mut outer, &detail, now);
-    let endings = ending_clears(state, &outer, "NORMAL");
-    open_clear_bands(&mut outer, &detail, now, &endings);
+    let endings = sync_clears(state, &mut outer, &detail, now);
     if outer["collect"]["modeGrade"] != grades || outer["collect"]["band"] != bands {
         let path = ["rlv2", "outer", THEME, "collect"];
         let mut collect = state.get(&path).unwrap_or_default();
@@ -332,8 +348,6 @@ pub(crate) fn settle(
         unlock_professions(pkg, outer, current);
     }
     common::record_history(outer, &detail, THEME, brief, success, now);
-    sync_grades(outer, &detail, now);
-    let endings = ending_clears(state, outer, "NORMAL");
-    open_clear_bands(outer, &detail, now, &endings);
+    sync_clears(state, outer, &detail, now);
     Ok(())
 }

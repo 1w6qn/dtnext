@@ -17,8 +17,8 @@ use room::{
 pub(crate) use completion::clear_stale_completed_training;
 pub use completion::complete_upgrade_specialization;
 pub(crate) use room::{
-    reconcile_training_staffing, refresh_training_speeds, seat_path, training_deadline,
-    translate_training_deadline,
+    mark_training_complete, reconcile_training_staffing, refresh_training_speeds,
+    remaining_training_seconds, seat_path, training_deadline, translate_training_deadline,
 };
 pub use upgrade::upgrade_specialization;
 

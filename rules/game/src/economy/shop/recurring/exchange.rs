@@ -3,6 +3,14 @@ use super::*;
 mod pools;
 use pools::PoolOffers;
 
+const FIRST_CLASSIC: &str = "CLASSIC_37_0_1";
+
+// 2023-04-06 的首池预载时间在维护期间，两个凭证区随版本开放才可兑换。
+fn classic_launch(pkg: &Package) -> Option<i64> {
+    let open = pkg.gacha_pool(FIRST_CLASSIC)?.i64("OpenTime")?;
+    Some(open.max(date("2023-04-06 16:00")?))
+}
+
 impl ShopTables {
     pub(crate) fn exchange_at(
         &self,
@@ -15,14 +23,18 @@ impl ShopTables {
         let Some(pkg) = package.filter(|_| self.original) else {
             return Cow::Borrowed(table);
         };
+        let month = ExchangeMonth::at(now);
         let mut rows: Vec<_> = table["goodList"]
             .array_items()
-            .filter(|r| good_window_open(r, now))
-            .cloned()
+            .filter_map(|row| {
+                if kind == ShopListKind::Extra && row["item"]["id"] == "mod_unlock_token" {
+                    month.extra_module(row)
+                } else {
+                    good_window_open(row, now).then(|| row.clone())
+                }
+            })
             .collect();
-        let month = ExchangeMonth::at(now);
         if kind == ShopListKind::Extra {
-            month.append_extra(table, &mut rows);
             return Cow::Owned(json!({"goodList":rows}));
         }
         let Some(gacha) = gacha else {
@@ -32,19 +44,21 @@ impl ShopTables {
         let prefix = if high { "HS" } else { "KS" };
         let progress = month.append_monthly(pkg, table, &mut rows, high, prefix);
         for pool in gacha.active_pools(now) {
-            PoolOffers {
-                rows: &mut rows,
-                pool,
-                pkg,
-                prefix,
-            }
-            .append_goods(&self.exchange_facts, high, now);
+            let start = if pool.pool_id == FIRST_CLASSIC {
+                let Some(open) = classic_launch(pkg).filter(|&ts| ts <= now) else { continue };
+                open
+            } else {
+                pool.open_time
+            };
+            PoolOffers { rows: &mut rows, pool, start, pkg, prefix }
+                .append_goods(&self.exchange_facts, high, now);
         }
         Cow::Owned(finish(table, rows, progress))
     }
 }
 
 struct ExchangeMonth {
+    now: i64,
     index: i64,
     start: i64,
     end: i64,
@@ -54,29 +68,28 @@ impl ExchangeMonth {
     fn at(now: i64) -> Self {
         let (year, month, start, end) = month(now);
         Self {
+            now,
             index: year * 12 + month,
             start,
             end,
         }
     }
 
-    fn append_extra(&self, table: &Value, rows: &mut Vec<Value>) {
-        let Some((old, anchor)) = table["goodList"]
-            .array_items()
-            .find(|r| r["item"]["id"] == "mod_unlock_token")
-            .and_then(|old| Some((old, old.field_i64("goodEndTime")?)))
-        else {
-            return;
-        };
-        let (year, month, _, _) = month(anchor);
-        let n = 22 + self.index - year * 12 - month;
-        if n > 0 && !rows.iter().any(|r| r["item"]["id"] == "mod_unlock_token") {
-            let mut row = old.clone();
-            row["goodId"] = json!(format!("ES_xShdShopMonth{n}_1"));
-            row["goodStartTime"] = json!(self.start);
-            row["goodEndTime"] = json!(self.end);
-            rows.push(row);
+    fn extra_module(&self, template: &Value) -> Option<Value> {
+        // 采购凭证区的历史货单只有截止时间。从第九章开放起，每个游戏月独立限购。
+        let start = self.start.max(date("2021-09-17 16:00")?);
+        if self.now < start {
+            return None;
         }
+        let anchor = Self::at(template.field_i64("goodEndTime")?);
+        let issue = template.field_str("goodId")?
+            .strip_prefix("ES_xShdShopMonth")?.strip_suffix("_1")?.parse::<i64>().ok()?;
+        let issue = issue + self.index - anchor.index;
+        let mut row = template.clone();
+        row["goodId"] = json!(format!("ES_xShdShopMonth{issue}_1"));
+        row["goodStartTime"] = json!(start);
+        row["goodEndTime"] = json!(self.end);
+        Some(row)
     }
 
     fn append_monthly(
@@ -126,11 +139,19 @@ impl ExchangeMonth {
                 }
                 format!("{}{}", &prog[..3], issue)
             };
+            let launch = if is_mod {
+                date("2021-08-03 16:00")
+            } else if !high || prog.starts_with("CCC") {
+                classic_launch(pkg)
+            } else {
+                Some(self.start)
+            };
+            let Some(start) = launch.filter(|&ts| ts <= self.now) else { continue };
             let new_id = format!("{prefix}_{}", base_index + shift);
             if !rows.iter().any(|r| r["goodId"] == new_id) {
                 let mut row = old.clone();
                 row["goodId"] = json!(new_id);
-                row["goodStartTime"] = json!(self.start);
+                row["goodStartTime"] = json!(self.start.max(start));
                 row["goodEndTime"] = json!(self.end);
                 if !is_mod {
                     row["progressGoodId"] = json!(prog_id);

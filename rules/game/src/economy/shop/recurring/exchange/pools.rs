@@ -4,6 +4,7 @@ use crate::PoolInfo;
 pub(super) struct PoolOffers<'a> {
     pub(super) rows: &'a mut Vec<Value>,
     pub(super) pool: &'a PoolInfo,
+    pub(super) start: i64,
     pub(super) pkg: &'a Package,
     pub(super) prefix: &'static str,
 }
@@ -46,10 +47,12 @@ impl PoolOffers<'_> {
         let pool = self.pool;
         let pool_id = pool.pool_id.as_str();
         let pkg = self.pkg;
+        // 常驻中坚的进店顺序取自 DynMeta，普通 UP 列表没有这个顺序保证。
+        let main = [pool.main_6_rarity_char_id.as_str(), pool.main_5_rarity_char_id.as_str()];
         for (i, slot) in [(0, 1), (1, 2)] {
-            let named = terms[i].as_str().filter(|id| {
-                dtnext_rules_core::character::char_rarity(pkg, id) == Some(if i == 0 { 5 } else { 4 })
-            });
+            let named = terms[i].as_str()
+                .or_else(|| (!main[i].is_empty()).then_some(main[i]))
+                .filter(|id| dtnext_rules_core::character::char_rarity(pkg, id) == Some(if i == 0 { 5 } else { 4 }));
             let dynamic = if pool.rule_type == "FESCLASSIC" {
                 pkg.record(
                     dtnext_rules_core::tables::GACHA_TABLE,
@@ -127,7 +130,7 @@ impl PoolOffers<'_> {
         if self
             .rows
             .iter()
-            .any(|r| r["item"]["id"] == item && r["goodStartTime"] == pool.open_time)
+            .any(|r| r["item"]["id"] == item && r["goodStartTime"] == self.start)
         {
             return;
         }
@@ -139,7 +142,7 @@ impl PoolOffers<'_> {
             "priority":if slot <= 4 {1} else {2}, "number":slot, "goodType":"NORMAL",
             "item":{"id":item,"type":ty,"count":1}, "progressGoodId":null,
             "price":price,"originPrice":price,"discount":0, "availCount":limit,
-            "goodStartTime":pool.open_time,"goodEndTime":pool.end_time,
+            "goodStartTime":self.start,"goodEndTime":pool.end_time,
         }));
     }
 }

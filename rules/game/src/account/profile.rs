@@ -15,7 +15,7 @@ const NICKNAME_SENSITIVE_WORDS: &[&str] = &["admin", "ban", "banned", "forbidden
 pub const DIAMOND_SHARD_INSUFFICIENT_MSG: &str = "至纯源石不足，是否前往商店购买至纯源石？";
 
 pub fn evaluate_nick_name(nick_name: &str) -> i64 {
-    if nick_name.is_empty() {
+    if nick_name.trim().is_empty() || nick_name.chars().any(char::is_control) {
         return NICKNAME_INVALID_LENGTH;
     }
     let lower = nick_name.to_lowercase();
@@ -125,16 +125,11 @@ pub fn bind_nick_name(state: &mut PlayerState, nick_name: &str) -> RuleResult<i6
     if result != NICKNAME_ACCEPTED {
         return Ok(result);
     }
-    if super::onboarding::started(state) {
-        if nick_name.trim().is_empty() || nick_name.chars().any(char::is_control) {
-            return Ok(NICKNAME_INVALID_LENGTH);
+    if let Some(existing) = state.get_str(&["status", "nickName"]).filter(|name| !name.is_empty()) {
+        if existing == nick_name {
+            return Ok(NICKNAME_ACCEPTED);
         }
-        if let Some(existing) = state.get_str(&["status", "nickName"]).filter(|name| !name.is_empty()) {
-            if existing == nick_name {
-                return Ok(NICKNAME_ACCEPTED);
-            }
-            return Err(RuleError::bad_request("角色已命名，请使用改名卡"));
-        }
+        return Err(RuleError::bad_request("角色已命名，请使用改名卡"));
     }
     state.set_value(&["status", "nickName"], Value::from(nick_name))?;
     Ok(NICKNAME_ACCEPTED)

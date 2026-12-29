@@ -13,7 +13,11 @@ pub(crate) fn ended(state: &mut PlayerState, ending: &str) -> bool {
     if crate::ext::ext_get_i64(state, &["rlv2", "jiyuanEndings", ending]) == Some(1) {
         return true;
     }
-    // 导入档可能已有官服结局记录，但没有服务端的训练快照。
+    let matches = |id: &str| id.starts_with("ro5_ending_") && (ending == "any" || ending == id);
+    if ExplorationCounts::has_normal_ending(state, THEME, matches) {
+        return true;
+    }
+    // 较早的导入档可能只保留最近对局。
     let rows = state.get(&["rlv2", "outer", THEME, "record", "history"]);
     rows.as_ref()
         .and_then(Value::as_array)
@@ -28,9 +32,7 @@ pub(crate) fn ended(state: &mut PlayerState, ending: &str) -> bool {
                 None => mode.is_none_or(|value| value == "NORMAL")
                     && entry["success"].as_i64() == Some(1),
             };
-            cleared && entry["ending"].as_str().is_some_and(|id| {
-                id.starts_with("ro5_ending_") && (ending == "any" || ending == id)
-            })
+            cleared && entry["ending"].as_str().is_some_and(matches)
         })
 }
 

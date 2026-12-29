@@ -34,27 +34,34 @@ pub struct SyncCache {
 struct PeriodCheck<T> {
     source: Weak<T>,
     partition: PartitionStamp,
-    extension: Option<ObjectStamp>,
+    related_path: [&'static str; 2],
+    related: Option<ObjectStamp>,
     valid: std::ops::Range<i64>,
 }
 
 impl<T> PeriodCheck<T> {
     fn capture(
-        state: &mut PlayerState, key: &str, source: &Arc<T>, valid: std::ops::Range<i64>,
+        state: &mut PlayerState,
+        key: &'static str,
+        related_root: &'static str,
+        source: &Arc<T>,
+        valid: std::ops::Range<i64>,
     ) -> Option<Arc<Self>> {
         Some(Arc::new(Self {
             source: Arc::downgrade(source),
             partition: state.partition_stamp(key)?,
-            extension: state.object_stamp(&[crate::ext::EXT, key]),
+            related_path: [related_root, key],
+            related: state.object_stamp(&[related_root, key]),
             valid,
         }))
     }
 
-    fn matches(&self, state: &mut PlayerState, key: &str, source: &Arc<T>, now: i64) -> bool {
+    fn matches(&self, state: &mut PlayerState, source: &Arc<T>, now: i64) -> bool {
+        let [_, key] = self.related_path;
         self.valid.contains(&now)
             && self.source.as_ptr() == Arc::as_ptr(source)
             && state.partition_stamp(key).is_some_and(|stamp| self.partition.matches(&stamp))
-            && match (&self.extension, state.object_stamp(&[crate::ext::EXT, key])) {
+            && match (&self.related, state.object_stamp(&self.related_path)) {
                 (Some(a), Some(b)) => a.matches(&b),
                 (None, None) => true,
                 _ => false,
@@ -73,12 +80,12 @@ impl SyncCache {
     pub fn expiring_items(
         &mut self, state: &mut PlayerState, package: &Arc<Package>, now: i64,
     ) -> RuleResult<Option<crate::item::ExpiredConsumables>> {
-        if self.consumables.as_ref().is_some_and(|check| check.matches(state, "consumable", package, now)) {
+        if self.consumables.as_ref().is_some_and(|check| check.matches(state, package, now)) {
             return Ok(None);
         }
         let (due, next) = crate::item::ExpiredConsumables::scan(state, package, now)?;
         if due.is_none() {
-            self.consumables = PeriodCheck::capture(state, "consumable", package, now..next);
+            self.consumables = PeriodCheck::capture(state, "consumable", "reslock", package, now..next);
         }
         Ok(due)
     }
@@ -101,18 +108,20 @@ impl SyncCache {
     pub fn refresh_recal_rune(
         &mut self, state: &mut PlayerState, tables: &Arc<RecalRuneTables>, now: i64,
     ) -> RuleResult {
-        if self.recal.as_ref().is_some_and(|c| c.matches(state, recal_rune::ROOT, tables, now)) {
+        if self.recal.as_ref().is_some_and(|c| c.matches(state, tables, now)) {
             return Ok(());
         }
         tables.sync_progress(state, now)?;
-        self.recal = PeriodCheck::capture(state, recal_rune::ROOT, tables, now..tables.next_opening(now));
+        self.recal = PeriodCheck::capture(
+            state, recal_rune::ROOT, crate::ext::EXT, tables, now..tables.next_opening(now),
+        );
         Ok(())
     }
 
     pub fn refresh_tower_push(
         &mut self, state: &mut PlayerState, package: &Arc<Package>, now: i64,
     ) -> RuleResult<Vec<serde_json::Value>> {
-        if self.tower.as_ref().is_some_and(|c| c.matches(state, "tower", package, now)) {
+        if self.tower.as_ref().is_some_and(|c| c.matches(state, package, now)) {
             return Ok(Vec::new());
         }
         let before = tower::UnlockSnapshot::capture(state);
@@ -121,7 +130,7 @@ impl SyncCache {
             return Ok(before.after(state));
         }
         self.tower = tower::next_idle_check(state, package, now)
-            .and_then(|end| PeriodCheck::capture(state, "tower", package, now..end));
+            .and_then(|end| PeriodCheck::capture(state, "tower", crate::ext::EXT, package, now..end));
         Ok(Vec::new())
     }
 
