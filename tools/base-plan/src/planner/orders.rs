@@ -31,12 +31,9 @@ impl Model<'_> {
                 .filter(|cost| cost.id == GOLD_BAR)
                 .map(|cost| cost.count)
                 .sum();
-            let lmd = receipt
-                .gain
-                .filter(|gain| gain.id == LMD && gain.item_type == "GOLD")
-                .map_or(0, |gain| gain.count);
             deliveries.push(json!({
-                "slotId": order.slot, "orderId": receipt.inst_id, "goldBars": bars, "lmd": lmd
+                "slotId": order.slot, "orderId": receipt.inst_id,
+                "goldBars": bars, "lmd": receipt.gain.count
             }));
         }
         Ok(deliveries)

@@ -101,6 +101,12 @@ impl Model<'_> {
             self.tick.package,
         )?;
         if result.applied {
+            rules::trading::accrue_trading_with_package(
+                state,
+                self.trading,
+                self.tick.package,
+                now,
+            )?;
             self.refresh_trade(state, slot, now)?;
         }
         Ok(result)

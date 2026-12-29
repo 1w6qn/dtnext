@@ -4,6 +4,9 @@ use super::*;
 pub(crate) fn idle(
     state: &mut PlayerState, package: &Package, slot: &str, now: i64,
 ) -> RuleResult<bool> {
+    if awaiting_stop(state, slot, now) {
+        return Ok(false);
+    }
     if state.get_i64(&path(slot, "state")) != Some(1)
         || state.get_i64_or_zero(&path(slot, "remainSolutionCnt")) <= 0
     {
@@ -59,10 +62,26 @@ fn staffed(state: &mut PlayerState, slot_id: &str) -> bool {
     crate::room::room_members(state, slot_id).next().is_some()
 }
 
-/// state drives the native clock; the recipe and pending count preserve a paused plan.
-/// Call after accruing under the old staffing. Finished batches and fractional work are untouched.
+// 官服 1489 加速后仍开工，下一次 1491 sync 才停工并结束心情消耗。
+pub(crate) fn awaiting_stop(state: &mut PlayerState, slot: &str, now: i64) -> bool {
+    state.get_i64(&path(slot, "completeWorkTime")) == Some(now)
+        && state.get_i64(&path(slot, "lastUpdateTime")) == Some(now)
+        && state.get_i64(&path(slot, "state")) == Some(1)
+}
+
+pub(crate) fn finish_accelerated(state: &mut PlayerState, now: i64) -> RuleResult {
+    for slot in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
+        if awaiting_stop(state, &slot, now) {
+            set_field(state, &slot, "state", 0)?;
+            set_field(state, &slot, "completeWorkTime", -1)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn refresh_staffing_state(
     state: &mut PlayerState,
+    formulas: &HashMap<String, ManufactFormula>,
     slot_id: &str,
     now: i64,
 ) -> RuleResult<bool> {
@@ -72,21 +91,22 @@ pub(crate) fn refresh_staffing_state(
         return Ok(false);
     }
     let current = some_or!(state.get_i64(&path(slot_id, "state")), return Ok(false));
-    let planned = state.get_i64(&path(slot_id, "remainSolutionCnt")).is_some_and(|count| count > 0)
-        && state.get_str(&path(slot_id, "formulaId")).is_some_and(|id| !id.is_empty());
     let staffed = staffed(state, slot_id);
-    if !staffed {
+    if staffed && awaiting_stop(state, slot_id, now) {
+        return Ok(false);
+    }
+    let running = staffed && state.get_i64_or_zero(&path(slot_id, "remainSolutionCnt")) > 0
+        && formula_for(state, formulas, slot_id)?
+            .is_some_and(|formula| warehouse_available(state, &formula, slot_id, now) != Some(0));
+    if !running {
         set_field(state, slot_id, "completeWorkTime", -1)?;
     }
-    // 进驻不能自动启动配方，停产后仍可领取已有产物。
-    let desired = i64::from(staffed && (planned || current == 1));
-    if current == desired {
+    if running && current == 1 {
         return Ok(false);
     }
     let anchor = state.get_i64(&path(slot_id, "lastUpdateTime")).unwrap_or(now).max(now);
-    set_field(state, slot_id, "state", desired)?;
     set_field(state, slot_id, "lastUpdateTime", anchor)?;
-    Ok(true)
+    Ok(state.set_i64(&path(slot_id, "state"), i64::from(running))?)
 }
 
 pub(crate) fn paused_for_staffing(state: &mut PlayerState, slot_id: &str) -> bool {

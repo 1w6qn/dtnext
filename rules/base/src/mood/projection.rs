@@ -219,8 +219,21 @@ impl<'a> MoodRates<'a> {
             write_dorm_projection(state, slot_id, dorm, self.dorm_control.global)?;
         }
         crate::workshop::apply_workshop_projection(state, self.package)?;
-        for (info, costs) in self.roster.slots.iter().zip(&self.rooms) {
+        for (index, info) in self.roster.slots.iter().enumerate() {
+            let costs = &self.rooms[index];
             write_room_ap_cost(state, info, costs.room_scale(), &costs.personal)?;
+            let room = info.room_type.as_str();
+            let slot = info.slot_id.as_str();
+            if self.roster.elapsed_clock_active && matches!(room, "MANUFACTURE" | "TRADING")
+                && state.contains(&["building", "rooms", room, slot])
+            {
+                // 停工时干员实际心情不变，房间仍展示开工后的基础值与公共加成。
+                let (base, buff) = self.room_work_scale(index);
+                state.set_i64(&["building", "rooms", room, slot, "display", "base"], base)?;
+                state.set_i64(&["building", "rooms", room, slot, "display", "buff"], buff)?;
+                let ap_cost = if room == "MANUFACTURE" { base + buff } else { 0 };
+                state.set_i64(&["building", "rooms", room, slot, "apCost"], ap_cost)?;
+            }
         }
         Ok(())
     }

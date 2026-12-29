@@ -1,7 +1,7 @@
 //! 跨玩家到访与表情留言；使用国服周一 04:00 边界，保留本周及上周。
 use super::{
     BoardContent, CLUE_TABLE, MeetingBoardConstants, load_meeting_board_constants,
-    meeting_slot, set_weekly_credit,
+    meeting_slot,
 };
 use crate::{
     ext::{ext_get, ext_read, ext_write},
@@ -19,6 +19,8 @@ struct Week {
     days: BTreeMap<i64, i64>,
     visitors: Vec<Visitor>,
     credit_visits: BTreeMap<i64, Vec<String>>,
+    #[serde(default)]
+    imported_credit: i64,
     #[serde(default)]
     claimed: i64,
 }
@@ -41,6 +43,29 @@ fn load(state: &mut PlayerState) -> RuleResult<History> {
     Ok(ext_read(state, HISTORY)?.unwrap_or_default())
 }
 
+fn credit_history(state: &mut PlayerState, leave: &Value, now: i64) -> RuleResult<History> {
+    let mut history = load(state)?;
+    if !history.is_empty() {
+        return Ok(history);
+    }
+    // 导入档没有逐人到访记录，按导入日所属周保留已领和待领，不由信用倒推访客人数。
+    let week = game_week_key(crate::reset::imported_day(state)
+        .map(crate::reset::game_day_start_from_key).unwrap_or(now));
+    for (key, available, sum) in [(week, "thisWeek", "thisWeekSum"), (week - 1, "lastWeek", "lastWeekSum")] {
+        let pending = leave["sp"].field_i64(available).unwrap_or(0);
+        let claimed = leave["sp"].field_i64(sum).unwrap_or(0);
+        if pending > 0 || claimed > 0 {
+            history.insert(key, Week {
+                imported_credit: pending.saturating_add(claimed), claimed, ..Week::default()
+            });
+        }
+    }
+    if !history.is_empty() {
+        ext_write(state, HISTORY, &history)?;
+    }
+    Ok(history)
+}
+
 fn limit(pkg: &Package, name: &str) -> Option<usize> {
     pkg.root(CLUE_TABLE)?
         .table("MessageLeaveBoardConstData")?.i64(name)
@@ -51,13 +76,23 @@ impl Week {
     fn earned(&self, cfg: &MeetingBoardConstants) -> i64 {
         (self.credit_visits.values().map(Vec::len).sum::<usize>() as i64)
             .saturating_mul(cfg.visitor_bonus)
+            .saturating_add(self.imported_credit)
             .min(cfg.visitor_bonus_limit)
     }
 
-    fn credit_amounts(&self, cfg: &MeetingBoardConstants) -> (i64, i64) {
-        let earned = self.earned(cfg);
-        (earned.saturating_sub(self.claimed).max(0), earned)
+    fn pending(&self, cfg: &MeetingBoardConstants) -> i64 {
+        self.earned(cfg).saturating_sub(self.claimed).max(0)
     }
+}
+
+fn project_credit(history: &History, cfg: &MeetingBoardConstants, week: i64, leave: &mut Value) {
+    let credit = |key| history.get(&key).map_or((0, 0), |row| (row.pending(cfg), row.claimed));
+    let (current, current_sum) = credit(week);
+    let (previous, previous_sum) = credit(week - 1);
+    leave["sp"] = json!({
+        "thisWeek": current, "thisWeekSum": current_sum,
+        "lastWeek": previous, "lastWeekSum": previous_sum,
+    });
 }
 
 pub fn visitor_card(state: &mut PlayerState, uid: &str) -> Value {
@@ -104,14 +139,15 @@ pub fn visit(
     let slot = some_or!(meeting_slot(state), return Ok(()));
     let week = game_week_key(now);
     let day = game_day_key(ts);
-    let mut history = load(state)?;
+    let mut leave = super::read_leave(state, &slot).unwrap_or_else(super::default_message_leave);
+    let mut history = credit_history(state, &leave, now)?;
     history.retain(|w, _| *w >= week.saturating_sub(1) && *w <= week);
     let current = history.entry(game_week_key(ts)).or_default();
     current.total = current.total.saturating_add(1);
     let daily = current.days.entry(day).or_default();
     *daily = daily.saturating_add(1);
-    let cfg = load_meeting_board_constants(pkg);
-    if cfg.as_ref().is_some_and(|cfg| cfg.visitor_bonus > 0 && current.earned(cfg) < cfg.visitor_bonus_limit) {
+    let cfg = load_meeting_board_constants(pkg).or_internal("内容包缺少留言板信用配置")?;
+    if cfg.visitor_bonus > 0 && current.earned(&cfg) < cfg.visitor_bonus_limit {
         let credited = current.credit_visits.entry(day).or_default();
         if !credited.iter().any(|who| who == uid) {
             credited.push(uid.to_string());
@@ -138,18 +174,11 @@ pub fn visit(
             emoji_at: 0,
         });
     }
-    let mut leave = super::read_leave(state, &slot).unwrap_or_else(super::default_message_leave);
-    let newer = leave["lastVisitTs"].as_i64().is_none_or(|last| last < ts);
-    if newer {
+    if leave["lastVisitTs"].as_i64().is_none_or(|last| last < ts) {
         leave["lastVisitTs"] = json!(ts);
     }
-    let this_week = history.get(&week);
-    if let (Some(current), Some(cfg)) = (this_week, cfg.as_ref()) {
-        set_weekly_credit(&mut leave, current.credit_amounts(cfg));
-    }
-    if newer || this_week.is_some() {
-        super::store_leave(state, &slot, &leave)?;
-    }
+    project_credit(&history, &cfg, week, &mut leave);
+    super::store_leave(state, &slot, &leave)?;
     ext_write(state, HISTORY, &history)?;
     Ok(())
 }
@@ -189,13 +218,11 @@ pub(crate) fn decorate(
     if history.is_empty() {
         return Ok(());
     }
-    let cfg = pkg.and_then(load_meeting_board_constants);
     let week = game_week_key(now);
     let current = history.get(&week);
     let previous = history.get(&week.saturating_sub(1));
     board.weekly_visit = current.map_or(0, |w| w.total);
     board.last_week_visit = previous.map_or(0, |w| w.total);
-    board.current_credit = cfg.as_ref().map(|cfg| current.map_or((0, 0), |w| w.credit_amounts(cfg)));
     if let Some(current) = current {
         let today = game_day_key(now);
         board.today_visit = current.days.get(&today).copied().unwrap_or(0);
@@ -216,7 +243,6 @@ pub(crate) fn decorate(
             .collect();
     }
     if let Some(last) = previous {
-        if let Some(cfg) = cfg.as_ref() { board.history_credit = last.credit_amounts(cfg).0; }
         if let Some(max) = pkg.and_then(|pkg| limit(pkg, "VisitorPreWeek")) {
             board.last_week = last.visitors.iter().take(max).map(|v| {
                 let mut card = public_card(&v.card, false);
@@ -225,9 +251,6 @@ pub(crate) fn decorate(
             }).collect();
         }
     }
-    board.last_week_sp_reward = board
-        .last_week_sp_reward
-        .saturating_add(board.history_credit);
     Ok(())
 }
 
@@ -256,18 +279,28 @@ pub fn public_card(card: &Value, with_level: bool) -> Value {
     Value::Object(out)
 }
 
-pub(crate) fn claim(
+pub(super) fn settle_credit(
     state: &mut PlayerState,
     pkg: Option<&Package>,
-    which_week: i64,
+    now: i64,
+    leave: &mut Value,
+    claim_week: Option<i64>,
 ) -> RuleResult<i64> {
-    let mut history = load(state)?;
-    let row = some_or!(history.get_mut(&which_week), return Ok(0));
-    let Some(cfg) = pkg.and_then(load_meeting_board_constants) else { return Ok(0); };
-    let (remaining, _) = row.credit_amounts(&cfg);
-    if remaining > 0 {
-        row.claimed = row.claimed.saturating_add(remaining);
-        ext_write(state, HISTORY, &history)?;
+    let mut history = credit_history(state, leave, now)?;
+    if history.is_empty() {
+        return Ok(0);
     }
-    Ok(remaining)
+    let cfg = pkg.and_then(load_meeting_board_constants).or_internal("内容包缺少留言板信用配置")?;
+    let mut reward = 0;
+    if let Some(row) = claim_week.and_then(|week| history.get_mut(&week)) {
+        reward = row.pending(&cfg);
+        if reward > 0 {
+            crate::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint).credit(state, reward)?;
+            leave["lastUpdateSpTs"] = json!(now);
+            row.claimed += reward;
+            ext_write(state, HISTORY, &history)?;
+        }
+    }
+    project_credit(&history, &cfg, game_week_key(now), leave);
+    Ok(reward)
 }

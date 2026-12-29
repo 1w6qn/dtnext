@@ -29,8 +29,6 @@ pub struct BoardContent {
     pub this_week: Vec<Value>,
     pub last_week: Vec<Value>,
     pub today_visit: i64,
-    history_credit: i64,
-    current_credit: Option<(i64, i64)>,
 }
 
 pub fn empty_board(now: i64) -> BoardContent {
@@ -49,19 +47,6 @@ fn default_board_credit() -> Value {
     json!({ "lastWeek": 0, "lastWeekSum": 0, "thisWeek": 0, "thisWeekSum": 0 })
 }
 
-fn board_credit(leave: &mut Value) -> &mut Value {
-    if !leave["sp"].is_object() {
-        leave["sp"] = default_board_credit();
-    }
-    &mut leave["sp"]
-}
-
-fn set_weekly_credit(leave: &mut Value, (available, earned): (i64, i64)) {
-    let sp = board_credit(leave);
-    sp["thisWeek"] = json!(available);
-    sp["thisWeekSum"] = json!(earned);
-}
-
 pub fn default_message_leave() -> Value {
     json!({
         "inUse": false,
@@ -72,19 +57,8 @@ pub fn default_message_leave() -> Value {
     })
 }
 
-fn sp_i64(leave: &Value, key: &str) -> i64 {
-    leave
-        .get("sp")
-        .and_then(|sp| sp.get(key))
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-}
-
 fn board_of(leave: &Value) -> BoardContent {
     BoardContent {
-        weekly_visit: sp_i64(leave, "thisWeek"),
-        last_week_visit: sp_i64(leave, "lastWeekSum"),
-        last_week_sp_reward: sp_i64(leave, "lastWeek"),
         last_show_ts: leave.field_i64("lastShowTs").unwrap_or(0),
         ..BoardContent::default()
     }
@@ -104,6 +78,14 @@ fn store_leave(state: &mut PlayerState, slot_id: &str, leave: &Value) -> RuleRes
     Ok(())
 }
 
+pub(super) fn refresh_board_credit(
+    state: &mut PlayerState, slot: &str, package: &Package, now: i64,
+) -> RuleResult {
+    let Some(mut leave) = read_leave(state, slot) else { return Ok(()) };
+    history::settle_credit(state, Some(package), now, &mut leave, None)?;
+    store_leave(state, slot, &leave)
+}
+
 pub fn get_message_board_content(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -112,17 +94,11 @@ pub fn get_message_board_content(
     let slot_id = some_or!(meeting_slot(state), return Ok(empty_board(now)));
     let original = read_leave(state, &slot_id).unwrap_or_else(default_message_leave);
     let mut leave = original.clone();
-    // 本次未读使用旧时间；上周弹窗仅展示本次实际到账的现代奖励。
+    // 本次未读使用旧时间，上周弹窗仅展示本次实际到账的奖励。
     let mut board = board_of(&leave);
     history::decorate(state, package, now, &mut board)?;
-    if board.history_credit > 0 {
-        let reward = history::claim(state, package, crate::reset::game_week_key(now).saturating_sub(1))?;
-        award_board_credit(state, &mut leave, now, reward)?;
-        board.last_week_sp_reward = reward;
-    }
-    if let Some(credit) = board.current_credit {
-        set_weekly_credit(&mut leave, credit);
-    }
+    let last_week = crate::reset::game_week_key(now) - 1;
+    board.last_week_sp_reward = history::settle_credit(state, package, now, &mut leave, Some(last_week))?;
     if leave.field_i64("lastShowTs").is_none_or(|ts| ts < now) {
         leave["lastShowTs"] = json!(now);
     }
@@ -154,31 +130,14 @@ pub fn confirm_message_board_reward(
     now: i64,
 ) -> RuleResult<BoardRewardOutcome> {
     let slot_id = some_or!(meeting_slot(state), return Ok(BoardRewardOutcome::default()));
-    let mut leave = read_leave(state, &slot_id).unwrap_or_else(default_message_leave);
-    let current = history::claim(state, package, crate::reset::game_week_key(now))?;
-    let reward = if current > 0 {
-        board_credit(&mut leave)["thisWeek"] = json!(0);
-        current
-    } else {
-        // 旧显式待领字段不迁移、不与本周领取合并；上周现代流水从不走此分支。
-        let legacy = sp_i64(&leave, "lastWeek").max(0);
-        if legacy == 0 {
-            return Ok(BoardRewardOutcome::default());
-        }
-        let credited = sp_i64(&leave, "lastWeekSum").saturating_add(legacy);
-        leave["sp"]["lastWeek"] = json!(0);
-        leave["sp"]["lastWeekSum"] = json!(credited);
-        legacy
-    };
-    award_board_credit(state, &mut leave, now, reward)?;
-    store_leave(state, &slot_id, &leave)?;
+    let original = read_leave(state, &slot_id).unwrap_or_else(default_message_leave);
+    let mut leave = original.clone();
+    let week = crate::reset::game_week_key(now);
+    let reward = history::settle_credit(state, package, now, &mut leave, Some(week))?;
+    if leave != original {
+        store_leave(state, &slot_id, &leave)?;
+    }
     Ok(BoardRewardOutcome { reward })
-}
-
-fn award_board_credit(state: &mut PlayerState, leave: &mut Value, now: i64, reward: i64) -> RuleResult {
-    crate::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint).credit(state, reward)?;
-    leave["lastUpdateSpTs"] = json!(now);
-    Ok(())
 }
 
 /// 客户端从 transferExpireTime 读取截止时间，从 transferringSocialPoint 读取发起者奖励。

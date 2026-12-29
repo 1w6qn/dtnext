@@ -55,7 +55,11 @@ fn advance_interval(
         state.set_i64(&["building", "chars", &key, "lastApAddTime"], now)?;
     }
     let track_contacts = crate::clue::tendency_enabled(state);
-    let mut cursor = clock.unwrap_or(now);
+    // 官服全量档的无人机、生产房间与心情共用同步时间。首次接管也要在满仓时切段。
+    let mut cursor = clock.or_else(|| {
+        state.get_i64(&["building", "status", "labor", "lastUpdateTime"])
+            .filter(|&last| last > 0 && last < now && crate::manufacture::TOTAL_CAPACITY.enabled(state))
+    }).unwrap_or(now);
     for _ in 0..MAX_SEGMENTS {
         let next = if let Some(package) = package.filter(|_| cursor < now) {
             let stop = if crate::trading::PRODUCTION_IDLE.enabled(state) {
@@ -162,11 +166,6 @@ pub fn fast_forward_work(
                     state, &mut before, &["building", "rooms", kind, &slot, field], seconds,
                 )?;
             }
-            if kind == "TRAINING"
-                && before.get_i64(&["building", "rooms", "TRAINING", &slot, "trainee", "state"]) == Some(1)
-            {
-                crate::specialization::translate_training_deadline(state, &slot, seconds)?;
-            }
             if kind == "MEETING" {
                 translate_meeting(state, &slot, seconds)?;
             }
@@ -265,19 +264,8 @@ pub fn next_skill_boundary(
             }
         }
         if room == "TRAINING" {
-            let trainee = ["building", "rooms", "TRAINING", slot.as_str(), "trainee"];
-            if let Some(trainee) = state
-                .get(&trainee)
-                .filter(|value| value["state"].as_i64() == Some(1))
-            {
-                if let (Some(inst), Some(skill)) = (
-                    trainee["charInstId"].as_i64(),
-                    trainee["targetSkill"].as_i64(),
-                ) {
-                    if let Some(at) = crate::specialization::training_deadline(state, inst, skill) {
-                        include(at);
-                    }
-                }
+            if let Some(at) = crate::specialization::training_deadline(state, &slot) {
+                include(at);
             }
         }
         for inst in crate::room::room_members(state, &slot) {

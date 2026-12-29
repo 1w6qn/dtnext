@@ -80,13 +80,22 @@ pub fn tick_elapsed(
     }
     let clock = crate::accrue::building_clock(player);
     let activation = activation::ActivationPlan::collect(player, package, version);
-    if activation.is_empty() && clock.is_some_and(|last| last >= ts) {
+    let immediate = clock.filter(|&last| last <= ts && player.get_i64(&["event", "building"]) == Some(last));
+    if immediate.is_none() && activation.is_empty() && clock.is_some_and(|last| last >= ts) {
         return Ok(false);
     }
     let ts = ts.max(clock.unwrap_or(ts));
     activation.before_advance(player, ts)?;
     let favor_before = crate::report::assist_report_favor_snapshot(player);
     player.mark_partition_whole("building");
+    // 加速回包保留刚完成的工作。即使同秒同步，也要先入队并更新下一段的心情和效率。
+    if let Some(last) = immediate {
+        crate::manufacture::finish_accelerated(player, last)?;
+        if let Some(trading) = trading {
+            crate::accrue_trading_with_package(player, trading, package, last)?;
+        }
+        crate::recompute_char_scales_at(player, package, last)?;
+    }
     crate::accrue::advance_building(
         player, package, constants, formulas, trading, clue, ts,
     )?;
@@ -136,6 +145,11 @@ pub fn refresh_events(
                     }
                     let Some(package) = package else { continue };
                     let next = crate::clue::refresh_collection(player, package, &slot, ts)?;
+                    if next.is_none()
+                        && player.get_i64(&["building", "rooms", "MEETING", &slot, "processPoint"]) == Some(0)
+                    {
+                        continue;
+                    }
                     if let Some((_, complete)) = next.filter(|(_, complete)| *complete > ts) {
                         target = target.min(complete);
                     }
@@ -176,6 +190,11 @@ pub fn refresh_events(
             };
             if next > ts {
                 target = target.min(next);
+            } else if next == ts && matches!(rtype.as_str(), "MANUFACTURE" | "TRADING") {
+                // 贸易倒计时向下取整，最后不足一秒仍需等到下一秒才能产单。
+                let fractional = rtype == "TRADING"
+                    && player.get_f64(&tr_next_path(&slot, "processPoint")).is_some_and(|left| left > 0.0);
+                target = target.min(ts.saturating_add(i64::from(fractional)));
             }
             if current != Some(next) {
                 updates.push((rtype.clone(), slot, next));
@@ -203,12 +222,15 @@ pub fn tick_manufacture(
     slot_id: &str,
     ts: i64,
 ) -> Result<Option<(i64, bool)>> {
-    let staffing_changed = crate::manufacture::refresh_staffing_state(player, slot_id, ts)?;
+    let staffing_changed = crate::manufacture::refresh_staffing_state(player, formulas, slot_id, ts)?;
     if crate::manufacture::paused_for_staffing(player, slot_id) {
         return Ok(Some((NO_COUNTDOWN, staffing_changed)));
     }
     if player.get_i64(&slot_field(slot_id, "state")).unwrap_or(0) != 1 {
         return Ok(None);
+    }
+    if crate::manufacture::awaiting_stop(player, slot_id, ts) {
+        return Ok(Some((ts, staffing_changed)));
     }
     let formula = some_or!(crate::manufacture::formula_for(player, formulas, slot_id)?, return Ok(None));
     let last_update = player.get_i64(&slot_field(slot_id, "lastUpdateTime"));
@@ -217,15 +239,16 @@ pub fn tick_manufacture(
     let remain = player
         .get_i64(&slot_field(slot_id, "remainSolutionCnt"))
         .unwrap_or(accrual.remain_solution_cnt);
-    let has_space =
-        crate::manufacture::warehouse_available(player, &formula, slot_id, ts) != Some(0);
-    let next = if remain > 0 && has_space {
+    let capacity = crate::manufacture::warehouse_available(player, &formula, slot_id, ts);
+    let batches = remain.min(capacity.unwrap_or(remain));
+    let next = if batches > 0 {
         let process_point = player
             .get_f64(&slot_field(slot_id, "processPoint"))
             .unwrap_or(accrual.process_point);
         let speed = crate::manufacture::production_speed(player, slot_id).max(f64::EPSILON);
-        let left = formula.work_left(1, process_point).max(0.0);
-        let seconds = crate::room::speed::work_ratio(left, speed).ceil().max(1.0) as i64;
+        // 官服显示直接对浮点商向上取整，生产切段仍由精确的工点边界决定。
+        let left = batches as f64 * formula.cost_point as f64 - process_point;
+        let seconds = (left / speed).ceil() as i64;
         ts.saturating_add(seconds.clamp(1, MAX_REFRESH_SECONDS))
     } else {
         NO_COUNTDOWN

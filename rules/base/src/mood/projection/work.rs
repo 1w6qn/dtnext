@@ -167,23 +167,29 @@ impl MoodRates<'_> {
         if cost.eliminate {
             return 0;
         }
+        let (base, buff) = self.room_work_scale(index);
+        base + buff + cost.personal.get(&inst).copied().unwrap_or_default()
+    }
+
+    pub(super) fn room_work_scale(&self, index: usize) -> (i64, i64) {
+        let cost = &self.rooms[index];
         let info = &self.roster.slots[index];
         let room = info.room_type.as_str();
-        let mut scale = if self.roster.elapsed_clock_active {
-            -STANDARD_WORK_COST + self.control.relief
+        let (mut base, mut buff) = if self.roster.elapsed_clock_active {
+            (-STANDARD_WORK_COST, self.control.relief)
         } else {
-            WORK_BASE_SCALE
+            (WORK_BASE_SCALE, 0)
         };
         if matches!(room, "MANUFACTURE" | "TRADING") {
-            scale += if self.roster.elapsed_clock_active {
+            base += if self.roster.elapsed_clock_active {
                 self.production_relief(room, cost.workers)
             } else {
                 headcount_relief(info.members.len())
             };
         }
-        scale += cost.room_scale() + cost.personal.get(&inst).copied().unwrap_or_default();
+        buff += cost.room_scale();
         if !self.roster.elapsed_clock_active {
-            return scale;
+            return (base, buff);
         }
         if let Some(projection) = &self.control.projection {
             let control_room = match room {
@@ -194,13 +200,13 @@ impl MoodRates<'_> {
                 "MEETING" => "meeting",
                 _ => "",
             };
-            scale += projection
+            buff += projection
                 .room_ap_costs
                 .iter()
                 .find(|(name, _)| *name == control_room)
                 .map_or(0, |(_, value)| *value);
         }
-        scale
+        (base, buff)
     }
 
     fn production_relief(&self, room: &str, workers: usize) -> i64 {

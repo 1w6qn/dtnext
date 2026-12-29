@@ -71,29 +71,37 @@ pub(super) fn blueprint_allows(state: &mut PlayerState, package: &Package, slot_
 
 #[derive(Clone, Copy)]
 pub(super) struct Layout<'a> {
-    pub(super) slots: &'a Slots,
-    pub(super) excluded: Option<&'a str>,
+    slots: &'a Slots,
+    reduced: Option<(&'a str, i64)>,
 }
 
 impl<'a> Layout<'a> {
     pub(super) fn all(slots: &'a Slots) -> Self {
-        Self { slots, excluded: None }
+        Self { slots, reduced: None }
     }
 
-    pub(super) fn entries(self) -> impl Iterator<Item = (&'a str, ObjectRow<'a>)> {
-        self.slots.entries().filter(move |(id, _)| Some(*id) != self.excluded)
+    pub(super) fn reduced(slots: &'a Slots, id: &'a str, target: i64) -> Self {
+        Self { slots, reduced: Some((id, target)) }
     }
 
-    fn placed_rooms(self) -> impl Iterator<Item = (std::borrow::Cow<'a, str>, ObjectRow<'a>)> {
-        self.entries().filter_map(|(_, slot)| {
+    fn placed_rooms(self) -> impl Iterator<Item = (std::borrow::Cow<'a, str>, ObjectRow<'a>, i64)> {
+        self.slots.entries().filter_map(move |(id, slot)| {
             let room = slot.get_str("roomId")?;
-            (!room.is_empty()).then_some((room, slot))
+            if matches!(room.as_ref(), "" | "NONE") {
+                return None;
+            }
+            let level = match self.reduced {
+                Some((key, 0)) if key == id => return None,
+                Some((key, target)) if key == id => target,
+                _ => slot.get_i64("level").unwrap_or(1),
+            };
+            Some((room, slot, level))
         })
     }
 }
 
 pub(super) fn occupied_count(slots: &Slots) -> i64 {
-    Layout::all(slots).placed_rooms().filter(|(room, _)| room != "NONE").count() as i64
+    Layout::all(slots).placed_rooms().count() as i64
 }
 
 // 电梯和走廊等房型以负数表示不限数量。
@@ -111,17 +119,16 @@ pub(super) fn count_room_id(slots: &Slots, room_id: &str, exclude: Option<&str>)
 }
 
 pub(super) fn power_balance(layout: Layout<'_>, package: &Package) -> RuleResult<i64> {
-    layout.placed_rooms().map(|(room, slot)| {
-        electricity(package, &room, slot.get_i64_or_zero("level").max(1))
+    layout.placed_rooms().map(|(room, _, level)| {
+        electricity(package, &room, level.max(1))
     }).sum()
 }
 
 fn count_of_type(layout: Layout<'_>, ty: i64, need_level: i64) -> i64 {
     layout.placed_rooms()
-        .filter(|(room, _)| room_type_flag(room.as_ref()).is_some_and(|flag| flag & ty != 0))
-        .filter(|(_, slot)| {
-            let level = slot.get_i64("level").unwrap_or(1);
-            completed_slot_level(slot.get_i64_or_zero("state"), level) >= need_level.max(1)
+        .filter(|(room, _, _)| room_type_flag(room.as_ref()).is_some_and(|flag| flag & ty != 0))
+        .filter(|(_, slot, level)| {
+            completed_slot_level(slot.get_i64_or_zero("state"), *level) >= need_level.max(1)
         })
         .count() as i64
 }
@@ -140,6 +147,38 @@ pub(super) fn unlock_satisfied(
     let item = entry.table("Value").or_internal("房间解锁档位无效")?;
     let ty = item.enum_value("Type").or_internal("房间解锁条件缺少房间类型")?;
     Ok(count_of_type(layout, ty, item.require_i64("Level")?) >= item.require_i64("Count")?)
+}
+
+pub(super) fn preserves_dependencies(
+    slots: &Slots, package: &Package, id: &str, target: i64,
+) -> RuleResult<bool> {
+    let before = Layout::all(slots);
+    let after = Layout::reduced(slots, id, target);
+    for (key, slot) in slots.entries() {
+        let Some(kind) = slot.get_str("roomId") else { continue };
+        let kind = kind.as_ref();
+        if matches!(kind, "" | "NONE" | ELEVATOR_ROOM | CORRIDOR_ROOM) {
+            continue;
+        }
+        let cond = slot.get_i64("level").and_then(|level| phase_record(package, kind, level))
+            .and_then(|phase| phase.nonempty_str("UnlockCondId"))
+            .or_internal("降级检查缺少房间解锁条件")?;
+        let count = count_room_id(slots, kind, None);
+        // 当前房间必须可以重建。其他房间仅检查本次变更会破坏的依赖。
+        if key == id {
+            if !unlock_satisfied(after, package, cond, count)? {
+                return Ok(false);
+            }
+        } else {
+            let remaining = if target == 0 { count_room_id(slots, kind, Some(id)) } else { count };
+            if !unlock_satisfied(after, package, cond, remaining)?
+                && unlock_satisfied(before, package, cond, count)?
+            {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// 维护 `dnExt.building.maxLevelReached[roomId]`（曾达等级，降级不回退；旧存档惰性创建）。

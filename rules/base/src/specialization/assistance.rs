@@ -1,5 +1,7 @@
 use crate::timeline::ActivationFlag;
-use super::{is_dispersed, room_chars, trainee_inst, trainer_inst, TRAINING_ROOM_TYPE};
+use super::{
+    is_dispersed, room_chars, trainee_inst, trainer_inst, TRAINING_ROOMS_FIELD, TRAINING_ROOM_TYPE,
+};
 use crate::skills::Operator;
 use dtnext_rules_core::character::{char_key, char_profession, char_row, ProfileRow};
 use crate::ext::{ext_read, ext_remove, ext_write};
@@ -55,11 +57,20 @@ fn path(slot: &str) -> [&str; 3] {
     ["building", "trainingAssist", slot]
 }
 
+fn progress_path(slot: &str) -> [&str; 7] {
+    ["building", "rooms", TRAINING_ROOMS_FIELD, slot, "buff", "reduce", "progress"]
+}
+
+pub(super) fn reset_progress(state: &mut PlayerState, slot: &str) -> RuleResult {
+    state.set_i64(&progress_path(slot), 0)?;
+    Ok(())
+}
+
 pub(super) fn pair(state: &mut PlayerState, slot: &str, room: &Value) -> Option<(i64, i64)> {
     if state
         .get_str(&["building", "roomSlots", slot, "roomId"])
         .as_deref()
-        != Some("TRAINING")
+        != Some(TRAINING_ROOM_TYPE)
     {
         return None;
     }
@@ -75,34 +86,50 @@ pub(super) fn clear(state: &mut PlayerState, slot: &str) -> RuleResult {
 }
 
 pub(super) fn invalidate_changed_pair(state: &mut PlayerState, slot: &str, room: &Value) -> RuleResult {
+    let current = pair(state, slot, room);
+    if current.is_none() && room["buff"]["reduce"]["progress"].as_i64().is_some_and(|s| s > 0) {
+        reset_progress(state, slot)?;
+    }
     if let Some(saved) = ext_read::<Assistance>(state, &path(slot))? {
-        if pair(state, slot, room) != Some((saved.trainer, saved.trainee)) {
+        if current != Some((saved.trainer, saved.trainee)) {
             clear(state, slot)?;
         }
     }
     Ok(())
 }
 
-/// 只累计实际在训的区间，截到完成点；导入档未知的历史协助不追补。
 pub(crate) fn accrue_assistance(
     state: &mut PlayerState,
-    package: &Package,
+    package: Option<&Package>,
     slot: &str,
     room: &Value,
     (from, through): (f64, f64),
 ) -> RuleResult {
+    let (trainer, trainee) = some_or!(pair(state, slot, room), return clear(state, slot));
+    let dispersed = is_dispersed(state, trainer);
+    let seconds = (through - from) as i64;
+    // 显示工时包含导入后的首段，减时资格只累计启用后的区间。
+    if seconds > 0 && !dispersed {
+        let progress = progress_path(slot);
+        let key = char_key(trainer);
+        let work = ["building", "chars", &key, "workTime"];
+        let assisted = state.get_i64_or_zero(&progress).saturating_add(seconds);
+        let worked = state.get_i64_or_zero(&work).saturating_add(seconds);
+        state.set_i64(&progress, assisted)?;
+        state.set_i64(&work, worked)?;
+    }
+    let Some(package) = package else { return Ok(()) };
     let enabled_at = some_or!(TRAINING_ASSIST.enabled_at(state), return Ok(()));
     let elapsed = through - from.max(enabled_at as f64);
     if elapsed <= 0.0 {
         return Ok(());
     }
     let previous = ext_read::<Assistance>(state, &path(slot))?;
-    let (trainer, trainee) = some_or!(pair(state, slot, room), return clear(state, slot));
     let same = previous.filter(|saved| (saved.trainer, saved.trainee) == (trainer, trainee));
     let Some(rule) = reduction_for(state, package, trainer, trainee) else { return clear(state, slot) };
     let threshold = rule.qualify_seconds as f64;
     if same.is_some_and(|saved| saved.seconds >= threshold) { return Ok(()); }
-    if is_dispersed(state, trainer) { return clear(state, slot); }
+    if dispersed { return clear(state, slot); }
     let seconds = (same.map_or(0.0, |saved| saved.seconds) + elapsed).min(threshold);
     let saved = Assistance {
         trainer,

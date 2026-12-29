@@ -189,6 +189,7 @@ pub(crate) fn accrue_meeting_interval(
         let mut room = old.clone();
         outcome.changed |= purge_expired(&mut room, calendar) > 0;
         if refresh_daily_boundary(state, &slot_id, &mut room, constants, calendar)? {
+            board::refresh_board_credit(state, &slot_id, package, calendar)?;
             outcome.changed = true;
         }
         let last = room.field_i64("lastUpdateTime")
@@ -274,6 +275,8 @@ pub(crate) fn accrue_meeting_interval(
             };
             if full {
                 if !held {
+                    // 满库滞留时仍显示本次搜集的完成时间，腾位后才开始新的倒计时。
+                    room["completeWorkTime"] = json!(fixed_calendar.unwrap_or_else(|| last.saturating_add(required / rate)));
                     let source = CollectionSource {
                         completed_at: recorded_at, draw, producers: clue_producers(state, &slot_id)?,
                     };

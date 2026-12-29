@@ -199,8 +199,6 @@ pub(super) fn sync_training_room(
         changed |= state.set_i64(&crate::specialization::seat_path(room_slot_id, role, field), value)?;
     }
     let progress = crate::specialization::seat_path(room_slot_id, "trainee", "processPoint");
-    if !state.contains(&progress) {
-        changed |= state.set_i64(&progress, 0)?;
-    }
+    changed |= state.set_i64(&progress, -1)?;
     Ok(changed)
 }

@@ -1,5 +1,6 @@
 mod blueprint;
 mod clearing;
+mod demolition;
 mod downgrade;
 mod layout;
 mod opening;
@@ -7,9 +8,8 @@ mod upgrade;
 
 pub(crate) use blueprint::{build_new_maxed_base, seed_maxed_slots};
 pub use clearing::{clean_room_slot, CleanRoomReject};
-pub use downgrade::{
-    degrade_room, degrade_room_with_refund, DegradeOutcome, DegradeReject, demolish_empty_room,
-};
+pub use demolition::demolish_empty_room;
+pub use downgrade::{degrade_room, degrade_room_with_refund, DegradeOutcome, DegradeReject};
 use layout::{
     blueprint_allows, count_room_id, Layout, occupied_count, power_balance, room_max_count,
     unlock_satisfied,
@@ -308,7 +308,7 @@ pub fn build_room(
         state.set_i64(&["building", "rooms", room_id, room_slot_id, "state"], 1)?;
     }
     ensure_room_object(state, room_id, room_slot_id)?;
-    write_manufacture_capacity(state, package, room_id, room_slot_id, 1)?;
+    write_room_capacity(state, package, room_id, room_slot_id, 1)?;
 
     let room_count = room_count_before + 1;
     tracing::info!(
@@ -329,7 +329,7 @@ fn set_finish_time(state: &mut PlayerState, slot: &str, now: i64, cost: &BuildCo
 
 fn empty_training_runtime() -> Value {
     serde_json::json!({
-        "state": 1,
+        "state": 0,
         "trainer": {"charInstId": -1, "state": 0},
         "trainee": {"charInstId": -1, "processPoint": -1, "speed": 1, "state": 0, "targetSkill": -1},
         "buff": {"speed": 0, "reduceTimeBd": {"activated": false, "cnt": 0}}
@@ -395,14 +395,33 @@ fn ensure_room_object(state: &mut PlayerState, room_id: &str, room_slot_id: &str
     Ok(())
 }
 
-// 只有制造站读取基础容量，旧档缺少房型容器时不补建。
-fn write_manufacture_capacity(
+fn room_seat_count(package: &Package, room: &str, level: i64) -> RuleResult<usize> {
+    crate::room::room_capacity(package, room, level)
+        .and_then(|n| usize::try_from(n).ok()).or_internal("房间阶段缺少有效的席位数")
+}
+
+fn write_room_capacity(
     state: &mut PlayerState,
     package: &Package,
     room_id: &str,
     room_slot_id: &str,
     level: i64,
 ) -> RuleResult {
+    let count = room_seat_count(package, room_id, level)?;
+    let seats = ["building", "roomSlots", room_slot_id, "charInstIds"];
+    let mut ids = match state.get(&seats) {
+        Some(Value::Array(ids)) => ids,
+        _ => Vec::new(),
+    };
+    ids.resize(count, Value::from(-1));
+    state.set_value(&seats, Value::Array(ids))?;
+    let queue = ["building", "rooms", room_id, room_slot_id, "presetQueue"];
+    if let Some(Value::Array(mut groups)) = state.get(&queue) {
+        for group in groups.iter_mut().filter_map(Value::as_array_mut) {
+            group.resize(count, Value::from(-1));
+        }
+        state.set_value(&queue, Value::Array(groups))?;
+    }
     if room_id != "MANUFACTURE" || !state.contains(&["building", "rooms", "MANUFACTURE"]) {
         return Ok(());
     }

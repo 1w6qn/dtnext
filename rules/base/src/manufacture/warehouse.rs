@@ -1,5 +1,28 @@
 use super::*;
 
+pub(crate) const TOTAL_CAPACITY: crate::timeline::ActivationFlag =
+    crate::timeline::ActivationFlag(&["building", "manufactureTotalCapacity"]);
+
+pub(crate) fn enable_total_capacity(
+    state: &mut PlayerState, package: &Package, now: i64,
+) -> RuleResult {
+    for slot in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
+        let bonus = state.get_i64_or_zero(&["building", "rooms", "MANUFACTURE", &slot, "buff", "capacity"]);
+        project_capacity(state, package, &slot, bonus)?;
+    }
+    TOTAL_CAPACITY.activate(state, now)
+}
+
+pub(crate) fn project_capacity(
+    state: &mut PlayerState, package: &Package, slot: &str, bonus: i64,
+) -> RuleResult<bool> {
+    let Some(level) = crate::construction::completed_room_level(state, slot, "MANUFACTURE")
+        .filter(|level| *level > 0) else { return Ok(false) };
+    let base = manufact_capacity(package, level).or_internal("制造站等级缺少仓容配置")?;
+    let capacity = (base + bonus).max(0);
+    Ok(state.set_i64(&path(slot, "capacity"), capacity)?)
+}
+
 /// 未启用施工仓容规则时仍按存档等级补齐。
 pub fn backfill_warehouse_capacity(state: &mut PlayerState, package: &Package) -> RuleResult {
     fill_warehouse_capacity(state, package, false)
@@ -48,19 +71,17 @@ pub fn warehouse_available(
 pub(super) fn warehouse_by_weight(
     state: &mut PlayerState, slot: &str, timestamp: i64, weight: i64,
 ) -> Option<i64> {
-    if crate::ext::ext_get_i64(state, WAREHOUSE_ENABLED_AT)? > timestamp
-        || weight <= 0
+    // 导入档的上次生产时间早于首次本服同步，按已校正的总仓容限制这段离线产量。
+    if weight <= 0 || (!TOTAL_CAPACITY.enabled(state)
+        && crate::ext::ext_get_i64(state, WAREHOUSE_ENABLED_AT)? > timestamp)
     {
         return None;
     }
-    let base = state
-        .get_i64(&path(slot, "capacity"))
-        .filter(|capacity| *capacity > 0)?;
-    let bonus = state.get_i64_or_zero(&["building", "rooms", "MANUFACTURE", slot, "buff", "capacity"]);
+    let capacity = state.get_i64(&path(slot, "capacity"))?;
     let stored = state.get_i64_or_zero(&path(slot, "outputSolutionCnt"))
         .max(0);
     Some(
-        (base.saturating_add(bonus).max(0) / weight)
+        (capacity / weight)
             .saturating_sub(stored)
             .max(0),
     )

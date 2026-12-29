@@ -98,7 +98,13 @@ pub fn change_diy_solution(
         furniture.solution_comfort(solution)
     };
     state.set_value(&["building", "rooms", &room, room_slot_id, "diySolution"], solution)?;
-    if !meeting {
+    if meeting {
+        let path = ["building", "rooms", "MEETING", room_slot_id, "messageLeave"];
+        let mut leave = state.get(&path).unwrap_or_else(crate::default_message_leave);
+        let in_use = wanted.keys().any(|id| furniture.get(id).is_some_and(|info| info.message_board));
+        leave["inUse"] = Value::Bool(in_use);
+        state.set_value(&path, leave)?;
+    } else {
         state.set_i64(&["building", "rooms", &room, room_slot_id, "comfort"], comfort)?;
         if let Some(package) = package.filter(|_| room == "DORMITORY" && comfort > 0) {
             dtnext_rules_core::mission::on_diy_comfort(state, package, comfort)?;

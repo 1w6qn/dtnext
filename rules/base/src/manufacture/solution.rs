@@ -4,8 +4,8 @@ use super::*;
 pub(super) fn write_plan(
     state: &mut PlayerState, slot_id: &str, ts: i64, plan: Option<(&str, i64)>, keep_progress: bool,
 ) -> RuleResult {
-    let running = plan.is_some() && !paused_for_staffing(state, slot_id);
     let (formula_id, count) = plan.unwrap_or(("", 0));
+    let running = count > 0 && !paused_for_staffing(state, slot_id);
     set_field(state, slot_id, "state", i64::from(running))?;
     state.set_value(&path(slot_id, "formulaId"), Value::from(formula_id))?;
     set_field(state, slot_id, "lastUpdateTime", ts)?;
@@ -152,6 +152,10 @@ pub fn accelerate_solution(
     work_time::advance(state, slot_id, &formula, produced, 0.0, 0.0)?;
     let accrual = store_progress(state, slot_id, next, produced, work.remain, output)?;
     set_field(state, slot_id, "lastUpdateTime", ts)?;
+    if produced == work.limit {
+        set_field(state, slot_id, "completeWorkTime", ts)?;
+        state.set_i64(&["event", "building"], ts)?;
+    }
     out.applied = true;
     out.drone_cost = charge.cost;
     out.produced = produced;

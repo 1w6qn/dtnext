@@ -177,19 +177,13 @@ impl SkillEdit {
         &self.skills[self.index]
     }
 
-    pub fn set_deadline(&mut self, deadline: i64) {
-        self.skills[self.index]["completeUpgradeTime"] = deadline.into();
-    }
-
-    pub fn start(&mut self, deadline: i64) {
-        self.skills[self.index]["state"] = 1.into();
-        self.set_deadline(deadline);
+    pub fn clear_training(&mut self) {
+        clear_skill_training(&mut self.skills[self.index]);
     }
 
     pub fn complete(&mut self, level: i64) {
-        let skill = &mut self.skills[self.index];
-        skill["specializeLevel"] = level.into();
-        clear_skill_training(skill);
+        self.skills[self.index]["specializeLevel"] = level.into();
+        self.clear_training();
     }
 
     pub fn save(self, state: &mut PlayerState, inst: i64) -> RuleResult<bool> {

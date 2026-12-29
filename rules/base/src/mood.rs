@@ -250,7 +250,7 @@ pub fn recompute_char_scales_at(
         }
     }
     crate::recycle::project(state, package, now, &active)?;
-    crate::specialization::refresh_training_speeds(state, now)?;
+    crate::specialization::refresh_training_speeds(state)?;
 
     // 资源点房间投影（官方线格式把技能产出落在持有者所在房间的 buff.point）。
     crate::resource_points::write_from_active(state, &slots, &active, Some(package))?;

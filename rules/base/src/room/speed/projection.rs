@@ -48,11 +48,23 @@ pub(crate) fn write_from_active(
             }
             projection.formula_type_count = types.len() as i64;
         }
+        let production = (room == "MANUFACTURE").then(|| crate::timeline::ProductionTables::load(projection.package));
         for slot in room_slots {
-            if let Some(outcome) =
+            if let Some((outcome, training_levels)) =
                 projection.room_speed(state, room, &slot, families, basic, per_member)
             {
+                if let Some(production) = &production {
+                    written += usize::from(crate::manufacture::project_capacity(
+                        state, projection.package, &slot, outcome.capacity,
+                    )?);
+                    written += usize::from(crate::manufacture::refresh_staffing_state(
+                        state, &production.formulas, &slot, now,
+                    )?);
+                }
                 written += outcome.write(state, room, &slot, field)?;
+                if let Some(levels) = training_levels {
+                    written += levels.write(state, &slot)?;
+                }
             }
         }
     }

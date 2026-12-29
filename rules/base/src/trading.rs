@@ -191,7 +191,7 @@ fn trading_order_ids(state: &mut PlayerState, slot_id: &str) -> (i64, i64) {
 
 pub(crate) fn countdown_seconds(next: &Value, point: f64) -> i64 {
     let speed = next["speed"].as_f64().filter(|speed| *speed > 0.0).unwrap_or(1.0);
-    work_ratio(point.max(0.0), speed).ceil().max(1.0) as i64
+    work_ratio(point.max(0.0), speed).floor() as i64
 }
 
 pub fn refresh_trading_timeline(
@@ -226,7 +226,9 @@ pub fn refresh_trading_timeline(
             if let Some(complete) =
                 state.get_i64(&["building", "rooms", &room_type, &slot, "completeWorkTime"])
             {
-                if complete > now {
+                if complete > now || (complete == now && room_type == "TRADING"
+                    && state.get_f64(&tr_next_path(&slot, "processPoint")) == Some(0.0))
+                {
                     next_event = next_event.min(complete);
                 } else if complete >= 0 {
                     // 其它房间的到期工作尚未推进，安排一次严格未来的同步，
@@ -300,16 +302,17 @@ fn refresh_staffing(state: &mut PlayerState, slot: &str, now: i64) -> RuleResult
     if !running {
         state.set_i64(&tr_path(slot, "completeWorkTime"), -1)?;
         if state.contains(&tr_next_path(slot, "speed")) {
-            state.set_f64(&tr_next_path(slot, "speed"), 0.0)?;
+            let bonus = state.get_f64(&["building", "rooms", "TRADING", slot, "buff", "speed"]).unwrap_or_default();
+            let speed = current_order_rate(state, slot, bonus);
+            state.set_f64(&tr_next_path(slot, "speed"), speed)?;
         }
     }
-    if current == i64::from(running) {
+    if running && current == 1 {
         return Ok(false);
     }
     let anchor = state.get_i64(&tr_path(slot, "lastUpdateTime")).unwrap_or(now).max(now);
     state.set_i64(&tr_path(slot, "lastUpdateTime"), anchor)?;
-    state.set_i64(&tr_path(slot, "state"), i64::from(running))?;
-    Ok(true)
+    Ok(state.set_i64(&tr_path(slot, "state"), i64::from(running))?)
 }
 
 pub(crate) fn idle(state: &mut PlayerState, slot: &str) -> bool {

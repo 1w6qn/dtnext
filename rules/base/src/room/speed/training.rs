@@ -6,6 +6,13 @@ pub(super) struct TrainingTarget {
     specialization_level: Option<i64>,
 }
 
+impl TrainingTarget {
+    fn matches(&self, buff: &ActiveBuff) -> bool {
+        buff.targets.is_empty()
+            || self.profession.as_ref().is_some_and(|profession| buff.targets.contains(profession))
+    }
+}
+
 pub(super) fn training_target(
     state: &mut PlayerState,
     package: &Package,
@@ -59,16 +66,9 @@ pub(crate) fn training_mood_cost(
     let target = some_or!(training_target(state, package, slot, members), return 1.0);
     1.0 + buffs
         .iter()
+        .filter(|buff| target.matches(buff))
         .filter_map(|buff| {
             let desc = &buff.description;
-            if !buff.targets.is_empty()
-                && !target
-                    .profession
-                    .as_ref()
-                    .is_some_and(|profession| buff.targets.contains(profession))
-            {
-                return None;
-            }
             if buff.buff_id.starts_with("train_cost&profession")
                 && number_after(desc, "专精技能至") != target.specialization_level
             {
@@ -115,17 +115,57 @@ fn training_percent(text: &str, anchor: &str) -> Option<f64> {
     positive_percent(value)
 }
 
+#[derive(Default)]
+pub(super) struct TrainingLevels {
+    speed: Map<String, Value>,
+    cost: Map<String, Value>,
+}
+
+impl TrainingLevels {
+    pub(super) fn project(target: Option<&TrainingTarget>, buffs: &[ActiveBuff]) -> Self {
+        let mut levels = Self::default();
+        let Some(target) = target else { return levels };
+        // 待训时就显示教官能提供的加成，键为开训前的专精等级。
+        for buff in buffs.iter().filter(|buff| target.matches(buff)) {
+            let desc = &buff.description;
+            let Some(level) = number_after(desc, "专精技能至") else { continue };
+            let key = (level - 1).to_string();
+            let anchor = match buff.family().as_str() {
+                "train_cost&profession" => {
+                    if let Some(cost) = crate::mood::parse_mood_cost_points(desc) {
+                        levels.cost.insert(key, Value::from(-crate::mood::points_to_scale(cost)));
+                    }
+                    continue;
+                }
+                "train_spd&level" => "专精技能训练速度",
+                "train_spd&profession2" | "train_spd_doubleProf2" => "训练速度额外",
+                _ => continue,
+            };
+            if let Some(speed) = training_percent(desc, anchor) {
+                levels.speed.insert(key, Value::from(speed));
+            }
+        }
+        levels
+    }
+
+    pub(super) fn write(self, state: &mut PlayerState, slot: &str) -> RuleResult<usize> {
+        let mut written = 0;
+        for (field, values) in [("lvEx", self.speed), ("lvCost", self.cost)] {
+            let path = ["building", "rooms", "TRAINING", slot, "buff", field];
+            written += usize::from(state.set_value(&path, Value::Object(values))?);
+        }
+        Ok(written)
+    }
+}
+
 pub(super) fn training_speed_value(
     buff: &ActiveBuff,
     context: &RoomMemberContext<'_>,
     pool: &HashMap<String, i64>,
 ) -> Option<f64> {
     let target = context.training_target.as_ref()?;
-    if !buff.targets.is_empty() {
-        let profession = target.profession.as_deref()?;
-        if !buff.targets.iter().any(|candidate| candidate == profession) {
-            return Some(0.0);
-        }
+    if !target.matches(buff) {
+        return Some(0.0);
     }
     let description = buff.description.as_str();
     if description.contains("随机") || description.contains("概率") {
@@ -163,19 +203,7 @@ pub(super) fn training_speed_value(
     } else {
         training_percent(base, "专精技能训练速度")?
     };
-    if let Some(clause) = condition.strip_prefix("本次训练专精技能至") {
-        let (required, rest) = vup_value(clause)?;
-        let effect = rest.strip_prefix("级，")?;
-        if target.specialization_level == Some(required.parse().ok()?) {
-            let effect = effect.strip_prefix("则").unwrap_or(effect);
-            let anchor = if group == "train_spd&level" {
-                "专精技能训练速度"
-            } else {
-                "训练速度额外"
-            };
-            value += training_percent(effect, anchor)?;
-        }
-    } else if let Some(clause) = condition.strip_prefix("训练位干员分支为") {
+    if let Some(clause) = condition.strip_prefix("训练位干员分支为") {
         let (branches, effect) = clause.split_once("，则")?;
         if target
             .branch
@@ -184,7 +212,7 @@ pub(super) fn training_speed_value(
         {
             value += training_percent(effect, "训练速度额外")?;
         }
-    } else if !condition.is_empty() {
+    } else if !condition.is_empty() && !condition.starts_with("本次训练专精技能至") {
         return None;
     }
     Some(value)

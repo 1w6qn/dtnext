@@ -2,10 +2,10 @@ use super::PlayerWorker;
 use crate::{business_error, ShardReply, ShardResult};
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
-use dtnext_rules::{FurnitureIndex, SynthesisOutcome};
+use dtnext_rules::{FurnitureIndex, RewardBundle, SynthesisOutcome};
 
-fn workshop_material(id: &str, count: i64) -> Option<serde_json::Value> {
-    (count > 0).then(|| serde_json::json!({"type": 3, "id": id, "count": count}))
+fn workshop_material(id: &str, count: i64) -> Option<RewardBundle> {
+    (count > 0).then(|| RewardBundle::new(id, count, "MATERIAL"))
 }
 
 impl PlayerWorker {

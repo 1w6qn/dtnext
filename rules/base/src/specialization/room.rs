@@ -122,9 +122,14 @@ pub(super) fn is_dispersed(state: &mut PlayerState, inst: i64) -> bool {
 }
 
 fn set_seat_states(state: &mut PlayerState, slot: &str, phase: i64) -> RuleResult {
+    state.set_i64(&["building", "rooms", TRAINING_ROOMS_FIELD, slot, "state"], i64::from(phase == SEAT_TRAINING))?;
     for role in ["trainer", "trainee"] {
         let inst = state.get_i64_or_zero(&seat_path(slot, role, "charInstId"));
-        let status = if inst > 0 { phase } else { SEAT_EMPTY };
+        let status = match (inst, role, phase) {
+            (..=0, _, _) => SEAT_EMPTY,
+            (_, "trainer", SEAT_COMPLETE) => SEAT_WAITING,
+            _ => phase,
+        };
         state.set_i64(&seat_path(slot, role, "state"), status)?;
     }
     Ok(())
@@ -136,9 +141,8 @@ pub(crate) fn mark_training_complete(state: &mut PlayerState, slot: &str) -> Rul
 
 fn clear_training_plan(state: &mut PlayerState, slot: &str) -> RuleResult {
     state.set_i64(&seat_path(slot, "trainee", "targetSkill"), -1)?;
-    state.set_f64(&seat_path(slot, "trainee", "processPoint"), 0.0)?;
+    state.set_i64(&seat_path(slot, "trainee", "processPoint"), -1)?;
     state.set_f64(&seat_path(slot, "trainee", "speed"), 1.0)?;
-    crate::ext::ext_remove(state, &["building", "trainingMaxPoint", slot])?;
     Ok(())
 }
 
@@ -147,8 +151,11 @@ pub(super) fn reset_training_room_waiting(
     slot: &str,
     now: i64,
 ) -> RuleResult {
-    clear_training_plan(state, slot)?;
+    // 领取保留最后不足一秒的余量，换学员时才清空。
+    state.set_i64(&seat_path(slot, "trainee", "targetSkill"), -1)?;
     set_seat_states(state, slot, SEAT_WAITING)?;
+    let speed = effective_training_speed(state, slot);
+    state.set_f64(&seat_path(slot, "trainee", "speed"), speed)?;
     state.set_i64(
         &[
             "building",
@@ -215,19 +222,12 @@ pub(super) fn write_training_start(
     now: i64,
     training_seconds: i64,
 ) -> RuleResult {
-    let speed = effective_training_speed(state, slot_id);
+    assistance::reset_progress(state, slot_id)?;
     state.set_i64(&seat_path(slot_id, "trainee", "charInstId"), char_inst_id)?;
     state.set_i64(&seat_path(slot_id, "trainee", "targetSkill"), target_skill)?;
-    state.set_value(
-        &seat_path(slot_id, "trainee", "processPoint"),
-        Value::from(0.0),
-    )?;
-    state.set_value(&seat_path(slot_id, "trainee", "speed"), Value::from(speed))?;
-    crate::ext::ext_set_i64(
-        state,
-        &["building", "trainingMaxPoint", slot_id],
-        training_seconds,
-    )?;
+    let speed = effective_training_speed(state, slot_id);
+    state.set_i64(&seat_path(slot_id, "trainee", "processPoint"), training_seconds)?;
+    state.set_f64(&seat_path(slot_id, "trainee", "speed"), speed)?;
     if !state.contains(&[
         "building",
         "rooms",
@@ -251,107 +251,62 @@ pub(super) fn write_training_start(
     Ok(())
 }
 
-pub(crate) fn training_deadline(state: &mut PlayerState, inst: i64, index: i64) -> Option<i64> {
-    let profile = ProfileRow::active(char_row(state, inst)?)?;
-    profile
-        .skills()?
-        .get(usize::try_from(index).ok()?)?
-        .field_i64("completeUpgradeTime")
+pub(crate) const REMAINING_TRAINING: crate::timeline::ActivationFlag =
+    crate::timeline::ActivationFlag(&["building", "remainingTrainingSince"]);
+
+pub(crate) fn enable_remaining_training(state: &mut PlayerState, now: i64) -> RuleResult {
+    // 只有本服旧计划带有总工点。官服导入的 processPoint 已是剩余工点。
+    for (slot, room) in training_rooms(state).into_iter().flatten() {
+        let path = ["building", "trainingMaxPoint", &slot];
+        let Some(total) = crate::ext::ext_get(state, &path).and_then(|value| value.as_f64()) else {
+            continue;
+        };
+        if matches!(trainee_state(&room), SEAT_TRAINING | SEAT_COMPLETE) {
+            let done = room["trainee"]["processPoint"].as_f64().or_internal("旧训练计划缺少进度")?;
+            state.set_f64(&seat_path(&slot, "trainee", "processPoint"), (total - done).max(0.0))?;
+            let inst = trainee_inst(&room);
+            let skill = trainee_skill(&room).or_internal("旧训练计划缺少技能")?;
+            let mut edit = training_skill(state, inst, skill).or_internal("旧训练计划找不到学员技能")?;
+            edit.clear_training();
+            edit.save(state, inst)?;
+        }
+        crate::ext::ext_remove(state, &path)?;
+    }
+    REMAINING_TRAINING.activate(state, now)
 }
 
-pub(crate) fn translate_training_deadline(
-    state: &mut PlayerState,
-    slot: &str,
-    seconds: i64,
-) -> RuleResult {
-    let room = some_or!(
-        state.get(&["building", "rooms", TRAINING_ROOMS_FIELD, slot]),
-        return Ok(())
-    );
-    if !matches!(trainee_state(&room), SEAT_TRAINING | SEAT_COMPLETE) {
-        return Ok(());
+fn effective_training_speed(state: &mut PlayerState, slot: &str) -> f64 {
+    let base = state.get_f64(&seat_path(slot, "buff", "speed")).unwrap_or_default();
+    let extra = state.get_i64(&seat_path(slot, "trainee", "targetSkill"))
+        .and_then(|index| usize::try_from(index).ok())
+        .and_then(|index| {
+            let inst = state.get_i64(&seat_path(slot, "trainee", "charInstId"))?;
+            let profile = ProfileRow::active(char_row(state, inst)?)?;
+            let level = profile.skills()?.get(index)?.field_i64("specializeLevel")?;
+            state.get_f64(&["building", "rooms", TRAINING_ROOMS_FIELD, slot, "buff", "lvEx", &level.to_string()])
+        });
+    1.0 + base + extra.unwrap_or_default()
+}
+
+// 官服完训时保留最后不足一秒的工点，教官只消耗完整工作秒数。
+pub(crate) fn training_seconds(remaining: f64, speed: f64) -> i64 {
+    crate::room::speed::work_ratio(remaining.max(0.0), speed).floor() as i64
+}
+
+pub(crate) fn training_deadline(state: &mut PlayerState, slot: &str) -> Option<i64> {
+    if state.get_i64(&seat_path(slot, "trainee", "state")) != Some(SEAT_TRAINING) {
+        return None;
     }
-    let inst = trainee_inst(&room);
-    let Some(index) = trainee_skill(&room) else {
-        return Ok(());
-    };
-    let Some(mut edit) = training_skill(state, inst, index) else {
-        return Ok(());
-    };
-    if let Some(ts) = edit
-        .skill()
-        .field_i64("completeUpgradeTime")
-        .filter(|&ts| ts > 0)
-    {
-        edit.set_deadline(ts.saturating_sub(seconds).max(1));
-        edit.save(state, inst)?;
+    let last = state.get_i64(&["building", "rooms", TRAINING_ROOMS_FIELD, slot, "lastUpdateTime"])?;
+    let remaining = state.get_f64(&seat_path(slot, "trainee", "processPoint"))?;
+    let speed = state.get_f64(&seat_path(slot, "trainee", "speed")).filter(|s| *s > 0.0)?;
+    Some(last.saturating_add(training_seconds(remaining, speed).max(1)))
+}
+
+pub(crate) fn refresh_training_speeds(state: &mut PlayerState) -> RuleResult {
+    for (slot, room) in training_rooms(state).into_iter().flatten() {
+        let speed = if trainee_inst(&room) > 0 { effective_training_speed(state, &slot) } else { 1.0 };
+        state.set_f64(&seat_path(&slot, "trainee", "speed"), speed)?;
     }
     Ok(())
-}
-
-/// 房间 speed 已包含在岗训练技能与中枢加成。
-pub(super) fn effective_training_speed(state: &mut PlayerState, slot_id: &str) -> f64 {
-    1.0 + state
-        .get_f64(&[
-            "building",
-            "rooms",
-            TRAINING_ROOMS_FIELD,
-            slot_id,
-            "buff",
-            "speed",
-        ])
-        .unwrap_or(0.0)
-}
-
-pub(crate) fn remaining_training_seconds(total: f64, progress: f64, speed: f64) -> f64 {
-    let remaining = crate::room::speed::stable_points(total - progress, total);
-    crate::room::speed::work_ratio(remaining.max(0.0), speed)
-}
-
-pub(crate) fn refresh_training_speeds(state: &mut PlayerState, now: i64) -> RuleResult<usize> {
-    let rooms = some_or!(training_rooms(state), return Ok(0));
-    let mut changed = 0;
-    for (slot_id, room) in rooms {
-        if trainee_state(&room) != SEAT_TRAINING {
-            continue;
-        }
-        let speed = effective_training_speed(state, &slot_id).max(0.01);
-        let trainee = room.field_object("trainee");
-        let current = trainee
-            .and_then(|trainee| trainee.get("speed"))
-            .and_then(Value::as_f64)
-            .unwrap_or(f64::NAN);
-        let speed_changed = !current.is_finite() || (current - speed).abs() > 1e-9;
-        if speed_changed {
-            state.set_value(&seat_path(&slot_id, "trainee", "speed"), Value::from(speed))?;
-            changed += 1;
-        }
-        if now <= 0 {
-            continue;
-        }
-        let inst = trainee_inst(&room);
-        let Some(skill) = trainee_skill(&room) else { continue };
-        let Some(mut edit) = training_skill(state, inst, skill) else { continue };
-        let deadline = edit.skill().field_i64("completeUpgradeTime");
-        let process = room["trainee"]["processPoint"].as_f64().unwrap_or(0.0);
-        let path = ["building", "trainingMaxPoint", slot_id.as_str()];
-        let max_point = match crate::ext::ext_get(state, &path).and_then(|value| value.as_f64()) {
-            Some(total) if total > 0.0 => total,
-            _ if speed_changed && current > 0.0 => {
-                // 导入档只有整秒截止时间。首次换速时按旧速反推剩余工作量，之后保留小数进度。
-                let Some(end) = deadline.filter(|end| *end > now) else { continue };
-                let total = process + (end - now) as f64 * current;
-                crate::ext::ext_set(state, &path, Value::from(total))?;
-                total
-            }
-            _ => continue,
-        };
-        let seconds = remaining_training_seconds(max_point, process, speed);
-        let eta = now.saturating_add(seconds.ceil() as i64);
-        if deadline != Some(eta) {
-            edit.set_deadline(eta);
-            changed += usize::from(edit.save(state, inst)?);
-        }
-    }
-    Ok(changed)
 }

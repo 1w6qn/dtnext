@@ -193,17 +193,23 @@ fn reset_room_after_settle(
             .is_some_and(|formula| !formula.has_costs());
     if restocked {
         set_field(state, slot_id, "remainSolutionCnt", input_capacity)?;
+        work_time::reset_display(state, slot_id)?;
         if remain <= 0 {
             set_process_point(state, slot_id, 0.0)?;
-            set_field(state, slot_id, "completeWorkTime", -1)?;
         }
     }
     if restocked || remain > 0 {
         set_field(state, slot_id, "outputSolutionCnt", 0)?;
         set_field(state, slot_id, "lastUpdateTime", ts)?;
+        if harvested > 0 {
+            set_field(state, slot_id, "completeWorkTime", -1)?;
+            let running = !paused_for_staffing(state, slot_id);
+            set_field(state, slot_id, "state", i64::from(running))?;
+        }
         return Ok(restocked);
     }
-    write_plan(state, slot_id, ts, None, false)?;
+    let formula = state.get_str(&path(slot_id, "formulaId"));
+    write_plan(state, slot_id, ts, formula.as_deref().map(|id| (id, 0)), false)?;
     if has_manufacture_reservation(state, slot_id) {
         reservation::clear(state, slot_id)?;
     }

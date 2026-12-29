@@ -14,11 +14,12 @@ pub use solution::{
 };
 pub use staffing::staffing_timeline_enabled;
 pub(crate) use staffing::{
-    enable_staffing_timeline, idle, next_stop, paused_for_staffing, refresh_staffing_state,
+    awaiting_stop, enable_staffing_timeline, finish_accelerated, idle, next_stop, paused_for_staffing,
+    refresh_staffing_state,
 };
 use warehouse::fill_warehouse_capacity;
 pub use warehouse::{backfill_warehouse_capacity, warehouse_available};
-pub(crate) use warehouse::manufact_input_capacity;
+pub(crate) use warehouse::{enable_total_capacity, manufact_input_capacity, project_capacity, TOTAL_CAPACITY};
 
 use std::collections::HashMap;
 use dtnext_rules_core::prelude::*;
@@ -39,7 +40,7 @@ pub(crate) fn manufact_reduce_time_unit(package: &Package) -> Option<i64> {
         .i64("ManufactReduceTimeUnit").filter(|value| *value > 0)
 }
 
-/// 官服存档的 capacity 为基础仓容，1 至 3 级分别为 24、36、54。
+/// 设施等级提供的基础仓容，房间的 capacity 另含干员加成。
 pub fn manufact_capacity(package: &Package, level: i64) -> Option<i64> {
     crate::construction::facility_phase(package, MANUFACT_DATA_FIELD, level)?.i64(OUTPUT_CAPACITY_FIELD)
 }
@@ -91,7 +92,6 @@ impl ManufactFormula {
         Pending {
             remain,
             limit: remain.min(capacity.unwrap_or(remain)),
-            warehouse_enabled: capacity.is_some(),
             progress: process_point(state, slot),
         }
     }
@@ -104,7 +104,6 @@ fn process_point(state: &mut PlayerState, slot: &str) -> f64 {
 struct Pending {
     remain: i64,
     limit: i64,
-    warehouse_enabled: bool,
     progress: f64,
 }
 
@@ -213,26 +212,19 @@ pub fn accrue_manufacture_with(
         return Ok(ManufactureAccrual::default());
     }
 
-    let mut process_point = work.progress;
-    let produced = if work.limit > 0 {
-        process_point = stable_points(process_point + elapsed as f64 * speed, formula.cost_point as f64);
-        let produced = (work_ratio(process_point, formula.cost_point as f64).floor() as i64).min(work.limit);
-        if produced > 0 {
-            let spent = produced as f64 * formula.cost_point as f64;
-            process_point = stable_points(process_point - spent, spent).max(0.0);
-        }
-        if work.warehouse_enabled && produced == work.limit {
-            // 满仓或计划耗尽之后的离线时间不应成为下一个方案的进度。
-            process_point = 0.0;
-        }
-        produced
-    } else {
-        0
-    };
+    // 只累计到完工的那一秒。满仓时这一秒的零头在收货后仍可继续用。
+    let seconds = work_ratio(formula.work_left(work.limit, work.progress), speed)
+        .ceil().clamp(0.0, elapsed as f64);
+    let points = formula.cost_point as f64;
+    let total = stable_points(work.progress + seconds * speed, points);
+    let produced = (work_ratio(total, points).floor() as i64).min(work.limit);
+    let process_point = stable_points(total - produced as f64 * points, total).max(0.0);
     if work.limit > 0 {
-        let seconds = work_ratio(formula.work_left(work.limit, work.progress), speed)
-            .ceil().clamp(0.0, elapsed as f64);
         work_time::advance(state, slot_id, formula, produced, seconds, process_point / speed)?;
+    }
+    if produced == work.limit && staffing_timeline_enabled(state) {
+        set_field(state, slot_id, "state", 0)?;
+        set_field(state, slot_id, "completeWorkTime", -1)?;
     }
     let output_solution_cnt = state.get_i64_or_zero(&path(slot_id, "outputSolutionCnt"))
         + produced;

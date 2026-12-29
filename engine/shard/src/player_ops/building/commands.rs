@@ -72,7 +72,7 @@ clue_operations! { |player, clue, package, now, outcome|
         => rules::get_clue_box(now)
         log(clues = outcome.boxed.len(), purged = outcome.purged, "getClueBox")
         => player.json_delta_reply(&outcome.boxed, response::building_get_clue_box_body);
-    MeetingReward => rules::get_meetingroom_reward(clue)
+    MeetingReward { types: Option<Vec<i64>> } => rules::get_meetingroom_reward(clue, types.as_deref().unwrap_or_default())
         log(rewards = outcome.rewards.len(), "getMeetingroomReward")
         => player.json_delta_reply(&outcome.rewards, response::building_get_meetingroom_reward_body);
     /// 读取时会推进 lastShowTs。

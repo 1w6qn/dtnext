@@ -29,8 +29,7 @@ fn open_control(state: &mut PlayerState, package: &Package, now: i64) -> RuleRes
     let capacity = root.require_i64("InitMaxLabor")? + slot.require_i64("ProvideLabor")?;
     let now = now.max(crate::accrue::building_clock(state).unwrap_or(now));
     state.set_value(&["building", "layout"], json!(layout))?;
-    write_cleared_slot(state, control, Some("CONTROL"), 1)?;
-    touch_max_level(state, "CONTROL", 1)?;
+    seed_control(state, package, control, 1)?;
     // 未取得首解锁余额抓包，按清理地块时同时获得其无人机的规则初始化。
     let labor = ["building", "status", "labor"];
     if state.object_len(&labor).unwrap_or(0) == 0 {
@@ -40,6 +39,12 @@ fn open_control(state: &mut PlayerState, package: &Package, now: i64) -> RuleRes
     state.set_i64(&["event", "building"], crate::reset::next_daily_boundary(now))?;
     crate::settings::initialize_building_assist_slots(state)?;
     Ok(())
+}
+
+pub(super) fn seed_control(state: &mut PlayerState, package: &Package, slot: &str, level: i64) -> RuleResult {
+    write_cleared_slot(state, slot, Some("CONTROL"), level)?;
+    write_room_capacity(state, package, "CONTROL", slot, level)?;
+    touch_max_level(state, "CONTROL", level)
 }
 
 pub(super) fn initial_labor(capacity: i64, now: i64) -> Value {

@@ -466,6 +466,14 @@ fn voucher_effect(
             {
                 return None;
             }
+            let pending = state.object_rows(&["building", "rooms", "TRAINING"]).into_iter().flatten()
+                .filter_map(|(_, room)| room.member("trainee"))
+                .any(|trainee| trainee.get_i64("charInstId") == Some(char_inst_id)
+                    && trainee.get_i64("targetSkill") == Some(skill_index)
+                    && matches!(trainee.get_i64("state"), Some(1 | 2)));
+            if pending {
+                return None;
+            }
             edit.complete(3);
             VoucherEffect::Skill(edit)
         }

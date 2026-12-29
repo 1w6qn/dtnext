@@ -107,7 +107,7 @@ pub fn complete_upgrade_room_targeted(
     state.set_i64(&["building", "roomSlots", room_slot_id, "state"], 2)?;
     touch_max_level(state, &room_id, level)?;
     if let Some(package) = package {
-        write_manufacture_capacity(state, package, &room_id, room_slot_id, level)?;
+        write_room_capacity(state, package, &room_id, room_slot_id, level)?;
         if room_id == "MEETING" && level == 1 {
             crate::clue::initialize_collection(state, package, room_slot_id, now)?;
         }

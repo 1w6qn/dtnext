@@ -68,8 +68,15 @@ impl TradeWork {
         let point_path = tr_next_path(slot, "processPoint");
         let speed_path = tr_next_path(slot, "speed");
 
+        // 官服 1373、1379、1385 加速完成时仍显示原单，随后 sync 才入队。
+        if let Some(points) = drones {
+            state.set_f64(&point_path, stable_points(remaining - points, max as f64).max(0.0))?;
+            state.set_i64(&tr_path(slot, "lastUpdateTime"), now.max(last))?;
+            out.rooms_advanced = 1;
+            return Ok(out);
+        }
         // 未跨订单边界的自然推进只写标量，不能把整个订单队列放进 delta。
-        if drones.is_none() {
+        {
             let mut changed = false;
             if self.point.unwrap_or_default() != remaining {
                 changed |= state.set_f64(&point_path, remaining)?;
@@ -109,9 +116,8 @@ impl TradeWork {
             uid, id, self.level, strategy.as_deref().unwrap_or("O_GOLD"), traits, constants, points, lock,
         );
         let mut seconds = elapsed;
-        let mut extra = drones.unwrap_or_default();
         if !fixed {
-            remaining -= seconds * speed + extra;
+            remaining -= seconds * speed;
         }
         while (stock.len() as i64) < self.limit {
             if fixed {
@@ -121,8 +127,6 @@ impl TradeWork {
                     remaining = max as f64;
                     speed = order_rate(plan.as_ref(), self.bonus);
                 }
-                remaining -= extra;
-                extra = 0.0;
                 let left = stable_points(remaining - seconds * speed, max as f64);
                 if left > 0.0 {
                     remaining = left;
@@ -244,12 +248,19 @@ pub fn accelerate_production(
         return Ok(AccelerateOutcome::default());
     }
     let remaining = work.remaining();
+    if remaining <= 0.0 {
+        return Ok(AccelerateOutcome::default());
+    }
     let charge = match crate::accrue::DroneCharge::plan(state, remaining, constants.drone_unit(), Some(requested)) {
         Ok(charge) => charge,
         Err(drone_cost) => return Ok(AccelerateOutcome { drone_cost, ..Default::default() }),
     };
     let extra = if charge.finishes { remaining } else { charge.work };
     work.advance(state, constants, package, slot_id, now, Some(extra))?;
+    if charge.finishes {
+        state.set_i64(&tr_path(slot_id, "completeWorkTime"), now)?;
+        state.set_i64(&["event", "building"], now)?;
+    }
     charge.spend(state)?;
     Ok(AccelerateOutcome {
         applied: true,

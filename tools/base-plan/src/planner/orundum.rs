@@ -285,12 +285,9 @@ impl Model<'_> {
             let Some(receipt) = self.deliver_order(state, now, slot, id)? else {
                 continue;
             };
-            let gain = receipt
-                .gain
-                .filter(|gain| gain.id == ORUNDUM)
-                .map_or(0, |gain| gain.count);
             deliveries.push(json!({
-                "slotId": slot, "orderId": receipt.inst_id, "goldBars": 0, "lmd": 0, "orundum": gain,
+                "slotId": slot, "orderId": receipt.inst_id,
+                "goldBars": 0, "lmd": 0, "orundum": receipt.gain.count,
             }));
         }
         Ok(deliveries)

@@ -629,7 +629,7 @@
     "source": "client-observed",
     "body": {
       "mode": "optional-object",
-      "fields": [{"name": "types", "wire": ["type"], "ty": "i64-list", "command": {"via": "skip"}}]
+      "fields": [{"name": "types", "wire": ["type"], "ty": "i64-list"}]
     },
     "handler": "building::get_meetingroom_reward",
     "response_fields": ["rewards", "delta"]

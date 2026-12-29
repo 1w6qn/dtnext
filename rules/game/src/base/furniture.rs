@@ -4,6 +4,7 @@ use dtnext_rules_core::item::{merge_count, Resource};
 use dtnext_rules_core::random::{weighted_product, RandomSource, SeededRng};
 
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
+const FURNITURE_SUB_TYPE: &str = "enum__Torappu_BuildingData_FurnitureSubType";
 const MAX_BYPRODUCT_PERCENTAGE: i64 = 100;
 const DECOMPOSE_SEQ_PATH: &[&str] = &["building", "decomposeSeq"];
 
@@ -17,6 +18,7 @@ pub struct ByProductItem {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FurnitureInfo {
     pub comfort: i64,
+    pub message_board: bool,
     pub product_id: Option<String>,
     pub product_count: Option<i64>,
     pub theme_id: Option<String>,
@@ -163,6 +165,8 @@ pub fn load_furniture_index(package: &Package) -> RuleResult<FurnitureIndex> {
         }
         index.insert(key, FurnitureInfo {
             comfort: value.require_i64("Comfort")?,
+            message_board: value.enum_name("SubType", FURNITURE_SUB_TYPE)
+                .or_internal("家具子类型无效")? == "VISITOR",
             product_id: Some(value.require_str("ProcessedProductId")?.to_owned()),
             product_count: Some(value.require_i64("ProcessedProductCount")?),
             theme_id: value.nonempty_str("ThemeId").map(str::to_owned),

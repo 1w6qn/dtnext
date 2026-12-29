@@ -5,6 +5,7 @@ use dtnext_rules_core::tables::BUILDING_TABLE;
 
 use super::Projection;
 use crate::mood::{read_building_ap, MAX_AP};
+use crate::room::speed::training::TrainingLevels;
 use crate::room::speed::{
     multi_resource_speed_enabled, named_member_count, round4, training_assistant, training_target,
     FacilityCounts, RoomEfficiency, RoomMemberContext, RoomSpeed, TrainingTarget,
@@ -117,8 +118,12 @@ impl Projection<'_> {
         families: &[&str],
         basic: f64,
         per_member: bool,
-    ) -> Option<RoomSpeed> {
+    ) -> Option<(RoomSpeed, Option<TrainingLevels>)> {
         let (staff, training_target) = self.staff(state, room, slot)?;
+        let training_levels = staff.elapsed_training.then(|| {
+            let buffs = staff.assistant.and_then(|inst| self.active.get(&inst));
+            TrainingLevels::project(training_target.as_ref(), buffs.map(Vec::as_slice).unwrap_or_default())
+        });
         let formula = if room == "MANUFACTURE" {
             state
                 .get_str(&["building", "rooms", room, slot, "formulaId"])
@@ -179,7 +184,7 @@ impl Projection<'_> {
                 }
             }
         }
-        Some(outcome)
+        Some((outcome, training_levels))
     }
 
     fn member_context<'a>(

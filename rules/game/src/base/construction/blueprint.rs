@@ -1,5 +1,5 @@
 use super::clearing::{passage_room, write_cleared_slot};
-use super::layout::{layout_id, touch_max_level};
+use super::layout::layout_id;
 use super::*;
 
 pub(crate) fn seed_maxed_slots(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
@@ -25,8 +25,7 @@ pub(crate) fn seed_maxed_slots(state: &mut PlayerState, package: &Package, now: 
     for (id, slot) in key_values(Some(slots)) {
         capacity = capacity.saturating_add(slot.require_i64("ProvideLabor")?.max(0));
         if id == control {
-            write_cleared_slot(state, id, Some("CONTROL"), max_control)?;
-            touch_max_level(state, "CONTROL", max_control)?;
+            opening::seed_control(state, package, id, max_control)?;
         } else {
             let passage = passage_room(slot.enum_value("Category").or_internal("满配基建缺少槽位分类")?);
             write_cleared_slot(state, id, passage, i64::from(passage.is_some()))?;

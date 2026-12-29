@@ -1,5 +1,5 @@
 use super::room::{
-    effective_training_speed, find_room, reset_training_room_waiting, room_chars,
+    find_room, reset_training_room_waiting, room_chars,
     resolve_target, skill_level_limit, trainee_skill, write_training_start, TrainingRoom, SEAT_COMPLETE,
 };
 use super::{
@@ -108,7 +108,7 @@ pub fn upgrade_specialization(
     }
     reset_training_room_waiting(state, room.slot, now)?;
     if trainee_state(room.data) == SEAT_TRAINING && crate::accrue::building_clock(state).is_some() {
-        crate::recompute_char_scales_at(state, Some(package), now)?;
+        crate::accrue::refresh_production(state, Some(package), &[], now)?;
     }
     out.applied = true;
     out.instant = true;
@@ -180,7 +180,7 @@ fn prepare_upgrade<'a>(
     let matching_plan = trainee_skill(room.data) == Some(skill_index)
         && matches!(room_state, SEAT_TRAINING | SEAT_COMPLETE);
     // 等待模式切换到即时模式时，匹配的旧计划已扣费。
-    if instant && matching_plan && skill_state == 1 && complete_at > 0 {
+    if instant && matching_plan {
         return Ok((
             TrainingTarget { room, edit },
             UpgradePlan::SettlePaid { room_state },
@@ -256,14 +256,9 @@ fn schedule_training(
     lvl_up_time: i64,
     track_wisdom: bool,
 ) -> RuleResult<i64> {
-    let TrainingTarget { room, mut edit } = target;
+    let room = target.room;
     let reduction = training_time_reduction(state, package, room, out.char_inst_id)?;
     let max_point = ((lvl_up_time as f64 * (1.0 - reduction)).round() as i64).max(1);
-    let effective_speed = effective_training_speed(state, room.slot).max(0.01);
-    let completion_seconds = super::remaining_training_seconds(max_point as f64, 0.0, effective_speed).ceil() as i64;
-    let deadline = now.saturating_add(completion_seconds.max(1));
-    edit.start(deadline);
-    edit.save(state, out.char_inst_id)?;
     write_training_start(
         state,
         room.slot,
@@ -284,10 +279,9 @@ fn schedule_training(
     }
     // 速度技能依赖刚写入的训练目标，先刷新再返回完成时刻。
     if crate::accrue::building_clock(state).is_some() {
-        crate::recompute_char_scales_at(state, Some(package), now)?;
-        return Ok(training_deadline(state, out.char_inst_id, out.target_skill).unwrap_or(deadline));
+        crate::accrue::refresh_production(state, Some(package), &[], now)?;
     }
-    Ok(deadline)
+    training_deadline(state, room.slot).or_internal("训练室缺少有效训练时间或效率")
 }
 
 fn training_time_reduction(

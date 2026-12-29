@@ -52,8 +52,10 @@ const BUILDING_ELAPSED_HIRE_TIRED_WORK: u8 = 45;
 const BUILDING_ELAPSED_MANUFACTURE_STAFFING: u8 = 46;
 const BUILDING_ELAPSED_PRODUCTION_IDLE: u8 = 47;
 const BUILDING_ELAPSED_MEETING_REMAINING: u8 = 48;
+const BUILDING_ELAPSED_MANUFACTURE_TOTAL_CAPACITY: u8 = 49;
+const BUILDING_ELAPSED_TRAINING_REMAINING: u8 = 50;
 
-pub const CURRENT_VERSION: u8 = BUILDING_ELAPSED_MEETING_REMAINING;
+pub const CURRENT_VERSION: u8 = BUILDING_ELAPSED_TRAINING_REMAINING;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -118,7 +120,7 @@ macro_rules! step {
 }
 
 // 线索倾向必须先于作用域启用，不能按版本号重排。
-const MILESTONES: &[Milestone; 48] = &[
+const MILESTONES: &[Milestone; 50] = &[
     step!(0, BeforeAdvance, RefreshAtSameTime, crate::recycle::enabled => crate::recycle::enable),
     step!(BUILDING_ELAPSED_CLUE_GUARANTEE, BeforeAdvance, KeepScales, crate::clue::guarantee_enabled => crate::clue::enable_guarantee),
     step!(BUILDING_ELAPSED_FAVOR_BUBBLES, BeforeAdvance, KeepScales, crate::intimacy::favor_bubbles_enabled => crate::intimacy::enable_favor_bubbles),
@@ -202,8 +204,15 @@ const MILESTONES: &[Milestone; 48] = &[
         },
     },
     step!(BUILDING_ELAPSED_HIRE_TIRED_WORK, AfterAdvance, RefreshScales, crate::accrue::HIRE_TIRED_WORK),
-    step!(BUILDING_ELAPSED_MANUFACTURE_STAFFING, AfterAdvance, RefreshScales, crate::manufacture::staffing_timeline_enabled => crate::manufacture::enable_staffing_timeline),
+    step!(BUILDING_ELAPSED_MANUFACTURE_STAFFING, BeforeAdvance, RefreshScales, crate::manufacture::staffing_timeline_enabled => crate::manufacture::enable_staffing_timeline),
     step!(BUILDING_ELAPSED_PRODUCTION_IDLE, BeforeAdvance, RefreshScales, crate::trading::PRODUCTION_IDLE),
+    Milestone {
+        version: BUILDING_ELAPSED_TRAINING_REMAINING,
+        phase: BeforeAdvance,
+        projection: RefreshScales,
+        enabled: |player| crate::specialization::REMAINING_TRAINING.enabled(player),
+        activate: |player, _, ts| Ok(crate::specialization::enable_remaining_training(player, ts)?),
+    },
     Milestone {
         version: BUILDING_ELAPSED_MEETING_REMAINING,
         phase: BeforeAdvance,
@@ -211,6 +220,16 @@ const MILESTONES: &[Milestone; 48] = &[
         enabled: |player| crate::clue::REMAINING_POINTS.enabled(player),
         activate: |player, package, ts| {
             crate::clue::enable_remaining_points(player, package, ts)?;
+            Ok(())
+        },
+    },
+    Milestone {
+        version: BUILDING_ELAPSED_MANUFACTURE_TOTAL_CAPACITY,
+        phase: BeforeAdvance,
+        projection: RefreshAtSameTime,
+        enabled: |player| crate::manufacture::TOTAL_CAPACITY.enabled(player),
+        activate: |player, package, ts| {
+            crate::manufacture::enable_total_capacity(player, package, ts)?;
             Ok(())
         },
     },

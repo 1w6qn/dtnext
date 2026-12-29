@@ -32,10 +32,21 @@ pub(super) fn advance(
 ) -> RuleResult {
     let mut time = read(state, slot, formula.cost_point)?;
     time.partial += seconds;
+    let tail_seconds = if produced > 0 {
+        tail.min(seconds)
+    } else {
+        state.get_f64(&path(slot, "tailTime")).unwrap_or_default() + seconds
+    };
+    state.set_f64(&path(slot, "tailTime"), (tail_seconds * 100_000.0).round() / 100_000.0)?;
+    let bonus = production_speed(state, slot) - 1.0;
+    let saved = stable_points(seconds * bonus, seconds).trunc() as i64;
+    if saved != 0 {
+        let previous = state.get_i64_or_zero(&path(slot, "saveTime"));
+        set_field(state, slot, "saveTime", previous + saved)?;
+    }
     if produced > 0 {
-        let pending = tail.min(seconds);
-        time.ready += time.partial - pending;
-        time.partial = pending;
+        time.ready += time.partial - tail_seconds;
+        time.partial = tail_seconds;
     }
     ext_write(state, &key(slot), &time)?;
     Ok(())
@@ -52,6 +63,12 @@ pub(super) fn collect(
 }
 
 pub(super) fn clear(state: &mut PlayerState, slot: &str) -> RuleResult {
+    reset_display(state, slot)?;
     ext_remove(state, &key(slot))?;
     Ok(())
+}
+
+pub(super) fn reset_display(state: &mut PlayerState, slot: &str) -> RuleResult {
+    set_field(state, slot, "saveTime", 0)?;
+    set_field(state, slot, "tailTime", 0)
 }

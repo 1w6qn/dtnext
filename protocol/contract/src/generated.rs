@@ -7,5 +7,5 @@
 //! results manifest schema_version = 1 (1 business results)
 //! client scan: 23169 files / 24563 classes / 114 paths unmatched
 
-// bindings sha256: b744ccfa5172c52cc42dfe29e4459de0d3386021b100df89f45cafbeb3a0adf6
+// bindings sha256: 1b29ab21056a4036c09ad313ffce58118b4377f832d58cf8731ffbdca8fdb762
 include!(concat!(env!("OUT_DIR"), "/bindings.rs"));

@@ -219,50 +219,21 @@ fn accrue_training_with_package(
         if elapsed <= 0.0 {
             continue;
         }
-        let speed = trainee.get("speed").and_then(Value::as_f64).unwrap_or(1.0).max(0.0);
-        let before = trainee.get("processPoint").and_then(Value::as_f64).unwrap_or_default();
-        let after = crate::room::speed::stable_points(before + elapsed * speed, before);
-        // 客户端 trainee 不含 maxPoint，训练上限保存在 dnExt。
-        let max_point =
-            crate::ext::ext_get(player, &["building", "trainingMaxPoint", slot_id.as_str()])
-                .and_then(|value| value.as_f64())
-                .unwrap_or(0.0);
-        // 导入档缺少私有上限时，按技能的绝对完成时间判定。
-        let trainee_inst = trainee.field_i64("charInstId")
-            .unwrap_or(-1);
-        let target_skill = trainee.field_i64("targetSkill")
-            .unwrap_or(-1);
-        let complete_at = if trainee_inst > 0 && target_skill >= 0 {
-            crate::specialization::training_deadline(player, trainee_inst, target_skill).unwrap_or(-1)
-        } else {
-            -1
-        };
-        let completed = if max_point > 0.0 {
-            after >= max_point
-        } else {
-            complete_at > 0 && ts >= complete_at
-        };
-        if let Some(package) = package {
-            let through = if completed && max_point > 0.0 && speed > 0.0 {
-                ts_f.min(last + crate::specialization::remaining_training_seconds(max_point, before, speed))
-            } else if completed && complete_at > 0 {
-                ts_f.min(complete_at as f64)
-            } else {
-                ts_f
-            };
-            crate::specialization::accrue_assistance(
-                player, package, &slot_id, room, (last, through),
-            )?;
-            if completed {
-                crate::specialization::settle_assistance(player, package, &slot_id, room)?;
-            }
+        let speed = trainee.get("speed").and_then(Value::as_f64)
+            .filter(|speed| *speed > 0.0).or_internal("训练室缺少有效训练效率")?;
+        let remaining = trainee.get("processPoint").and_then(Value::as_f64)
+            .or_internal("训练室缺少剩余训练工点")?;
+        let duration = crate::specialization::training_seconds(remaining, speed) as f64;
+        let worked = elapsed.min(duration);
+        let completed = elapsed >= duration;
+        let left = crate::room::speed::stable_points(remaining - worked * speed, remaining).max(0.0);
+        crate::specialization::accrue_assistance(
+            player, package, &slot_id, room, (last, last + worked),
+        )?;
+        if let Some(package) = package.filter(|_| completed) {
+            crate::specialization::settle_assistance(player, package, &slot_id, room)?;
         }
-        let progress = if completed && max_point > 0.0 {
-            max_point
-        } else {
-            after
-        };
-        player.set_f64(&crate::specialization::seat_path(&slot_id, "trainee", "processPoint"), progress)?;
+        player.set_f64(&crate::specialization::seat_path(&slot_id, "trainee", "processPoint"), left)?;
         if completed {
             crate::specialization::mark_training_complete(player, &slot_id)?;
             out.rooms_completed += 1;
@@ -369,9 +340,10 @@ pub fn refresh_staffing(state: &mut PlayerState, package: Option<&Package>, now:
         now
     };
     let mut manufacture_transitions = Vec::new();
-    if package.is_some() && crate::manufacture::staffing_timeline_enabled(state) {
+    if let Some(package) = package.filter(|_| crate::manufacture::staffing_timeline_enabled(state)) {
+        let tables = ProductionTables::load(package);
         for slot in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
-            if crate::manufacture::refresh_staffing_state(state, &slot, now)? {
+            if crate::manufacture::refresh_staffing_state(state, &tables.formulas, &slot, now)? {
                 manufacture_transitions.push(slot);
             }
         }
@@ -438,6 +410,6 @@ pub fn accrue_building_outputs_to(
             crate::trading::accrue_trading_with_package(state, trading, Some(package), ts)?;
         }
     }
-    accrue_training(state, ts).map_err(|err| crate::RuleError::internal(err.to_string()))?;
+    accrue_training_with_package(state, package, ts).map_err(|err| crate::RuleError::internal(err.to_string()))?;
     Ok(())
 }

@@ -231,7 +231,8 @@ impl Envelope {
                         return None;
                     }
                     let room = state.get(&["building", "rooms", "MANUFACTURE", id])?;
-                    let capacity = room["capacity"].as_i64().unwrap_or(0);
+                    let current_bonus = room["buff"]["capacity"].as_i64().unwrap_or(0);
+                    let capacity = room["capacity"].as_i64().map_or(0, |total| total - current_bonus);
                     let extra = factory.entry(r.seats).or_insert_with(|| {
                         rules::room::speed::manufacture_capacity_bonus_bound(
                             model.package,
@@ -258,8 +259,7 @@ impl Envelope {
                         let mut batches = input;
                         if warehouse && capacity > 0 && f.output_weight > 0 {
                             if let Some(bonus) = *extra {
-                                let bonus =
-                                    bonus.max(room["buff"]["capacity"].as_i64().unwrap_or(0));
+                                let bonus = bonus.max(current_bonus);
                                 batches =
                                     batches.min(capacity.saturating_add(bonus) / f.output_weight);
                             }

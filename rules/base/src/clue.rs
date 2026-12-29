@@ -124,7 +124,7 @@ fn parse_clue_constants(package: &Package) -> RuleResult<ClueConstants> {
     })
 }
 
-const ROOM_FIELDS: [&str; 11] = [
+const ROOM_FIELDS: [&str; 12] = [
     "ownStock",
     "receiveStock",
     "board",
@@ -136,6 +136,7 @@ const ROOM_FIELDS: [&str; 11] = [
     "speed",
     "processPoint",
     "lastUpdateTime",
+    "completeWorkTime",
 ];
 
 fn load_meeting(state: &mut PlayerState) -> Option<(String, Value)> {
@@ -539,22 +540,30 @@ fn pending_credit(value: &Value, unit: i64) -> i64 {
 }
 
 pub fn get_meetingroom_reward(
-    state: &mut PlayerState, constants: &ClueConstants,
+    state: &mut PlayerState, constants: &ClueConstants, types: &[i64],
 ) -> RuleResult<MeetingRewardOutcome> {
     let mut outcome = MeetingRewardOutcome::default();
     let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
+    let mut pending = old["socialReward"].clone();
     let mut amount = 0i64;
-    // 抓包中的 socialReward 存各来源累计值。客户端读作布尔开关，领取时每个来源单列一个奖励。
-    for (key, bonus) in [("daily", constants.output_basic_bonus), ("search", constants.output_operators_bonus)] {
-        let credit = pending_credit(&old["socialReward"][key], bonus);
+    // 客户端按来源请求，结算时新产生的其他来源信用留待下次领取。
+    for (ty, key, bonus) in [
+        (0, "daily", constants.output_basic_bonus),
+        (1, "search", constants.output_operators_bonus),
+    ] {
+        if !types.contains(&ty) {
+            continue;
+        }
+        let credit = pending_credit(&pending[key], bonus);
         if credit > 0 {
             amount = amount.checked_add(credit).or_internal("会客室待领信用溢出")?;
+            pending[key] = json!(0);
             outcome.rewards.push(crate::RewardBundle::new("SOCIAL_PT", credit, "SOCIAL_PT"));
         }
     }
     if amount > 0 {
         add_social_point(state, amount)?;
-        state.set_value(&["building", "rooms", "MEETING", &slot_id, "socialReward"], json!({"daily":0,"search":0}))?;
+        state.set_value(&["building", "rooms", "MEETING", &slot_id, "socialReward"], pending)?;
     }
     Ok(outcome)
 }
