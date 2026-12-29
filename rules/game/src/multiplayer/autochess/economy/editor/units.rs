@@ -76,6 +76,7 @@ impl Economy {
                     Character {
                         inst_id,
                         chess_id: chess_id.to_owned(),
+                        squad_id: promoted_slot(season, chess_id),
                         chess_identifier: number(&season["charChessDataDict"][chess_id], "identifier")?,
                         equip_inst_ids: Vec::new(),
                         sold_price: number(shop.char_price(chess_id)?, "chessSoldPrice")?,

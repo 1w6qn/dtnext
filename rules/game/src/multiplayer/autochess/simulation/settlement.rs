@@ -202,7 +202,7 @@ fn settle_legacy(
     let eligible = eligible && data.reward_version(run.end_ts)
         .is_some_and(|(activity, _)| activity == run.activity_id);
     let active_bonds: Vec<_> = run.economy.active_bonds().collect();
-    let deployed = deployed_chars(run);
+    let deployed = deployed_chars(run, Some(season));
     let deployed_bonds: Vec<_> = deployed.iter()
         .filter_map(|row| row["chessId"].as_str())
         .filter_map(|id| season["charChessDataDict"][id]["bondIds"].as_array())
@@ -223,7 +223,7 @@ fn settle_legacy(
         let until = state.get_i64_or_zero(&ban).max(run.phase_end_ts.unwrap_or(run.end_ts).saturating_add(120));
         state.set_value(&ban, json!(until))?;
     }
-    Ok(settlement_response(run, violation, progress.trophy, json!({
+    Ok(settlement_response(run, deployed, violation, progress.trophy, json!({
         "trophyRecord": progress.trophy_gain,
         "normalMilestone": progress.normal_milestone,
         "dailyMilestone": progress.daily_milestone,
@@ -328,12 +328,16 @@ pub(super) fn settle(
             json!((complete + 1).min(i64::from(i32::MAX))),
         )?;
         if let Some(season) = regulation {
-            if !cooperative && run.boss_record.iter().any(|boss| boss["isHiddenBoss"] == true) {
-                super::season::record_hidden_victory(
+            let band = &season["bandDataListDict"][&run.band_id];
+            if !cooperative {
+                // 剩余生命的具体门槛未公布，先只认定达到所选策略初始生命的胜局。
+                let full_life = band.field_i64("totalHp").is_some_and(|hp| hp > 0 && run.hp >= hp);
+                super::season::record_solo_challenges(
                     &mut next, package, &run.activity_id, season, &run.mode_id,
+                    run.boss_record.iter().any(|boss| boss["isHiddenBoss"] == true),
+                    full_life,
                 )?;
             }
-            let band = &season["bandDataListDict"][&run.band_id];
             if !run.band_id.is_empty() && super::band_allowed(run, &run.band_id, band) {
                 count_band_pass(&mut next, run)?;
             }
@@ -383,14 +387,14 @@ pub(super) fn settle(
         next.set_value(&ban, json!(until))?;
     }
 
-    let result = settlement_response(run, violation, updated_trophy, json!({
+    let result = settlement_response(run, deployed_chars(run, regulation), violation, updated_trophy, json!({
         "trophy": updated_trophy - trophy, "farmCoinDelta": award, "farmCoin": earned + award,
     }));
     *state = next;
     Ok(result)
 }
 
-fn settlement_response(run: &Run, violation: bool, trophy: i64, records: Value) -> Value {
+fn settlement_response(run: &Run, deployed: Vec<Value>, violation: bool, trophy: i64, records: Value) -> Value {
     json!({
         "result": 0,
         "gameSettleData": {
@@ -401,7 +405,7 @@ fn settlement_response(run: &Run, violation: bool, trophy: i64, records: Value) 
             "gameFinished": true,
             "isViolation": violation,
             "bossRecord": run.boss_record,
-            "onStageChars": deployed_chars(run),
+            "onStageChars": deployed,
             "onStageBond": run.economy.bonds.iter().filter(|(_, bond)| bond.is_active)
                 .map(|(id, bond)| json!({"bondId": id, "layer": bond.stack_persist_cnt + bond.stack_tmp_cnt}))
                 .collect::<Vec<_>>(),
@@ -419,8 +423,7 @@ fn settlement_response(run: &Run, violation: bool, trophy: i64, records: Value) 
 }
 
 fn trophy_points(run: &Run) -> i64 {
-    // V3_1 contains the four reward bands. The point values use the published
-    // predecessor table until a matching V3_1 settlement sample is available.
+    // PRTS《卫戍协议·规程》序列 I 已列出通关与隐秘奖杯，未通关分段按前期规则推断。
     match run.pass_round {
         0..=4 => 0,
         5..=8 => 1,
@@ -459,12 +462,15 @@ fn counter(state: &mut PlayerState, path: &[&str]) -> RuleResult<i64> {
     }
 }
 
-fn deployed_chars(run: &Run) -> Vec<Value> {
+fn deployed_chars(run: &Run, season: Option<&Value>) -> Vec<Value> {
     run.economy.positions.values()
         .filter(|position| run.economy.board_cells.battlefield.contains(&position.position))
         .filter_map(|position| {
             let character = run.economy.characters.get(&position.inst_id)?;
-            let slot = run.squad.get(&character.chess_id)?;
+            let id = character.chess_id.as_str();
+            let key = character.squad_id.as_deref()
+                .unwrap_or_else(|| season.map_or(id, |row| super::normal_id(row, id)));
+            let slot = run.squad.get(key)?;
             let equip_ids: Vec<_> = character
                 .equip_inst_ids
                 .iter()

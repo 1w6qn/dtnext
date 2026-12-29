@@ -1,4 +1,4 @@
-use rand::{rngs::StdRng, seq::SliceRandom, SeedableRng};
+use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::prelude::*;
 use super::economy::Economy;
@@ -113,18 +113,31 @@ impl SpecialPreparation {
             return Ok(None);
         }
 
-        // 内容表标记回合并定义事件。以下模式到事件族的映射是服务端近似规则。
-        let bounties = |prefix| bounty_candidates(season, prefix, regulation.map(|_| round));
-        let (id, mut candidates) = match round {
-            3 => ("enemy_initial_1", bounties("enemyeffect_3_")),
-            6 => ("equip_free_2", equipment_candidates(season, 2..=5)),
-            9 if ordinary => ("buff_select_1", tactic_candidates(season, regulation)),
-            9 => ("bossInitial_1", bounties("enemyeffect_b_")),
-            11 => ("bounty_hunter_1", bounties("enemyeffect_16_")),
+        // PRTS 规程序列 I 记录了各回合的事件种类，未公布权重，按种类等概率选取。
+        let mut rng = StdRng::seed_from_u64(seed);
+        let id = match round {
+            3 => "enemy_initial_1",
+            6 => "equip_free_2",
+            9 if ordinary && regulation.is_some() => {
+                ["buff_select_1", "bounty_hunter_1"][rng.gen_range(0..2)]
+            }
+            9 if ordinary => "buff_select_1",
+            9 => "bossInitial_1",
+            11 if regulation.is_some() => {
+                ["bounty_hunter_1", "artifact_paid_1", "buff_select_1"][rng.gen_range(0..3)]
+            }
+            11 => "bounty_hunter_1",
             _ => return Err(RuleError::internal("缺少卫戍协议机变回合处理")),
         };
+        let mut candidates = match id {
+            "equip_free_2" if regulation.is_some() => equipment_candidates(season, 1..=5),
+            "equip_free_2" => equipment_candidates(season, 2..=5),
+            "artifact_paid_1" => equipment_candidates(season, 1..=6),
+            "buff_select_1" => tactic_candidates(season, regulation),
+            _ => bounty_candidates(season, id, regulation.is_some()),
+        };
         if let Some(economy) = regulation {
-            if id == "equip_free_2" {
+            if matches!(id, "equip_free_2" | "artifact_paid_1") {
                 if let Some(stock) = economy.equipment_stock() {
                     candidates.retain(|id| stock.weight(season, id) > 0);
                 }
@@ -159,7 +172,7 @@ impl SpecialPreparation {
             }
         }
         let high_bounty = regulation.is_some() && id == "bossInitial_1";
-        let repeatable = regulation.is_some() && matches!(id, "buff_select_1" | "equip_free_2");
+        let repeatable = regulation.is_some() && matches!(id, "buff_select_1" | "equip_free_2" | "artifact_paid_1");
         let id = if multi {
             id.to_string()
         } else {
@@ -175,7 +188,6 @@ impl SpecialPreparation {
             return Err(RuleError::internal("缺少卫戍协议机变事件或候选"));
         }
         candidates.sort_unstable();
-        let mut rng = StdRng::seed_from_u64(seed);
         candidates.shuffle(&mut rng);
         let slots = if multi { 6 } else { 3 };
         if high_bounty {
@@ -290,25 +302,30 @@ fn equipment_candidates(season: &Value, tiers: std::ops::RangeInclusive<i64>) ->
 
 fn bounty_candidates<'a>(
     season: &'a Value,
-    legacy_prefix: &str,
-    regulation_round: Option<u8>,
+    event: &str,
+    regulation: bool,
 ) -> Vec<&'a str> {
+    let prefix = match event {
+        "enemy_initial_1" => "enemyeffect_3_",
+        "bossInitial_1" => "enemyeffect_b_",
+        "bounty_hunter_1" => "enemyeffect_16_",
+        _ => return Vec::new(),
+    };
     season["effectBuffInfoDataDict"].object_entries()
         .map(|(id, _)| id.as_str())
         .filter(|id| {
-            let Some(round) = regulation_round else {
-                return id.starts_with(legacy_prefix) && bounty_effect(season, id).is_some();
-            };
+            if !regulation {
+                return id.starts_with(prefix) && bounty_effect(season, id).is_some();
+            }
             let (family, _) = some_or!(id.strip_prefix("enemyeffect_").and_then(|s| s.split_once('_')), return false);
             let effect = some_or!(bounty_effect(season, id), return false);
             if effect.reward_on_victory || effect.coin == 0 {
                 return false;
             }
-            match round {
-                9 => matches!(family, "3" | "b") && effect.rounds == 1,
-                3 | 11 => matches!(family.parse::<u8>(), Ok(10..=20))
-                    && (effect.rounds == 2 || (round == 11 && effect.rounds == 1)),
-                _ => false,
+            match event {
+                "bossInitial_1" => family == "b" && effect.rounds == 1,
+                "enemy_initial_1" => matches!(family.parse::<u8>(), Ok(10..=20)) && effect.rounds == 2,
+                _ => matches!(family.parse::<u8>(), Ok(10..=16)) && effect.rounds == 1,
             }
         })
         .collect()

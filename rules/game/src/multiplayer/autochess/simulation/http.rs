@@ -47,6 +47,18 @@ pub fn http_command(
         .or_bad_request("缺少卫戍协议活动 ID")?;
     let receipt = ["dnExt", "autochess", "settlements", activity];
     let cached = state.get(&receipt);
+    // TCP 已结束并结算后，旧场景的 HTTP 战报仍可能晚于下一局到达。
+    if action == "multiBattleFinish"
+        && !data.is_legacy()
+        && cached.as_ref().is_some_and(|receipt| {
+            !settlement::is_cooperative_receipt(receipt)
+                && receipt["response"]["result"] == 0
+                && !text(receipt, "gameId").is_empty()
+                && receipt["gameId"] == args["sceneId"]
+        })
+    {
+        return Ok(dtnext_rules_core::report::empty_battle_finish());
+    }
     let time = RunTime::http(args, now);
     let current = Run::read(state, activity)?;
     if action == "getSceneInfo" {
@@ -121,7 +133,7 @@ pub fn http_command(
                 return Ok(json!({"result": 0, "battleInfo": empty_battle(activity)}));
             }
             if run.phase != Phase::Finished {
-                finish(&mut run, time, 1);
+                run.quit_solo(time);
                 run.save(state)?;
             }
             Ok(json!({"result": 0, "battleInfo": run.battle_info()}))
@@ -164,7 +176,7 @@ pub fn http_command(
                 if args["quitBattle"] != true {
                     return Ok(json!({"result": 6, "gameSettleData": null}));
                 }
-                finish(&mut run, time, 1);
+                run.quit_solo(time);
             }
             if run.game_code == 3 {
                 if let Ok(season) = run.season(data) {

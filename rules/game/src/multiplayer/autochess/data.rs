@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use dtnext_data::record::JsonFormat;
+use dtnext_rules_core::activity::window::ActivityWindow;
 use dtnext_rules_core::prelude::*;
 pub use dtnext_rules_core::activity::is_legacy_autochess as is_legacy_activity;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
@@ -7,7 +8,7 @@ use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 pub const ACTIVITY_ID: &str = "act3autochess";
 pub const VERSION_ID: &str = "V3_1";
 pub(super) const REGULATION_EXPANSION_ID: &str = "V3_1_1";
-const LEGACY_TYPE: &str = "AUTOCHESS_SEASON";
+pub(super) const LEGACY_TYPE: &str = "AUTOCHESS_SEASON";
 pub(super) const MODE_TYPE_ENUM: &str = dtnext_data::enums::AUTOCHESS_MODE;
 const MODE_DIFFICULTY_ENUM: &str = dtnext_data::enums::AUTOCHESS_DIFFICULTY;
 
@@ -49,9 +50,7 @@ impl AutoChessData {
                 shared,
                 seasons,
                 Some(package),
-                |id| Some(dtnext_rules_core::activity::window::ActivityWindow::from_fields(
-                    package.activity_info(id)?
-                )?.bounds()),
+                |id| Some(ActivityWindow::for_activity(package, id, LEGACY_TYPE)?.bounds()),
             );
         }
         Self::from_current(package.content_hash.clone(), shared, seasons)
@@ -174,14 +173,11 @@ impl AutoChessData {
                 return None;
             }
             for (index, (start, id, row)) in activity_versions.iter().enumerate() {
-                let next = activity_versions.get(index + 1).map(|(time, _, _)| *time);
+                let last = activity_versions.get(index + 1).map_or(end, |(time, _, _)| time - 1);
                 let mut row = row.as_object()?.clone();
                 row.insert("versionId".into(), Value::from(id.as_str()));
                 row.insert("startTime".into(), Value::from(*start));
-                row.insert(
-                    "endTime".into(),
-                    Value::from(next.unwrap_or_else(|| end.saturating_add(1))),
-                );
+                row.insert("endTime".into(), Value::from(last));
                 row.insert("periodType".into(), Value::from("SEASON"));
                 versions.insert((*id).clone(), Value::Object(row));
             }
@@ -234,11 +230,7 @@ impl AutoChessData {
 
     pub fn active_version(&self, now: i64) -> Option<(&str, &str)> {
         self.select_version(now, |_, version| {
-            version["endTime"].as_i64().is_some_and(|end| {
-                // V080 ends V3_1 one second before V3_1_1 starts; the
-                // Regulation data stores the last active second, not a boundary.
-                if self.is_legacy() { now < end } else { now <= end }
-            })
+            version.field_i64("endTime").is_some_and(|end| now <= end)
         })
     }
 
@@ -295,6 +287,14 @@ impl AutoChessData {
     }
 }
 
+pub(super) fn normalize_enum(package: &Package, value: &mut Value, kind: &str) -> Option<()> {
+    let name = package.enum_text(kind, value)?;
+    if !value.is_string() {
+        *value = Value::from(name);
+    }
+    Some(())
+}
+
 fn normalize_legacy_season(
     season: &mut Value,
     package: Option<&Package>,
@@ -329,6 +329,10 @@ fn normalize_legacy_season(
         mode_fields.push((id.clone(), mode_type, boss_hp_field));
     }
     if let Some(package) = package {
+        for row in season.get_mut("milestoneList")?.as_array_mut()? {
+            let kind = row.get_mut("rewardItem")?.get_mut("type")?;
+            normalize_enum(package, kind, dtnext_data::enums::ITEM_TYPE)?;
+        }
         for (field, enum_id) in [
             ("modeFactorInfo", MODE_TYPE_ENUM),
             ("difficultyFactorInfo", MODE_DIFFICULTY_ENUM),
@@ -367,14 +371,12 @@ fn normalize_legacy_season(
     {
         let band = band.as_object_mut()?;
         if !band.contains_key("inactiveModeIdList") {
-            let allowed = band.get("modeTypeList")?.as_array()?;
+            let allowed = band.get("modeTypeList")?.as_array()?.iter()
+                .map(|value| legacy_enum_name(value, package, MODE_TYPE_ENUM))
+                .collect::<Option<Vec<_>>>()?;
             let inactive = mode_fields
                 .iter()
-                .filter(|(_, mode_type, _)| {
-                    !allowed
-                        .iter()
-                        .any(|value| value.as_str() == Some(mode_type))
-                })
+                .filter(|(_, mode_type, _)| !allowed.contains(&mode_type.as_str()))
                 .map(|(id, _, _)| Value::from(id.as_str()))
                 .collect();
             band.insert("inactiveModeIdList".into(), Value::Array(inactive));

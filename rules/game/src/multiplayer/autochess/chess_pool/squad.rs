@@ -210,11 +210,14 @@ fn sync_inner(
 ) -> RuleResult<(Vec<String>, Vec<String>)> {
     let (season, mut squad) = context(state, data, act_id, version)?;
     let rows = season.field_object("charShopChessDatas").or_internal("missing AutoChess chess catalogue")?;
-    // 版本更新会把普通棋位改为策略专属棋位，旧阵容不能占用局内奖励的位置。
-    for (id, row) in rows {
-        if row["isHidden"] == true && squad.remove(id).is_some() {
-            remove_slot(state, act_id, id)?;
-        }
+    // 版本切换可能下架棋位或将其改为策略专属。旧位不能占用助战名额或进入新对局。
+    let retired: Vec<_> = squad.keys()
+        .filter(|id| rows.get(*id).is_none_or(|row| row["isHidden"] == true))
+        .cloned()
+        .collect();
+    for id in retired {
+        remove_slot(state, act_id, &id)?;
+        squad.remove(&id);
     }
     let candidates: HashSet<_> = rows.values()
         .chain(squad.values())

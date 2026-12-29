@@ -46093,8 +46093,8 @@
         "shopGroupId": "local_sp_perm_special",
         "sortId": 1,
         "shopGood": {
-          "local_sp_perm_kaitou_epoque_37": {
-            "goodId": "local_sp_perm_kaitou_epoque_37",
+          "autochess_permanent_1": {
+            "goodId": "autochess_permanent_1",
             "sortId": 1,
             "goodType": "NORMAL",
             "item": {
@@ -46106,8 +46106,8 @@
             "price": 1250,
             "availCount": 1
           },
-          "local_sp_perm_avatar_activity_AC": {
-            "goodId": "local_sp_perm_avatar_activity_AC",
+          "autochess_permanent_2": {
+            "goodId": "autochess_permanent_2",
             "sortId": 2,
             "goodType": "NORMAL",
             "item": {
@@ -46119,8 +46119,8 @@
             "price": 1250,
             "availCount": 1
           },
-          "local_sp_perm_emoticon_originium_slug": {
-            "goodId": "local_sp_perm_emoticon_originium_slug",
+          "autochess_permanent_3": {
+            "goodId": "autochess_permanent_3",
             "sortId": 3,
             "goodType": "NORMAL",
             "item": {
@@ -46139,8 +46139,8 @@
         "shopGroupId": "local_sp_perm_inf",
         "sortId": 2,
         "shopGood": {
-          "local_sp_perm_4001_1000_repeat": {
-            "goodId": "local_sp_perm_4001_1000_repeat",
+          "autochess_permanent_4": {
+            "goodId": "autochess_permanent_4",
             "sortId": 4,
             "goodType": "NORMAL",
             "item": {
@@ -46152,8 +46152,8 @@
             "price": 25,
             "availCount": -1
           },
-          "local_sp_perm_2003_1_repeat": {
-            "goodId": "local_sp_perm_2003_1_repeat",
+          "autochess_permanent_5": {
+            "goodId": "autochess_permanent_5",
             "sortId": 5,
             "goodType": "NORMAL",
             "item": {

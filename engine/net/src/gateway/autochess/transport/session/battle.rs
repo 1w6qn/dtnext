@@ -296,15 +296,24 @@ impl Session<'_> {
             .await?;
             return Ok(Flow::Close);
         }
-        // 单人续局或终局重传没有状态差异时，仍须补发整备或结算视图。
-        let resumed = command == "resume"
-            && !self.ticket.cooperative
-            && !self.ticket.legacy_season
+        let solo = !self.ticket.cooperative && !self.ticket.legacy_season;
+        if solo
+            && command == "resume"
+            && old["phase"] == "battle"
+            && self.snapshot["phase"] == "battle"
+            && old["round"] == self.snapshot["round"]
+        {
+            // 已在本轮作战的连接不能因恢复重传再次加载敌波或领袖首帧。
+            return Ok(Flow::Continue);
+        }
+        // 机变选择与战报重传可能发生在规则已提交、客户端尚未收到整备视图时。
+        let resend_preparation = solo
+            && matches!(command, "resume" | "specialPreparationPick" | "selfBattleFinish")
             && matches!(
                 string(&self.snapshot, "phase"),
                 "preparation" | "specialPreparation"
             );
-        if resumed
+        if resend_preparation
             || changed
             || (self.snapshot["phase"] == "finished"
                 && matches!(command, "selfBattleFinish" | "helpBattleFinish" | "quit"))

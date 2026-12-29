@@ -78,6 +78,9 @@ pub struct ShopGood {
 pub struct Character {
     pub inst_id: i32,
     pub chess_id: String,
+    // 精锐棋子使用原编队位。保留映射以便换包后仍可读取上阵干员。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) squad_id: Option<String>,
     pub chess_identifier: i32,
     pub equip_inst_ids: Vec<i32>,
     pub sold_price: i32,
@@ -480,6 +483,11 @@ pub(super) fn sample_special_offers(
 
 pub(super) fn normal_id<'a>(season: &'a Value, id: &'a str) -> &'a str {
     season["chessNormalIdLookupDict"][id].as_str().unwrap_or(id)
+}
+
+fn promoted_slot(season: &Value, id: &str) -> Option<String> {
+    let normal = normal_id(season, id);
+    (normal != id).then(|| normal.to_owned())
 }
 
 pub(super) fn price_by_tier<'a>(season: &'a Value, id: &str, tier: i32) -> RuleResult<&'a Value> {

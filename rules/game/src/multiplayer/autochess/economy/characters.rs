@@ -118,6 +118,7 @@ impl Economy {
             .or_bad_request("卫戍协议变换目标不存在")?;
         unit.inst_id = replacement_inst_id;
         unit.chess_id = chess_id.to_owned();
+        unit.squad_id = promoted_slot(shop.season, chess_id);
         unit.chess_identifier = identifier;
         unit.sold_price = sold_price;
         if let Some(mut position) = self.positions.remove(&inst_id) {
@@ -236,6 +237,7 @@ impl Economy {
         let unit = Character {
             inst_id,
             chess_id: chess_id.to_string(),
+            squad_id: promoted_slot(shop.season, chess_id),
             chess_identifier: number(&shop.season["charChessDataDict"][chess_id], "identifier")?,
             equip_inst_ids: Vec::new(),
             sold_price: number(price, "chessSoldPrice")?,

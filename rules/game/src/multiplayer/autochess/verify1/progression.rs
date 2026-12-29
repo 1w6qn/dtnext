@@ -222,7 +222,7 @@ pub(super) fn settle(
     };
     if outcome.mode != TRAINING {
         let constants = &catalog.activity.const_data;
-        let damage = outcome.damage.min(90);
+        let damage = outcome.damage;
         let daily_points = if damage > 0 {
             let reward = catalog
                 .activity

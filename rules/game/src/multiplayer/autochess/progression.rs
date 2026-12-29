@@ -84,6 +84,9 @@ pub(super) fn update_missions(
     let cached;
     let missions = if activity == super::data::ACTIVITY_ID {
         cached = package.cached_projection(|| RegulationMissions(load()));
+        if facts.is_none() {
+            super::regulation_missions::reconcile_points(state, package, now, &cached.0)?;
+        }
         &cached.0
     } else {
         &load()

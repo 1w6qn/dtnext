@@ -49,6 +49,10 @@ pub fn execute(
     action: &str,
     args: &Value,
 ) -> RuleResult<Value> {
+    RuleError::reject_if(
+        super::super::simulation::has_current_solo(state, data, act_id, version)?,
+        "请先结束个人模拟再调整卫戍棋池",
+    )?;
     let (season, mut squad) = context(state, data, act_id, version)?;
     let owned = roster(state)?;
     refresh(package, data, season, &mut squad, &owned, None)?;

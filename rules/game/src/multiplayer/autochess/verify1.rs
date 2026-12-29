@@ -8,6 +8,7 @@ use std::sync::Arc;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::window::{ActivityPeriod, ActivityWindow};
 use serde::Deserialize;
+use super::data::normalize_enum;
 
 pub use progression::claim_milestones;
 
@@ -79,11 +80,38 @@ struct ShopLevel {
     base_shield_value: i64,
 }
 
+fn normalize_catalog(package: &Package, row: &mut Value) -> Option<()> {
+    let normalize_reward = |row: &mut Value| {
+        let kind = row.get_mut("item")?.get_mut("type")?;
+        normalize_enum(package, kind, dtnext_data::enums::ITEM_TYPE)
+    };
+    for tiers in row.get_mut("baseRewardDataDict")?.as_object_mut()?.values_mut() {
+        for tier in tiers.as_array_mut()? {
+            normalize_reward(tier)?;
+        }
+    }
+    for milestone in row.get_mut("mileStoneList")?.as_array_mut()? {
+        normalize_reward(milestone)?;
+    }
+    for (table, field, kind) in [
+        ("effectInfoDataDict", "effectType", "enum__Torappu_AutoChessEffectType"),
+        ("trapChessDataDict", "itemType", "enum__Torappu_AutoChessItemType"),
+        ("trapShopChessDatas", "itemType", "enum__Torappu_AutoChessItemType"),
+    ] {
+        for entry in row.get_mut(table)?.as_object_mut()?.values_mut() {
+            normalize_enum(package, entry.get_mut(field)?, kind)?;
+        }
+    }
+    Some(())
+}
+
 impl Catalog {
     fn get(package: &Package) -> RuleResult<Arc<Self>> {
         let entry = package.cached_projection(|| -> RuleResult<Arc<Self>> {
-            let row = crate::multiplayer::native_activity(package, ID, "CharShopChessDatas").and_then(|row| row.json())
+            let mut row = crate::multiplayer::native_activity(package, ID, "CharShopChessDatas").and_then(|row| row.json())
                 .or_bad_request("当前原包没有首期卫戍协议活动表，请选择该期原包")?;
+            normalize_catalog(package, &mut row)
+                .or_internal("首期卫戍协议原包的奖励、效果或道具类型无效")?;
             let activity = serde_json::from_value::<Activity>(row)
                 .map_err(|err| RuleError::bad_request(format!("当前原包的首期卫戍协议不完整：{err}")))?;
             let (group, missions) = dtnext_rules_core::mission::activity_missions(package, ID)

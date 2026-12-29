@@ -79,7 +79,7 @@ impl Run {
                     .take()
                     .unwrap_or(Phase::Preparation);
             }
-            Phase::Preparation | Phase::SpecialPreparation
+            Phase::Preparation | Phase::SpecialPreparation | Phase::Battle
                 if !data.is_legacy()
                     && self.is_regulation()
                     && self.mode_id.starts_with("mode_single_")

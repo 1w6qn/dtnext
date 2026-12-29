@@ -88,16 +88,23 @@ pub(super) fn notify_mode_unlock(state: &mut PlayerState, activity: &str, mode: 
         json!({"actId":activity,"modeId":mode}))
 }
 
-pub(super) fn record_hidden_victory(
-    state: &mut PlayerState, package: &Package, activity: &str, season: &Value, mode: &str,
+pub(super) fn record_solo_challenges(
+    state: &mut PlayerState,
+    package: &Package,
+    activity: &str,
+    season: &Value,
+    mode: &str,
+    hidden_victory: bool,
+    full_life: bool,
 ) -> RuleResult {
-    // 规程序列 I 的隐秘核心挑战在正常晋级外追加一级。剩余生命挑战的门槛尚未公布。
     let rows = &season["modeDataDict"];
     let Some(level) = regulation_solo_level(package, mode, &rows[mode]) else { return Ok(()) };
-    let challenge_level = level.saturating_add(2);
-    if challenge_level > 15 {
+    let extra = u8::from(hidden_victory) + u8::from(full_life);
+    if extra == 0 || level >= 14 {
         return Ok(());
     }
+    // 序列 I 每项挑战额外升一级，跨级最高至 15，不限制正常晋级。
+    let challenge_level = (level + 1 + extra).min(15);
     let target = format!("mode_single_{challenge_level}");
     RuleError::internal_if(
         regulation_solo_level(package, &target, &rows[&target]) != Some(challenge_level),

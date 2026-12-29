@@ -20,6 +20,19 @@ impl Run {
                 let slot = integer_arg(args, "slotId", "无效的卫戍协议机变槽位")?;
                 complete_special(self, data, season, Some(slot), now)?;
             }
+            ("specialPreparationPick", Phase::Preparation) if self.is_regulation() => {
+                let repeated = self
+                    .special_preparation
+                    .as_ref()
+                    .filter(|special| special.curr_queue_index == -1)
+                    .and_then(|special| special.players_queue.first())
+                    .is_some_and(|player| player.choice >= 0 && args["slotId"] == player.choice);
+                return if repeated {
+                    Ok(Outcome::Unchanged)
+                } else {
+                    Err(invalid_action())
+                };
+            }
             ("selfChoicePick", Phase::Preparation) => {
                 apply_directive_choice(self, data, season, args)?;
             }

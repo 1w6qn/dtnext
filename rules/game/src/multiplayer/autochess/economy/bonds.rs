@@ -145,6 +145,29 @@ impl Economy {
         bonds
     }
 
+    pub(in super::super) fn matching_bond_characters(
+        &self,
+        data: &AutoChessData,
+        season: &Value,
+        mode: &Value,
+        ids: &[String],
+    ) -> i32 {
+        let conditions: Vec<_> = ids.iter()
+            .filter(|id| self.board_bond_available(data, season, mode, id))
+            .map(|id| (id.as_str(), BondCondition::read(data, &season["bondInfoDict"][id])))
+            .collect();
+        self.characters.values()
+            .filter(|unit| {
+                let bonds = self.character_bond_ids(season, unit);
+                conditions.iter().any(|&(id, ref condition)| {
+                    condition.includes(self, season, unit, bonds.contains(id))
+                })
+            })
+            .map(|unit| normal_id(season, &unit.chess_id))
+            .collect::<BTreeSet<_>>()
+            .len() as i32
+    }
+
     pub(in super::super) fn refresh_item_bonds(
         &mut self,
         context: &EffectContext<'_>,
@@ -222,6 +245,19 @@ impl BondCondition {
         }
     }
 
+    fn includes(&self, economy: &Economy, season: &Value, unit: &Character, member: bool) -> bool {
+        if !(economy.is_deployed(unit.inst_id)
+            || self.include_bench && economy.in_reserve(unit.inst_id))
+        {
+            return false;
+        }
+        if self.golden {
+            season["charChessDataDict"][&unit.chess_id]["isGolden"] == true
+        } else {
+            member
+        }
+    }
+
     fn count(
         &self,
         economy: &Economy,
@@ -230,17 +266,7 @@ impl BondCondition {
         id: &str,
     ) -> i32 {
         let counted = economy.characters.values().filter(|unit| {
-            if !(economy.is_deployed(unit.inst_id)
-                || self.include_bench && economy.in_reserve(unit.inst_id))
-            {
-                return false;
-            }
-            let chess = &season["charChessDataDict"][&unit.chess_id];
-            if self.golden {
-                chess["isGolden"].as_bool() == Some(true)
-            } else {
-                memberships[&unit.inst_id].contains(id)
-            }
+            self.includes(economy, season, unit, memberships[&unit.inst_id].contains(id))
         });
         (if self.golden {
             // 精锐条件按已部署的实例计数。

@@ -140,8 +140,15 @@ struct BeaconGift {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BeaconSelection {
-    bond: String,
+    bond: BeaconBonds,
     seats: Vec<usize>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum BeaconBonds {
+    Single(String),
+    Any(Vec<String>),
 }
 
 #[derive(Serialize, Deserialize)]

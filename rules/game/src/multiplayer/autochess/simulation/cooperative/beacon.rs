@@ -9,11 +9,27 @@ impl Room {
         season: &Value,
         args: &Value,
     ) -> RuleResult {
-        let peers: Vec<_> = teammates(&self.seats, sender)
-            .map(|(index, _)| index)
-            .collect();
-        RuleError::reject_if(peers.is_empty(), "信标没有仍在作战的队友")?;
+        let gift = self.beacon_gift(sender, source_item, data, season, args)?;
+        let (context, effects, economy) = self.seats[sender].run.effect_parts(data, season);
+        effects.use_team_beacon(&context, economy, args)?;
+        if let Some(gift) = gift {
+            self.pending_beacon_gifts.push(gift);
+        }
+        Ok(())
+    }
+
+    fn beacon_gift(
+        &self,
+        sender: usize,
+        source_item: i32,
+        data: &AutoChessData,
+        season: &Value,
+        args: &Value,
+    ) -> RuleResult<Option<BeaconGift>> {
         let from = &self.seats[sender].run;
+        let Some(due_round) = from.round.checked_add(1).filter(|r| from.rounds.contains_key(r)) else {
+            return Ok(None);
+        };
         let carrier = args["charChessInstId"]
             .as_i64()
             .and_then(|id| i32::try_from(id).ok())
@@ -21,52 +37,36 @@ impl Room {
             .or_bad_request("卫戍协议干员实例不存在")?;
         let chess_id = carrier.chess_id.as_str();
         let normal = normal_id(season, chess_id);
-        let a = &from.squad[normal];
-        const NATIVE_FIELDS: &[&str] = &[
-            "chessId",
-            "charId",
-            "tmplId",
-            "skillIndex",
-            "currentEquip",
-            "cultivateEffect",
-            "potentialRank",
-            "bonds",
-            "skin",
-            "type",
-        ];
-        if !season["diyChessDict"][normal].is_null()
-            || (chess_id != normal
-                && season["charChessDataDict"][normal]["upgradeChessId"] != chess_id)
-            || a["chessId"] != normal
-            || text(a, "charId").is_empty()
-            || a["banned"] == true
-            || peers.iter().any(|&index| {
-                let b = &self.seats[index].run.squad[normal];
-                b["banned"] == true || NATIVE_FIELDS.iter().any(|&field| a[field] != b[field])
-            })
+        let source = &from.squad[normal];
+        if (chess_id != normal && season["charChessDataDict"][normal]["upgradeChessId"] != chess_id)
+            || source["chessId"] != normal
+            || text(source, "charId").is_empty()
+            || source["banned"] == true
         {
-            return Err(RuleError::bad_request(
-                "信标需要存活队友棋库内已登记同配置的非自编干员",
-            ));
+            return Ok(None);
         }
-        let due_round = from
-            .round
-            .checked_add(1)
-            .filter(|round| {
-                from.rounds.contains_key(round)
-                    && peers
-                        .iter()
-                        .all(|&index| self.seats[index].run.rounds.contains_key(round))
+        let peers: Vec<_> = teammates(&self.seats, sender)
+            .filter(|(_, seat)| {
+                let target = &seat.run.squad[normal];
+                seat.run.rounds.contains_key(&due_round)
+                    && target["banned"] != true
+                    // 赠送只携带棋子编号，技能、模组和外观取接收者的编队。
+                    && ["chessId", "charId", "tmplId"].iter().all(|&field| source[field] == target[field])
             })
-            .or_bad_request("信标无法在最后一回合赠送")?;
-        let (recipient, selection) = if let [only] = peers.as_slice() {
-            (Some(*only), None)
-        } else {
-            // 目录要求匹配盟约人数最多，同数随机。多盟约的合并计数方式未确认。
-            let bonds = from.economy.character_bond_ids(season, carrier);
-            RuleError::reject_if(bonds.len() != 1, "多个存活队友时，信标需使用单一盟约的干员")?;
-            let bond = bonds.into_iter().next().expect("one bond").to_owned();
-            (None, Some(BeaconSelection { bond, seats: peers }))
+            .map(|(index, _)| index)
+            .collect();
+        let (recipient, selection) = match peers.as_slice() {
+            [] => return Ok(None),
+            [only] => (Some(*only), None),
+            _ => {
+                let bonds = from.economy.character_bond_ids(season, carrier);
+                let bond = if bonds.len() == 1 {
+                    BeaconBonds::Single(bonds.into_iter().next().expect("one bond").to_owned())
+                } else {
+                    BeaconBonds::Any(bonds.into_iter().map(str::to_owned).collect())
+                };
+                (None, Some(BeaconSelection { bond, seats: peers }))
+            }
         };
         let code = data.shared["broadcastList"]
             .array_items()
@@ -78,7 +78,7 @@ impl Room {
             self.pending_beacon_gifts.len() >= 32,
             "待发放的信标赠送已满",
         )?;
-        let gift = BeaconGift {
+        Ok(Some(BeaconGift {
             sender,
             recipient,
             selection,
@@ -86,11 +86,7 @@ impl Room {
             due_round,
             code,
             chess_id: chess_id.to_owned(),
-        };
-        let (context, effects, economy) = self.seats[sender].run.effect_parts(data, season);
-        effects.use_team_beacon(&context, economy, args)?;
-        self.pending_beacon_gifts.push(gift);
-        Ok(())
+        }))
     }
 
     pub(super) fn deliver_beacon_gifts(&mut self, data: &AutoChessData, season: &Value) -> RuleResult {
@@ -101,7 +97,7 @@ impl Room {
         for gift in &mut gifts {
             if current_round.is_some_and(|round| round >= gift.due_round) {
                 if let Some(selection) = gift.selection.take() {
-                    gift.recipient = self.pick_beacon_receiver(gift, &selection);
+                    gift.recipient = self.pick_beacon_receiver(data, season, gift, &selection);
                 }
             }
         }
@@ -151,6 +147,8 @@ impl Room {
 
     fn pick_beacon_receiver(
         &self,
+        data: &AutoChessData,
+        season: &Value,
         gift: &BeaconGift,
         selection: &BeaconSelection,
     ) -> Option<usize> {
@@ -160,12 +158,14 @@ impl Room {
             let Some(seat) = self.seats.get(index).filter(|seat| seat.alive()) else {
                 continue;
             };
-            let count = seat
-                .run
-                .economy
-                .bonds
-                .get(&selection.bond)
-                .map_or(0, |bond| bond.char_cnt);
+            let economy = &seat.run.economy;
+            let count = match &selection.bond {
+                BeaconBonds::Single(id) => economy.bonds.get(id).map_or(0, |bond| bond.char_cnt),
+                // 同版文案只说明按人数比较，多个盟约按匹配任一项的不同干员计。
+                BeaconBonds::Any(ids) => economy.matching_bond_characters(
+                    data, season, &season["modeDataDict"][&seat.run.mode_id], ids,
+                ),
+            };
             if best.is_none_or(|value| count > value) {
                 best = Some(count);
                 tied.clear();

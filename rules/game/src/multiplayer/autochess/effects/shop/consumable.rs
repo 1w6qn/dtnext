@@ -295,7 +295,7 @@ fn beacon(
     let mode = &context.mode()["modeType"];
     RuleError::reject_if(
         (*mode == "MULTI" || *mode == 2) && !team_beacon,
-        "同盟模拟的信标需要可接收此干员的队友",
+        "同盟模拟的信标需由房间处理",
     )?;
     let normal = normal_id(context.season, target_chess);
     RuleError::reject_if(

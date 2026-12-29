@@ -71,12 +71,10 @@ pub fn socket_command(
         }
         (true, _, _) => run.team_action(state, package, data, season, request)?,
         (false, "quit", phase) if phase != Phase::Finished => {
-            finish(&mut run, time, 1);
+            run.quit_solo(time);
             Outcome::Changed(None)
         }
-        (false, "quit", Phase::Finished) if !data.is_legacy() && run.game_code == 1 => {
-            Outcome::Unchanged
-        }
+        (false, "quit", Phase::Finished) if run.is_regulation() => Outcome::Unchanged,
         (false, "pause", _) => run.pause(data, now)?,
         (false, "resume", _) => run.resume(data, season, now)?,
         (false, "addBondLayers" | "selfBattleFinish" | "bossActions" | "bossAdvance", _) => {

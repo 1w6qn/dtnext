@@ -42,19 +42,22 @@ impl Run {
             ("bossActions" | "bossAdvance", Phase::Battle)
                 if self.boss.is_some() && int(args, "frameRound") == i64::from(self.round) =>
             {
-                let mut notice = None;
                 let step = integer_arg(args, "step", "卫戍协议领袖步进序号无效")?;
                 let boss = self.boss.as_mut().expect("checked boss phase");
-                if name == "bossActions" {
-                    if let Some((damage, actions)) =
+                let notice = if name == "bossActions" {
+                    let Some((damage, actions)) =
                         submit_boss_actions(boss, args, step, None, |_| true)?
-                    {
-                        notice = Some(damage);
-                        apply_boss_bonds(self, season, &actions)?;
-                    }
+                    else {
+                        return Ok(Outcome::Unchanged);
+                    };
+                    apply_boss_bonds(self, season, &actions)?;
+                    Some(damage)
                 } else {
-                    boss.timeout(step)?;
-                }
+                    if !boss.timeout(step)? {
+                        return Ok(Outcome::Unchanged);
+                    }
+                    None
+                };
                 record_boss_outcome(self, data, season, time)?;
                 Ok(Outcome::Changed(notice))
             }

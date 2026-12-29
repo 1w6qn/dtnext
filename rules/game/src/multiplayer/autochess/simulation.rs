@@ -268,34 +268,35 @@ impl Run {
         self.economy.record_bond_peaks();
     }
 
-    // 只比较持久化的玩家可见状态。战斗从回合边界恢复，无法据此证明原生客户端已重启。
+    // 战斗从本轮开战时重算，不比较重新生成的领袖帧和倒计时。
     fn resume_fingerprint(&self) -> RuleResult<String> {
-        let e = &self.economy;
-        let identity = (
+        let bytes = serde_json::to_vec(&(
             &self.activity_id,
             &self.version_id,
             &self.content_hash,
             &self.mode_id,
             self.start_ts,
-        );
-        let board = (&e.characters, &e.equipment, &e.positions, &e.bonds);
-        let shop = (
-            e.coin,
-            e.shop_level,
-            e.refresh_seq,
-            &e.goods,
-            &e.special_goods,
-        );
-        let bytes = serde_json::to_vec(&(
-            identity,
             self.round,
             self.hp,
             &self.band_id,
             &self.diy,
-            board,
-            shop,
+            &self.economy,
+            &self.effects,
+            &self.purchases,
+            &self.special_preparation,
+            &self.bounties,
+            &self.enemy_plan,
         ))?;
         Ok(dtnext_data::resources::sha256(&bytes))
+    }
+
+    fn quit_solo(&mut self, time: RunTime) {
+        if self.is_regulation() {
+            // 隐秘核心不影响已取得的通关。主动结束也只计入实际击败的领袖。
+            finish_after_boss(self, time, 1);
+        } else {
+            finish(self, time, 1);
+        }
     }
 
     fn is_regulation(&self) -> bool {
@@ -496,16 +497,12 @@ pub(super) fn has_run(state: &mut PlayerState, activity: &str) -> bool {
     state.contains(&Run::path(activity))
 }
 
-pub(super) fn solo_blocks_invite(
+pub(super) fn has_current_solo(
     state: &mut PlayerState,
     data: &AutoChessData,
     activity: &str,
-    now: i64,
+    version: &str,
 ) -> RuleResult<bool> {
-    let (_, version) = some_or!(
-        data.active_version(now).filter(|(id, _)| *id == activity),
-        return Ok(true)
-    );
     Ok(Run::read(state, activity)?.is_some_and(|run| !run.stale_lobby(data, version)))
 }
 

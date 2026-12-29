@@ -14,7 +14,8 @@ pub fn execute(
     room: Option<&str>,
     in_room: bool,
 ) -> RuleResult<i64> {
-    let active = data.active_version(now).is_some_and(|(id, _)| id == activity);
+    let version = data.active_version(now).filter(|(id, _)| *id == activity);
+    let active = version.is_some();
     let phase_now = args["phaseNow"].as_i64().unwrap_or(now);
     let ttl = data.match_seconds();
     let mut inbox = Inbox::load(
@@ -23,9 +24,10 @@ pub fn execute(
     );
     let mut result = 0;
     let unavailable = |state: &mut PlayerState| -> RuleResult<bool> {
+        let Some((_, version)) = version else { return Ok(true) };
         Ok(in_room || season::check_entry(state, activity).is_err()
             || state.get_i64_or_zero(&season::state_path(activity, &["match", "bannedUntilTs"])) > phase_now
-            || super::simulation::solo_blocks_invite(state, data, activity, now)?)
+            || super::simulation::has_current_solo(state, data, activity, version)?)
     };
     match action {
         "inviteRefresh" => {}

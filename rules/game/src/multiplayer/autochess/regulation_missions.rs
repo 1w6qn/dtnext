@@ -1,7 +1,8 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use dtnext_rules_core::mission::{
-    activity_missions, complete_rewardless_activity_group, ActivityClaim, MissionOutcome,
+    activity_missions, complete_rewardless_activity_group, state_of, ActivityClaim, MissionDef,
+    MissionOutcome, ACTIVITY_MISSION_TYPE, MISSION_STATE_CLAIMED,
 };
 
 use super::data::{ACTIVITY_ID, is_regulation_version};
@@ -40,6 +41,51 @@ fn add_count(previous: i64, amount: i64) -> RuleResult<i64> {
         .or_internal("卫戍协议节点或认证计数无效")
 }
 
+// 同版同步样本在领取 15 档后 point 为 0。已有存档若仍记着领取过的
+// 全部任务点数，按实际已发档位还原余额，避免下一次领取重复兑换。
+pub(super) fn reconcile_points(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    missions: &[MissionDef],
+) -> RuleResult {
+    let path = state_path(ACTIVITY_ID, &["missionPoint", "point"]);
+    let balance = state.get_i64_or_zero(&path);
+    if balance == 0 {
+        return Ok(());
+    }
+    let received = state.get(&state_path(ACTIVITY_ID, &["missionPoint", "recv"]));
+    let Some(received) = received.as_ref().and_then(Value::as_array).filter(|ids| !ids.is_empty()) else {
+        return Ok(());
+    };
+    let Some(season) = open_season(package, now) else { return Ok(()) };
+    let mut spent = 0;
+    let mut all_received = true;
+    for pair in season.records("PeriodicalRewards") {
+        let row = pair.table("Value").or_internal("卫戍协议节点奖励配置无效")?;
+        let id = row.str("Id").or_internal("卫戍协议节点编号缺失")?;
+        if !received.iter().any(|saved| saved == id) {
+            all_received = false;
+            continue;
+        }
+        let cost = row.i64("PeriodicalPointCost").or_internal("卫戍协议节点费用缺失")?;
+        spent = add_count(spent, cost)?;
+        if spent > balance {
+            return Ok(());
+        }
+    }
+    let earned: i64 = missions.iter()
+        .filter(|meta| state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == MISSION_STATE_CLAIMED)
+        .flat_map(|meta| &meta.rewards)
+        .filter(|reward| reward.item_type == "AUTOCHESS_MISSION_POINT")
+        .map(|reward| reward.count)
+        .sum();
+    if spent > 0 && (balance == earned || (all_received && balance == spent)) {
+        state.set_i64(&path, balance - spent)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn confirm(
     state: &mut PlayerState,
     package: &Package,
@@ -50,10 +96,11 @@ pub(crate) fn confirm(
     let season = some_or!(open_season(package, now), return Ok(out));
     let (group, missions) = some_or!(activity_missions(package, ACTIVITY_ID), return Ok(out));
     let path = state_path(ACTIVITY_ID, &["missionPoint"]);
-    if now < group.start_ts || (group.end_ts > 0 && now > group.end_ts) || !state.contains(&path) {
+    if !group.is_open(now) || !state.contains(&path) {
         return Ok(out);
     }
     let mut next = state.fork();
+    reconcile_points(&mut next, package, now, &missions)?;
     let mut points = next.get(&path).unwrap_or_default();
     let mut out = claim_missions(&mut next, ACTIVITY_ID, claim, &missions, |_, out, rewards| {
         let [reward] = rewards else {
@@ -118,7 +165,7 @@ fn grant_tiers(
     out: &mut MissionOutcome,
 ) -> RuleResult {
     let invalid = || RuleError::internal("卫戍协议节点奖励配置无效");
-    let total = points["point"].as_i64().ok_or_else(invalid)?;
+    let mut remaining = points["point"].as_i64().ok_or_else(invalid)?;
     let received = points["recv"].as_array_mut().or_internal("卫戍协议节点领取记录无效")?;
     let shop = season
         .table("SeasonShop")
@@ -133,19 +180,15 @@ fn grant_tiers(
         return Err(invalid());
     }
     tiers.sort_by_key(|row| row.i64("SortIndex"));
-    let mut threshold = 0;
     let mut gained = 0;
     for row in tiers {
-        threshold = add_count(
-            threshold,
-            row.i64("PeriodicalPointCost").ok_or_else(invalid)?,
-        )?;
-        if threshold > total {
-            break;
-        }
         let id = row.str("Id").ok_or_else(invalid)?;
         if received.iter().any(|saved| saved == id) {
             continue;
+        }
+        let cost = row.i64("PeriodicalPointCost").filter(|cost| *cost > 0).ok_or_else(invalid)?;
+        if remaining < cost {
+            break;
         }
         let rewards =
             RewardBundle::try_from_list(package, row.list("Rewards").ok_or_else(invalid)?)
@@ -157,10 +200,12 @@ fn grant_tiers(
             return Err(invalid());
         }
         gained = add_count(gained, reward.count)?;
+        remaining -= cost;
         received.push(json!(id));
         append_reward(out, reward, reward.count);
     }
     if gained > 0 {
+        points["point"] = json!(remaining);
         // 两个商店共享余额，节点认证不累加对局上限计数 farmCoin。
         let coin = state.get_i64(&balance).or_internal("卫戍协议认证余额无效")?;
         let updated = add_count(coin, gained)?;

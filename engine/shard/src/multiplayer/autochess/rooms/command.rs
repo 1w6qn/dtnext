@@ -34,7 +34,11 @@ impl RoomJournal {
         args: &Value,
         player_wal_usable: bool,
     ) -> Result<Option<Value>, ShardError> {
-        if !matches!(
+        let edits_pool = matches!(
+            action,
+            "setChessPoolDeploy" | "setChessPoolDiyChar" | "removeChessPoolChar" | "setChessPoolAssist"
+        );
+        if !edits_pool && !matches!(
             action,
             "createTeam"
                 | "joinTeam"
@@ -101,6 +105,15 @@ impl RoomJournal {
                 business_now,
             )?
         };
+        if edits_pool {
+            // 席位在入队时已经截取编队。先通过 active 清理失效房间和已结算席位。
+            if let (Some(room), Some((active, _))) = (room, data.active_version(business_now)) {
+                if room.activity() == active {
+                    return Err(RuleError::bad_request("请先离开联合队伍再调整卫戍棋池").into());
+                }
+            }
+            return Ok(None);
+        }
         if action == "socket" {
             let server_id = string(args, "serverId");
             room = room.filter(|room| room.id() == server_id || room.scene_id() == server_id);

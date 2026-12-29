@@ -1,10 +1,11 @@
 use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::activity::window::{ActivityPeriod, ActivityWindow};
 use dtnext_rules_core::reward::merge_items;
 use dtnext_rules_core::mission::{
     ActivityClaim, MissionOutcome, complete_rewardless_activity_group, activity_missions,
 };
 use serde::Deserialize;
-use super::{AutoChessData, medals, season::state_path};
+use super::{AutoChessData, data::LEGACY_TYPE, medals, season::state_path};
 use super::progression::{self, append_reward, claim_missions, MissionFacts};
 pub use crate::reward_claim::Claim as LegacyMilestoneClaim;
 use crate::reward_claim::{claimed, Medals, Request, Requirement};
@@ -455,9 +456,8 @@ pub fn claim_milestones(
     let mut reached = Vec::new();
     for row in rows {
         let id = row["milestoneId"].as_str().or_internal("卫戍协议缺少历史功勋奖励档位编号")?;
-        let (Some(since), Some(points)) = (row["availableTime"].as_i64(), row["tokenNum"].as_i64()) else {
-            continue;
-        };
+        let since = row.field_i64("availableTime").or_internal("卫戍协议缺少历史功勋奖励开放时间")?;
+        let points = row.field_i64("tokenNum").or_internal("卫戍协议缺少历史功勋奖励门槛")?;
         if request.accepts(id, Requirement::Timed { points, since }) {
             reached.push((id, &row["rewardItem"]));
         }
@@ -480,12 +480,8 @@ pub(crate) fn confirm_missions(
     claim: ActivityClaim<'_>,
 ) -> RuleResult<MissionOutcome> {
     let out = MissionOutcome::default();
-    let rewarding = package
-        .activity_info(activity)
-        .is_some_and(|row| {
-            matches!((row.i64("StartTime"), row.i64("RewardEndTime")),
-            (Some(start), Some(end)) if start <= now && now <= end)
-        });
+    let rewarding = ActivityWindow::for_activity(package, activity, LEGACY_TYPE)
+        .is_some_and(|window| window.allows(ActivityPeriod::Claim, now));
     if !rewarding || !state.contains(&state_path(activity, &[])) {
         return Ok(out);
     }
