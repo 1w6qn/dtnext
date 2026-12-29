@@ -1,8 +1,8 @@
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::PostContext;
 use dtnext_shard::player_ops::activity::{ActivityMissionClaim, ConfirmActivityMission};
 
-crate::bindings::forward_commands! {
+crate::server::bindings::forward_commands! {
     activity_missions;
     [ConfirmActivityMission { claim: ActivityMissionClaim() }] {
         confirm_mission as Single,

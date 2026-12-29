@@ -1,9 +1,9 @@
 use dtnext_shard::player_ops::team_quest::{TeamQuest, TeamQuestCommand};
 
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::PostContext;
 
-crate::bindings::forward_commands! {
+crate::server::bindings::forward_commands! {
     team_quest;
     [TeamQuest { activity_id, command: TeamQuestCommand }] {
         refresh_info as Refresh, confirm_mission_list as Confirm,

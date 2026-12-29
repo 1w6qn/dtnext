@@ -4,19 +4,19 @@ use super::*;
 use super::map::stage_pool;
 use super::runtime::pending::PendingQueue;
 
-pub(in crate::rlv2) use crate::rlv2::inventory::layers;
+pub(crate) use crate::inventory::layers;
 pub(super) use setup::chests::{chest_traps, roll_chests, ChestRules, decode_chests};
 
-pub(in crate::rlv2) fn chest_count(boxes: &Value) -> i64 {
+pub(crate) fn chest_count(boxes: &Value) -> i64 {
     boxes.object_values().filter_map(Value::as_i64).sum()
 }
 
 mod outcome;
-pub(in crate::rlv2) use outcome::{damage, facts};
-pub(in crate::rlv2) use policy::experience;
-pub(in crate::rlv2) mod rewards;
+pub(crate) use outcome::{damage, facts};
+pub(crate) use policy::experience;
+pub(crate) mod rewards;
 pub(super) use rewards::extend_collectible_choices;
-pub(in crate::rlv2) mod setup;
+pub(crate) mod setup;
 pub(super) mod policy;
 use policy::{BattleRules, finish::{BattlePhase, FinishInput, FinishRules, Resolution}, start::{MovePhase, QueuePhase}};
 use damage::Damage;
@@ -31,7 +31,7 @@ pub struct BattleFinishOutcome {
 }
 
 #[derive(Default)]
-pub(in crate::rlv2) struct LevelRow {
+pub(crate) struct LevelRow {
     pub(super) level: i64,
     pub(super) exp: i64,
     pub(super) population_up: i64,
@@ -89,7 +89,7 @@ pub(super) fn start_battle_at_node(
     start_battle_for_landing(state, pkg, now, &theme, current, landing)
 }
 
-pub(in crate::rlv2) fn start_battle_at_grid_landing(
+pub(crate) fn start_battle_at_grid_landing(
     state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, landing: LandingPlan,
 ) -> RuleResult<String> {
     let theme = common::require_playable_theme(state, pkg)?;
@@ -566,7 +566,7 @@ impl LevelRow {
     }
 }
 
-pub(in crate::rlv2) fn apply_battle_exp(
+pub(crate) fn apply_battle_exp(
     property: &mut Value,
     rows: &[LevelRow],
     perfect: bool,

@@ -4,13 +4,13 @@ use dtnext_rules::{multiplay_v3::Action as V3, multiplay_verify2::Action as Veri
 use dtnext_shard::player_ops::multiplay::{MultiplayV3, MultiplayVerify2};
 use serde_json::{Map, Value, json};
 
-use crate::bindings::PlayerResponse;
-use crate::multiplay::v3::{BattleStart, MatchOptions};
+use crate::server::bindings::PlayerResponse;
+use crate::gateway::multiplay::v3::{BattleStart, MatchOptions};
 use crate::server::{PostContext, json_value, service_unavailable};
 
 macro_rules! lobby_commands {
     ($domain:ident => $version:ident($op:ident); $($specific:tt)*) => {
-        $crate::bindings::json_commands! {
+        $crate::server::bindings::json_commands! {
             $domain => operation $op(Action);
             $($specific)*
             handle create_team(ctx, req) => $version.handle(&ctx, &req.activity_id, Request::Create).await;

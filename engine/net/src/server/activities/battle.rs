@@ -1,11 +1,11 @@
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::PostContext;
 use dtnext_shard::player_ops::{
     activity::{Act42D0, Act42D0Command, ActDpCommand},
     side_story::{Act24Side, Act24SideCommand},
 };
 
-crate::bindings::forward_commands! {
+crate::server::bindings::forward_commands! {
     activity_battle;
     [ActDpCommand] {
         act_dp_battle_start as Start via execute_with_assist(assist_friend),

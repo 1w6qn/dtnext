@@ -5,7 +5,7 @@ use dtnext_rules::social::Friend;
 use dtnext_shard::player_ops::autochess::{AutoChess, AutoChessVerify1};
 use serde_json::{json, Value};
 
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::{
     assist::{select_strangers, set_relationship},
     bad_request, send_to_shard, service_unavailable, shard_reply, PostContext,
@@ -25,7 +25,7 @@ pub(super) async fn invite(
     shard_reply(result, 200)
 }
 
-crate::bindings::json_commands! {
+crate::server::bindings::json_commands! {
     autochess => call execute(path);
     handle get_friend_char_assist_list(ctx, req) =>
         AssistMode::Season.list(&ctx, &req.act_id, &req.char_id).await;

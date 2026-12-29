@@ -6,7 +6,7 @@ use dtnext_manage::{
     Backend, CaptureIngest, PartitionRead, PlayerList, PlayerMeta, SaveImport, SaveImportError,
     SaveImportMode, ShardStat,
 };
-use dtnext_net::capture::Capture;
+use dtnext_net::Capture;
 use dtnext_ops::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
 use dtnext_ops::{earned_progress, stronghold};
 use dtnext_shard::{ControlHandle, ControlRequest, ControlRouter, ShardRouter};

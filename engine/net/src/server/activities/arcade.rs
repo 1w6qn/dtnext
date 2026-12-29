@@ -1,10 +1,10 @@
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::PostContext;
 use dtnext_contract::request;
 use dtnext_shard::player_ops::arcade::ArcadeCommand;
 use dtnext_shard::player_ops::side_story::Act12SideCommand;
 
-crate::bindings::forward_commands! {
+crate::server::bindings::forward_commands! {
     arcade;
     [ArcadeCommand] {
         activity_arcade_battle_start as Start via execute_with_assist_id(assist_friend),

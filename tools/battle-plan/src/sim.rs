@@ -13,7 +13,6 @@ use dtnext_plan_stream::{Budget, Quality};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[path = "combat.rs"]
 mod combat;
 
 const NEVER: u32 = u32::MAX;

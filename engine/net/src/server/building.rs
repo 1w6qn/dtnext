@@ -1,4 +1,4 @@
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::{bad_request, PostContext};
 use crate::server::{json_ok, send_to_shard, shard_reply};
 use dtnext_contract::request;
@@ -13,7 +13,7 @@ pub(crate) async fn sync(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
         .await
 }
 
-crate::bindings::forward_commands! {
+crate::server::bindings::forward_commands! {
     building => [player_ops::building] {
         boost_recycle_room(req) prepare {
             let Some(costs) = parse_recycle_cost_items(&req.cost_item_list) else {

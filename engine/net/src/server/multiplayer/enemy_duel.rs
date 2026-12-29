@@ -4,9 +4,9 @@ use dtnext_shard::player_ops::enemy_duel::EnemyDuelCommand;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::{PostContext, bad_request, json_value, service_unavailable, shard_reply};
-use crate::enemy_duel;
+use crate::gateway::enemy_duel;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,7 +15,7 @@ struct Admission {
     player_brief: Value,
 }
 
-crate::bindings::json_commands! {
+crate::server::bindings::json_commands! {
     enemy_duel => operation EnemyDuelCommand(owned_path);
     manual [join_team, multi_battle_start, multi_battle_finish];
     handle create_team(ctx, req) => enter(ctx, &req.activity_id, &req.mode_id, Entry::Room).await;

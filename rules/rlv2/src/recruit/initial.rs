@@ -1,18 +1,18 @@
 use dtnext_rules_core::some_or;
 use super::*;
-use crate::rlv2::runtime::pending::PendingQueue;
+use crate::runtime::pending::PendingQueue;
 
 use dtnext_rules_core::character::OperatorProfession;
 
 const GROUND_TICKETS: [&str; 4] = ["pioneer", "warrior", "tank", "special"];
 const RANGED_TICKETS: [&str; 4] = ["sniper", "caster", "support", "medic"];
 
-pub(in crate::rlv2) fn profession_ticket(theme: &str, id: &str) -> bool {
+pub(crate) fn profession_ticket(theme: &str, id: &str) -> bool {
     let suffix = id.strip_prefix(theme).and_then(|s| s.strip_prefix("_recruit_ticket_"));
     suffix.is_some_and(OperatorProfession::is_ticket)
 }
 
-pub(in crate::rlv2) fn profession_tickets(detail: &Record<'_>, theme: &str) -> Vec<String> {
+pub(crate) fn profession_tickets(detail: &Record<'_>, theme: &str) -> Vec<String> {
     item_pool(detail, theme, "ticket").into_iter()
         .filter(|id| profession_ticket(theme, id))
         .collect()
@@ -34,7 +34,7 @@ fn ticket_pool(detail: &Record<'_>, theme: &str) -> Vec<String> {
     out
 }
 
-pub(in crate::rlv2) fn battle_recruit_ticket_pool(detail: &Record<'_>, theme: &str) -> Vec<String> {
+pub(crate) fn battle_recruit_ticket_pool(detail: &Record<'_>, theme: &str) -> Vec<String> {
     ticket_pool(detail, theme)
         .into_iter()
         .filter(|suffix| {
@@ -134,8 +134,8 @@ fn pick_recruit_tickets(
     group_seed: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<String> {
-    if theme == crate::rlv2::rogue_4_mechanics::THEME {
-        if let Some(tickets) = crate::rlv2::rogue_4_challenge::initial_tickets(select) {
+    if theme == crate::rogue_4_mechanics::THEME {
+        if let Some(tickets) = crate::rogue_4_challenge::initial_tickets(select) {
             return tickets.into_iter().map(str::to_owned).collect();
         }
     }
@@ -292,7 +292,7 @@ fn rogue_6_initial_tickets(
         }
         return Ok(tickets);
     }
-    let run_seed = crate::rlv2::random::run_seed(state, current);
+    let run_seed = crate::random::run_seed(state, current);
     RuleError::internal_if(!monthly, "黑流树海开局招募组合配置缺失")?;
     let mut tickets = Vec::with_capacity(2);
     for (kind, roles) in [
@@ -380,7 +380,7 @@ fn choose_initial_recruit_set_inner(
     }
     if is_rogue_6
         && select == "recruit_group_random"
-        && !crate::rlv2::rogue_6_opening::random_group_unlocked(state)
+        && !crate::rogue_6_opening::random_group_unlocked(state)
     {
         return Ok(false);
     }
@@ -394,7 +394,7 @@ fn choose_initial_recruit_set_inner(
     }
     let detail = common::theme_detail(pkg, &theme)?;
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
-    let group_seed = crate::rlv2::random::keyed(state, &current, "opening-recruit", select) as i64;
+    let group_seed = crate::random::keyed(state, &current, "opening-recruit", select) as i64;
     let mut picked = if select == "recruit_group_random" {
         random_group_tickets(&theme, &detail, group_seed, pool_config.as_ref())?
     } else if is_rogue_6 {
@@ -435,7 +435,7 @@ fn choose_initial_recruit_set_inner(
         .unwrap_or_default();
     let mut tickets = Vec::new();
     for (order, ticket) in picked.iter().enumerate() {
-        let index = crate::rlv2::inventory::inventory_index(state, &inventory, "t_")?;
+        let index = crate::inventory::inventory_index(state, &inventory, "t_")?;
         recruit_map.insert(
             index.clone(),
             json!({
@@ -468,14 +468,14 @@ fn choose_initial_recruit_set_inner(
     pending.retain(|event| event["type"] != "GAME_INIT_RECRUIT_SET");
     pending.install(&mut player);
     if theme != "rogue_2" {
-        crate::rlv2::settle::record_opening(state, &inventory, select)?;
+        crate::settle::record_opening(state, &inventory, select)?;
     }
     state.save_part("player", player)?;
     state.save_part("inventory", inventory)?;
     Ok(true)
 }
 
-pub(in crate::rlv2) fn initial_tickets_processed(pending: &[Value], current: &Value) -> bool {
+pub(crate) fn initial_tickets_processed(pending: &[Value], current: &Value) -> bool {
     let Some(tickets) = pending
         .iter()
         .find_map(|event| event.pointer("/content/initRecruit/tickets"))
@@ -494,7 +494,7 @@ pub(in crate::rlv2) fn initial_tickets_processed(pending: &[Value], current: &Va
         })
 }
 
-pub(in crate::rlv2) fn require_initial_tickets(pending: &[Value], current: &Value) -> RuleResult {
+pub(crate) fn require_initial_tickets(pending: &[Value], current: &Value) -> RuleResult {
     if initial_tickets_processed(pending, current) {
         Ok(())
     } else {

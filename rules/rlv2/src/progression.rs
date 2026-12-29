@@ -1,0 +1,9 @@
+pub(crate) mod archive;
+pub(crate) mod bands;
+pub(crate) mod battle_pass;
+pub(crate) mod collection;
+pub(crate) mod development;
+pub(crate) mod difficulty;
+pub(crate) mod monthly;
+pub(crate) mod records;
+pub(crate) mod training;

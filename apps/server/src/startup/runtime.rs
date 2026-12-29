@@ -1,5 +1,5 @@
 use super::{admin::Admin, content::Content, network::Network, players::Players, Launch};
-use crate::{desktop_recovery, launcher_host};
+use crate::desktop::{recovery, Host};
 use anyhow::{Context, Result};
 use dtnext_config::clock::Clock;
 use dtnext_net::ServerState;
@@ -65,7 +65,7 @@ impl Launch<'_> {
             signal = tokio::signal::ctrl_c() => {
                 signal.context("listen for Ctrl+C").map(|()| tracing::info!(target: "dtnext", "shutdown signal received"))
             }
-            _ = launcher_host::Host::stop_request(self.desktop_host.as_ref()) => {
+            _ = Host::stop_request(self.desktop_host.as_ref()) => {
                 tracing::info!(target: "dtnext", "confirmed desktop shutdown");
                 Ok(())
             }
@@ -89,7 +89,7 @@ impl Launch<'_> {
         };
         if let Some(package) = package {
             let maxed = self.cfg.version_test_account_dir.is_some();
-            if let Err(error) = desktop_recovery::stamp(
+            if let Err(error) = recovery::stamp(
                 &std::env::current_dir()?.canonicalize()?,
                 maxed,
                 self.args.resource_release.as_deref().unwrap_or_default(),

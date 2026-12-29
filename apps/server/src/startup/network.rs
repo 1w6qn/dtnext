@@ -2,7 +2,7 @@ use super::Launch;
 use crate::management::backend::RouterBackend;
 use anyhow::{Context, Result};
 use dtnext_data::Package;
-use dtnext_net::{AuthMode, GameListeners, ServerState};
+use dtnext_net::{AuthMode, Capture, GameListeners, ServerState};
 use dtnext_shard::ShardRouter;
 use std::{net::SocketAddr, sync::Arc};
 use tokio::net::TcpListener;
@@ -58,8 +58,7 @@ impl Launch<'_> {
         let social = dtnext_social::SocialStore::open(&social_path, router.clone(), friend_rules)
             .with_context(|| format!("open social state: {social_path}"))?;
         tracing::info!(target: "dtnext", path = %social_path, "social state ready");
-        let capture =
-            dtnext_net::capture::Capture::new(cfg.capture.capacity, cfg.capture.max_body_bytes);
+        let capture = Capture::new(cfg.capture.capacity, cfg.capture.max_body_bytes);
         let local_desktop = self.desktop_host.is_some() && game_address.ip().is_loopback();
         let earned_progress_enabled =
             local_desktop && auth_mode == AuthMode::Single && cfg.server_uid == "1";

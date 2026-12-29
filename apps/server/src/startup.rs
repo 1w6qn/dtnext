@@ -1,7 +1,6 @@
 use crate::{
     cli::{Args, LauncherTemplate},
-    clock_sandbox,
-    launcher_host::Host,
+    desktop::Host,
     resources, validate_auth, LoggedFailure,
 };
 use anyhow::{Context, Result};
@@ -10,11 +9,13 @@ use dtnext_net::AuthMode;
 use std::path::PathBuf;
 
 mod admin;
+mod clock;
 mod content;
 mod history;
 mod network;
 mod players;
 mod runtime;
+mod test_account;
 
 struct Launch<'a> {
     args: &'a Args,
@@ -179,7 +180,7 @@ impl Launch<'_> {
             && !args.asset_conflicts
             && !version_test
         {
-            clock_sandbox::prepare(cfg, self.frozen, &self.listen, args.launcher_slot.is_some())?
+            clock::prepare(cfg, self.frozen, &self.listen, args.launcher_slot.is_some())?
         } else {
             anyhow::ensure!(
                 !version_test || self.frozen.is_none(),

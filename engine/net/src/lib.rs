@@ -1,22 +1,10 @@
-mod arkhub;
+mod accounts;
 pub mod assets;
-mod autochess;
-mod bindings;
-pub mod capture;
-mod enemy_duel;
-mod frame;
-mod gallery;
-mod listeners;
-mod multiplay;
-use multiplay::v3 as multiplay_v3;
-mod room_transport;
-mod multipart;
-mod user_accounts;
-pub use user_accounts::provision_from_reader as provision_user_from_reader;
+mod gateway;
 pub mod server;
-pub mod plugin_delivery;
 pub mod state;
 
-pub use capture::Capture;
-pub use listeners::GameListeners;
+pub use accounts::provision_from_reader as provision_user_from_reader;
+pub use gateway::listeners::GameListeners;
+pub use server::capture::Capture;
 pub use state::{AuthMode, ServerState};

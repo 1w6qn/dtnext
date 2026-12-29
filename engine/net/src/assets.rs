@@ -1,12 +1,14 @@
 mod cache;
 pub mod history;
 mod index;
+mod plugins;
 
 use bytes::Bytes;
 use http::{header as h, HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, StreamBody};
 use hyper::body::Frame;
 pub use index::Distribution;
+pub use plugins::PluginDelivery;
 use index::Object;
 use std::io;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};

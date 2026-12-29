@@ -1,14 +1,14 @@
 use super::{
-    BTreeSet, File, Report, Result, Token, Trace, action_arm, function, path, source, statement,
-    variant_arm, walk, word,
+    BTreeMap, BTreeSet, File, Report, Result, Token, Trace, action_arm, function, path, source,
+    statement, variant_arm, walk, word,
 };
 use crate::navigation::commit;
 
 const REFRESH: &str = "engine/shard/src/activities/refresh.rs";
 
-fn imported_rules(file: &File) -> BTreeSet<&str> {
+fn imported_rules(file: &File) -> BTreeMap<&str, &str> {
     let tokens = file.tokens().expect("处理链来自已分词的文件");
-    let mut modules = BTreeSet::new();
+    let mut modules = BTreeMap::new();
     walk(tokens, "", &mut |ts, i, _| {
         if word(ts, i) != "use" || !matches!(word(ts, i + 1), "dtnext_rules" | "rules") {
             return;
@@ -16,11 +16,23 @@ fn imported_rules(file: &File) -> BTreeSet<&str> {
         if word(ts, i + 4) == "{" {
             for entry in ts[i + 4].inner.split(|t| t.word == ",") {
                 if let Some(name) = entry.first() {
-                    modules.insert(name.word.as_str());
+                    modules.insert(name.word.as_str(), name.word.as_str());
                 }
             }
         } else if let Some(name) = ts.get(i + 4) {
-            modules.insert(name.word.as_str());
+            let module = name.word.as_str();
+            modules.insert(module, module);
+            if word(ts, i + 5) != ":" || word(ts, i + 7) != "{" {
+                return;
+            }
+            for entry in ts[i + 7].inner.split(|t| t.word == ",") {
+                if let [item, rename, alias] = entry
+                    && item.word == "self"
+                    && rename.word == "as"
+                {
+                    modules.insert(alias.word.as_str(), module);
+                }
+            }
         }
     });
     modules
@@ -317,6 +329,17 @@ impl Trace {
             {
                 self.refreshes.insert(name.clone());
             }
+            if name == "rogue_action"
+                && word(ts, i + 1) == "!"
+                && word(ts, i + 2) == "{"
+                && let [open, _, close, _, assign, rule, args, ..] = ts[i + 2].inner.as_slice()
+                && open.word == "|"
+                && close.word == "|"
+                && assign.word == "="
+                && args.word == "("
+            {
+                self.rules.push(format!("rlv2::{}", rule.word));
+            }
             if name == "refresh" && word(ts, i + 1) == "!" && word(ts, i + 2) == "(" {
                 let args = &ts[i + 2].inner;
                 if word(args, 0) == "unlock" {
@@ -395,12 +418,19 @@ impl Trace {
                 }
             } else if i >= 3 && word(ts, i - 1) == ":" {
                 let call = path(ts, i);
-                if (call.starts_with("rules::")
+                if call.starts_with("rules::")
                     || call.starts_with("dtnext_rules::")
-                    || modules.contains(word(ts, i - 3)))
-                    && !self.rules.contains(&call)
+                    || modules.contains_key(word(ts, i - 3))
                 {
-                    self.rules.push(call);
+                    let call = match call.split_once("::") {
+                        Some((alias, action)) if modules.contains_key(alias) => {
+                            format!("{}::{action}", modules[alias])
+                        }
+                        _ => call,
+                    };
+                    if !self.rules.contains(&call) {
+                        self.rules.push(call);
+                    }
                 }
             }
         };

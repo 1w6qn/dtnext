@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::{activity, ext};
 use dtnext_rules_core::character::char_rarity;
-use dtnext_rules_rlv2::rlv2;
+use dtnext_rules_rlv2 as rlv2;
 
 pub use dtnext_rules_core::medal::{
     MedalRefresh, record_manufacture, record_recycle,

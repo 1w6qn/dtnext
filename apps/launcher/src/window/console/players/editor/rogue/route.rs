@@ -1,5 +1,5 @@
 use super::*;
-use rogue_map::{coord, display_name, hidden};
+use super::map::{coord, display_name, hidden};
 
 #[derive(Default)]
 pub(super) struct Route {
@@ -56,7 +56,7 @@ impl Route {
         &self,
         current: &Value,
         catalog: &Value,
-        map: &rogue_map::Preview,
+        map: &map::Preview,
         p: Palette,
         cx: &Context<Console>,
     ) -> Div {

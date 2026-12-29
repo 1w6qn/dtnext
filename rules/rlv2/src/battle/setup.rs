@@ -1,9 +1,11 @@
+pub(crate) mod chests;
+
 use super::super::*;
 use dtnext_rules_core::prelude::*;
 
 /// One active battle record for moved, queued, and grid-started encounters.
 /// The optional queued hunt marker stays in its original private field.
-pub(in crate::rlv2) struct Start<'a> {
+pub(crate) struct Start<'a> {
     pub id: &'a str,
     pub stage: &'a str,
     pub zone: i64,
@@ -14,7 +16,7 @@ pub(in crate::rlv2) struct Start<'a> {
 }
 
 impl Start<'_> {
-    pub(in crate::rlv2) fn save(&self, state: &mut PlayerState, hunt_mark: Option<bool>) -> RuleResult {
+    pub(crate) fn save(&self, state: &mut PlayerState, hunt_mark: Option<bool>) -> RuleResult {
         let mut snapshot = json!({
             "battleId":self.id,"stage":self.stage,"zone":self.zone,
             "position":{"x":self.x,"y":self.y},"node":self.node,"ts":self.now,
@@ -27,7 +29,7 @@ impl Start<'_> {
     }
 }
 
-pub(in crate::rlv2) struct Loadout {
+pub(crate) struct Loadout {
     pub dice: Value,
     pub boxes: Value,
     pub temporary_chars: Vec<Value>,
@@ -36,7 +38,7 @@ pub(in crate::rlv2) struct Loadout {
 }
 
 impl Loadout {
-    pub(in crate::rlv2) fn moved(self, seq: i64) -> Value {
+    pub(crate) fn moved(self, seq: i64) -> Value {
         pending_event(
             "BATTLE",
             seq,
@@ -48,7 +50,7 @@ impl Loadout {
         )
     }
 
-    pub(in crate::rlv2) fn complete_queued(
+    pub(crate) fn complete_queued(
         battle: &mut Map<String, Value>,
         default_runes: impl FnOnce() -> Vec<Value>,
     ) {
@@ -70,13 +72,13 @@ impl Loadout {
     }
 }
 
-pub(in crate::rlv2) struct FailureProtection {
+pub(crate) struct FailureProtection {
     slot: String,
     hp: i64,
 }
 
 impl FailureProtection {
-    pub(in crate::rlv2) fn at(
+    pub(crate) fn at(
         pkg: &Package, detail: &Record<'_>, current: &Value, theme: &str,
         stage: &str, node: Option<&Value>, exclude_leaders: bool,
     ) -> Option<Self> {
@@ -98,7 +100,7 @@ impl FailureProtection {
         })
     }
 
-    pub(in crate::rlv2) fn consume(self, state: &mut PlayerState, player: &mut Value) -> RuleResult<i64> {
+    pub(crate) fn consume(self, state: &mut PlayerState, player: &mut Value) -> RuleResult<i64> {
         let before = player["property"]["hp"]["current"].i64_or_zero();
         add_hp(player, "current", self.hp);
         clamp_hp_current(player);
@@ -108,7 +110,7 @@ impl FailureProtection {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::rlv2) enum VictoryRule {
+pub(crate) enum VictoryRule {
     Reported {
         requires_played_out: bool,
     },
@@ -120,7 +122,7 @@ pub(in crate::rlv2) enum VictoryRule {
 }
 
 impl VictoryRule {
-    pub(in crate::rlv2) fn victory(self, outcome: &BattleOutcome) -> bool {
+    pub(crate) fn victory(self, outcome: &BattleOutcome) -> bool {
         match self {
             Self::Reported {
                 requires_played_out,
@@ -138,82 +140,5 @@ impl VictoryRule {
                     && (!require_reported_victory || outcome.victory())
             }
         }
-    }
-}
-
-pub(in crate::rlv2) mod chests {
-    use crate::rlv2::*;
-    use dtnext_rules_core::prelude::*;
-
-    const TYPE_FIELDS: [&str; 3] = ["NormBoxTrapId", "RareBoxTrapId", "BadBoxTrapId"];
-
-    pub(in crate::rlv2) fn chest_traps<'a>(detail: &Record<'a>) -> [Option<&'a str>; 3] {
-        let constants = detail.table("GameConst");
-        TYPE_FIELDS.map(|field| constants.as_ref().and_then(|row| row.nonempty_str(field)))
-    }
-
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    pub(in crate::rlv2) struct ChestRules {
-        type_weights: [usize; 3],
-        guaranteed_count: usize,
-    }
-
-    pub(in crate::rlv2) fn decode_chests(row: &serde_json::Value) -> RuleResult<ChestRules> {
-        let rules: ChestRules = serde_json::from_value(row.clone())
-            .map_err(|e| RuleError::internal(format!("集成战略本地宝箱配置无效：{e}")))?;
-        let total = rules
-            .type_weights
-            .into_iter()
-            .try_fold(0usize, usize::checked_add);
-        RuleError::internal_if(
-            total.is_none_or(|sum| sum == 0) || !(1..=32).contains(&rules.guaranteed_count),
-            "集成战略本地宝箱数量或权重无效",
-        )?;
-        Ok(rules)
-    }
-
-
-    pub(in crate::rlv2) fn roll_chests(
-        rules: &ChestRules,
-        detail: &Record<'_>,
-        stage: &str,
-        rng: &mut SeededRng,
-        boost: f64,
-        guaranteed: bool,
-    ) -> RuleResult<Value> {
-        if detail.table("GameConst").is_none() {
-            return Ok(json!({}));
-        }
-        let traps = chest_traps(detail);
-        let slots = detail
-            .dict_record("Stages", stage)
-            .and_then(|row| row.list("BoxProb"));
-        // The package specifies slot rates and trap IDs, not the type weights or
-        // the fixed count used by our already-supported guaranteed-chest modes.
-        let count = if guaranteed {
-            rules.guaranteed_count
-        } else {
-            slots.as_ref().map_or(0, |slots| {
-                (0..slots.len())
-                    .filter(|&i| {
-                        slots
-                            .f64(i)
-                            .is_some_and(|p| rng_chance(rng, (p * boost).min(1.0)))
-                    })
-                    .count()
-            })
-        };
-        let mut boxes = Map::new();
-        let total = rules.type_weights.iter().sum();
-        for _ in 0..count {
-            let trap = crate::random::weighted_pick(rng, total, traps.into_iter().zip(rules.type_weights))
-                .expect("validated chest weights");
-            if let Some(id) = trap {
-                let amount = boxes.get(id).and_then(Value::as_i64).unwrap_or(0);
-                boxes.insert(id.into(), json!(amount + 1));
-            }
-        }
-        Ok(Value::Object(boxes))
     }
 }

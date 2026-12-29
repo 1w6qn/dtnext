@@ -1,9 +1,9 @@
 use dtnext_rules_core::prelude::*;
 
 use super::{Grant, RunRewards};
-use crate::rlv2::{
+use crate::{
     add_explore_tool, add_inventory_relic, battle_reward::gain_rogue_3_totem, consumable_add,
-    count_exploration_item, has_relic, portal, rogue_2_combat, rogue_3_chaos, rogue_3_modes,
+    count_exploration_item, has_relic, portal, rogue_2_battle, rogue_3_chaos, rogue_3_modes,
     rogue_4_era, rogue_4_mechanics, rogue_5_copper, scrap, training_effects,
 };
 
@@ -85,9 +85,9 @@ impl Grant<'_, '_> {
                 | "MAX_WEIGHT",
                 _,
             ) => consumable_add(self.current, id, count),
-            ("SAN_POINT", "rogue_2") => rogue_2_combat::add_light(self.current, count),
+            ("SAN_POINT", "rogue_2") => rogue_2_battle::add_light(self.current, count),
             ("PILL" | "BIGPILL", "rogue_2") if count > 0 => {
-                rogue_2_combat::evolve(self.state, self.current, kind == "BIGPILL")?
+                rogue_2_battle::evolve(self.state, self.current, kind == "BIGPILL")?
             }
             _ => consumable_add(self.current, id, count),
         }
@@ -109,7 +109,7 @@ impl Grant<'_, '_> {
 
     fn vision(&mut self, count: i64) -> RuleResult {
         let pkg = self.run.pkg;
-        crate::rlv2::runtime::with_player(self.current, self.player, |current| {
+        crate::runtime::with_player(self.current, self.player, |current| {
             rogue_3_chaos::grant_vision(self.state, current, pkg, count);
             rogue_3_modes::record_vision(self.state, current)
         })

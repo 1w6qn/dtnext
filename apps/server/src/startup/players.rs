@@ -1,5 +1,4 @@
-use super::{content::ShardInputs, Launch};
-use crate::{activity_history::SlotStart, version_test_account};
+use super::{content::ShardInputs, history::SlotStart, test_account, Launch};
 use anyhow::{Context, Result};
 use dtnext_config::{clock::Clock, Config};
 use dtnext_data::Package;
@@ -89,7 +88,7 @@ impl Launch<'_> {
                     .map(|_| dtnext_rules::SaveTemplate::Maxed)
             });
         if args.claim_earned_record_restoration {
-            let claimed = version_test_account::claim_earned_record_restoration(
+            let claimed = test_account::claim_earned_record_restoration(
                 router,
                 &cfg.server_uid,
                 Clock::new(self.frozen).server_time_seconds(),
@@ -98,7 +97,7 @@ impl Launch<'_> {
             .context("Claim earned Record Restoration")?;
             tracing::info!(target: "dtnext", claimed, "Existing local Record Restoration catch-up");
         } else if let Some(template) = template {
-            let created = version_test_account::prepare(
+            let created = test_account::prepare(
                 router,
                 &cfg.server_uid,
                 template,

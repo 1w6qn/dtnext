@@ -95,7 +95,7 @@ impl Desktop {
         let theme = self.theme;
         match cx.open_window(options, move |w, cx| {
             #[cfg(windows)]
-            crate::window_motion::install(w);
+            super::motion::install(w);
             let view = cx.new(|cx| {
                 Console::new(repo, service, launcher, launcher_window, theme, art, w, cx)
             });

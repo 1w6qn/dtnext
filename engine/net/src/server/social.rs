@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::PostContext;
 use bytes::Bytes;
 use dtnext_contract::{encode::EMPTY_DELTA, request, response};
@@ -429,7 +429,7 @@ fn sort_list_body(state: &ServerState, uid: &str, result: &[u8]) -> Vec<u8> {
     )
 }
 
-crate::bindings::forward_commands! {
+crate::server::bindings::forward_commands! {
     social {
         set_assist_char_list(req) prepare {
             let Value::Array(entries) = req.assist_char_list else {

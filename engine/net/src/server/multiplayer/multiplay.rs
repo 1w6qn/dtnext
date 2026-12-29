@@ -7,15 +7,15 @@ use dtnext_rules::multiplay::Action;
 use dtnext_shard::player_ops::multiplay::Multiplay;
 use serde_json::{json, Map, Value};
 
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::{
     bad_request, json_ok, json_value, service_unavailable, PostContext,
 };
 
-use crate::multiplay::RoomCommand;
+use crate::gateway::multiplay::RoomCommand;
 
 async fn room_command(
-    gateway: &crate::multiplay::Gateway,
+    gateway: &crate::gateway::multiplay::Gateway,
     request: RoomCommand,
 ) -> Result<Value, PlayerResponse> {
     gateway
@@ -26,7 +26,7 @@ async fn room_command(
 
 pub(in crate::server) const UPLOAD_BODY_LIMIT: usize = 1024 * 1024;
 
-crate::bindings::json_commands! {
+crate::server::bindings::json_commands! {
     multiplay => operation Multiplay(Action);
     manual [battle_start, create_team, upload_client_log, start_match];
     via status [battle_finish, get_forbidden_status];

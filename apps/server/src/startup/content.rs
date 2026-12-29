@@ -1,9 +1,9 @@
-use super::Launch;
-use crate::{cli::Args, resources, version_test_account};
+use super::{test_account, Launch};
+use crate::{cli::Args, resources};
 use anyhow::{Context, Result};
 use dtnext_config::Config;
 use dtnext_data::{resources::Release, Package};
-use dtnext_net::{assets::Distribution, plugin_delivery::PluginDelivery};
+use dtnext_net::assets::{Distribution, PluginDelivery};
 use std::sync::Arc;
 
 pub(super) struct Content {
@@ -89,7 +89,7 @@ impl Launch<'_> {
         let plugin_delivery = cfg
             .plugin_delivery
             .as_ref()
-            .map(dtnext_net::plugin_delivery::PluginDelivery::load)
+            .map(PluginDelivery::load)
             .transpose()?
             .map(Arc::new);
 
@@ -145,7 +145,7 @@ fn configure_release(
                 "当前资源分发与测试账号内容包不一致；请选择同版本未叠加的资源"
             );
         }
-        version_test_account::configure(cfg, &root, release)?;
+        test_account::configure(cfg, &root, release)?;
         if let Some(root) = cfg.log_dir.as_deref() {
             dtnext_store::validate_player_store_root(std::path::Path::new(root))
                 .context("版本测试存档目录格式不兼容，请更换独立测试目录；旧数据未改动")?;

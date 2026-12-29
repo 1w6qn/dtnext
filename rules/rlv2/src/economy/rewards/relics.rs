@@ -3,12 +3,12 @@ mod effects;
 use dtnext_rules_core::prelude::*;
 
 use super::{Grant, RunRewards};
-use crate::rlv2::{
+use crate::{
     content, gain_exploration_relic, rogue_2_story, rogue_4_relics, rogue_5_mechanics,
     rogue_6_relics, training_effects, RelicBuff,
 };
 
-pub(in crate::rlv2) fn newest_relic_slot(current: &Value, id: &str) -> Option<String> {
+pub(crate) fn newest_relic_slot(current: &Value, id: &str) -> Option<String> {
     current["inventory"]["relic"]
         .object_entries()
         .filter(|(_, relic)| relic["id"].as_str() == Some(id) && relic["used"] != true)
@@ -120,7 +120,7 @@ impl Grant<'_, '_> {
             }
         }
         if id == rogue_5_mechanics::SHUTTLE {
-            crate::rlv2::portal::reveal_current_shops(
+            crate::portal::reveal_current_shops(
                 self.state,
                 pkg,
                 self.current,

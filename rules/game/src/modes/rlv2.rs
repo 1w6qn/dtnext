@@ -1,7 +1,6 @@
-pub use dtnext_rules_rlv2::rlv2::*;
+pub use dtnext_rules_rlv2::*;
 
 use dtnext_data::Package;
-use dtnext_rules_rlv2::{Context, Services};
 use crate::{medal_progress, mission, special_operator};
 
 pub fn context(package: &Package) -> Context<'_> {

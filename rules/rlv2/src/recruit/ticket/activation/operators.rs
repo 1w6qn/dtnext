@@ -1,5 +1,5 @@
 use super::{temporary::TemporaryRecruit, *};
-use crate::rlv2::{mercenary, recruit_effects, training_effects};
+use crate::{mercenary, recruit_effects, training_effects};
 use dtnext_rules_core::character::{character_rarity, record_profession};
 
 struct TicketOperator<'a> {

@@ -144,7 +144,7 @@ pub fn {action}(
 "#
     ));
     match policy {
-        Some(policy) => format!("crate::bindings::bind_update! {{ {domain}::{action}, {policy} }}\n"),
+        Some(policy) => format!("crate::server::bindings::bind_update! {{ {domain}::{action}, {policy} }}\n"),
         None => String::new(),
     }
 }

@@ -1,20 +1,20 @@
 use dtnext_rules_core::prelude::*;
 
 use super::{Grant, RunRewards};
-use crate::rlv2::{
+use crate::{
     add_hp, add_property_i64,
     buffs::{ImmediateEffect, RewardTarget},
-    dice, push, random, rogue_2_combat, rogue_5_copper, rogue_5_mechanics, rogue_6_relics,
+    dice, push, random, rogue_2_battle, rogue_5_copper, rogue_5_mechanics, rogue_6_relics,
     roguelike_item_type, RelicBuff, SeededRng,
 };
 
 impl Grant<'_, '_> {
-    pub(in crate::rlv2::economy::rewards) fn activate_virtues(
+    pub(in crate::economy::rewards) fn activate_virtues(
         &mut self,
         virtues: Vec<String>,
     ) -> RuleResult {
         for id in virtues {
-            let buffs = rogue_2_combat::virtue_buffs(self.run.detail, &id)?;
+            let buffs = rogue_2_battle::virtue_buffs(self.run.detail, &id)?;
             self.execute_effects(&id, "squad", &buffs)?;
             // 新建探索没有前一帧快照，按原包顺序在所有衍生奖励之后提示本条启示。
             if self.player["state"] == "INIT" {
@@ -89,7 +89,7 @@ impl Grant<'_, '_> {
                         );
                         self.activate_virtues(virtues)?;
                     }
-                    ("rogue_2", "upgrade_dice") => rogue_2_combat::upgrade_dice(pkg, self.current),
+                    ("rogue_2", "upgrade_dice") => rogue_2_battle::upgrade_dice(pkg, self.current),
                     ("rogue_5", "wrath_pacify") => {
                         rogue_5_copper::pacify(self.state, pkg, self.current)?
                     }

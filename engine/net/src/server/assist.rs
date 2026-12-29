@@ -1,8 +1,11 @@
 //! 两种助战查询共用真实提供者、关系快照及原生名片投影。
 
+mod battle;
+
+pub(super) use battle::{resolve_battle_assist, resolve_tower_assists};
 use dtnext_rules::OperatorProfession;
 use dtnext_shard::player_ops;
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use super::{ServerState, bad_request, player_reply, query_shard, service_unavailable, shard_error};
 use serde_json::{Value, json};
 

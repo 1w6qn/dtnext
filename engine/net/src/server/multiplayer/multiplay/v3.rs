@@ -3,7 +3,7 @@ use dtnext_rules::multiplay_v3::Action;
 use dtnext_shard::player_ops::multiplay::MultiplayV3;
 use serde_json::{json, Value};
 
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::{bad_request, send_to_shard, shard_reply, social, PostContext};
 
 super::lobby::lobby_commands! {

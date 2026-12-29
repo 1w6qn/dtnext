@@ -1,8 +1,8 @@
-use crate::{
-    activity_history::{self, AssetPin, History, SlotStart},
-    cli::Args,
-    resources,
-};
+mod activities;
+
+use crate::{cli::Args, resources};
+pub(super) use activities::SlotStart;
+use activities::{AssetPin, History};
 use anyhow::{Context, Result};
 use dtnext_config::{clock::Clock, Config};
 use dtnext_data::{resources::Release, Package};
@@ -95,7 +95,7 @@ pub(super) async fn select<'a>(
     };
     let package = &archive.package;
     if args.history_list {
-        activity_history::list(package, today, args.history_list_json)?;
+        activities::list(package, today, args.history_list_json)?;
         return Ok(Mode::Inspected);
     }
     let activity = args
@@ -118,7 +118,7 @@ pub(super) async fn select<'a>(
     let address: std::net::SocketAddr = args
         .listen
         .as_deref()
-        .unwrap_or(activity_history::DEFAULT_LISTEN)
+        .unwrap_or(activities::DEFAULT_LISTEN)
         .parse()
         .context("漫游需要数字回环监听地址")?;
     anyhow::ensure!(address.ip().is_loopback(), "历史活动漫游只允许监听本机回环");
@@ -194,9 +194,9 @@ impl Roam<'_> {
 
 fn history_selection<'a>(
     args: &'a Args,
-    history: &'a activity_history::History<'_>,
+    history: &'a History<'_>,
     time: i64,
-    pin: Option<&'a activity_history::AssetPin>,
+    pin: Option<&'a AssetPin>,
 ) -> anyhow::Result<Option<dtnext_net::assets::history::Selection<'a>>> {
     let Some(platform) = args.history_assets else {
         return Ok(None);

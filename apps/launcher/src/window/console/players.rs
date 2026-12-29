@@ -3,7 +3,6 @@ use std::collections::HashMap;
 
 mod editor;
 mod mail;
-mod rogue_map;
 mod saves;
 mod search;
 mod stronghold;
@@ -31,7 +30,7 @@ pub(super) struct Players {
     tab: Tab,
     data: Value,
     editor: Option<editor::Editor>,
-    rogue_map: rogue_map::Preview,
+    rogue_map: editor::MapPreview,
     stronghold: Option<stronghold::Stronghold>,
     show_more: bool,
     importing: bool,

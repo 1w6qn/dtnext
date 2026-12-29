@@ -3,10 +3,10 @@ use dtnext_rules::sandbox_v3::Action;
 use dtnext_shard::player_ops::sandbox::SandboxV3;
 use serde_json::json;
 
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::PostContext;
 
-crate::bindings::json_commands! {
+crate::server::bindings::json_commands! {
     sandbox_v3 => operation SandboxV3(Action);
     manual [battle_finish, init_recruit];
 }

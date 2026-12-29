@@ -13,19 +13,26 @@ use tokio::net::TcpListener;
 use dtnext_config::clock::Clock;
 use dtnext_shard::{PlayerOperation, ShardError, ShardReply, ShardResult};
 
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::state::ServerState;
 
+mod account;
 mod activities;
 pub(crate) mod assist;
+pub(crate) mod bindings;
 mod building;
-pub(crate) mod external_pay;
+pub(crate) mod capture;
+mod combat;
+mod dispatch;
+pub(crate) mod economy;
+mod mail;
 mod modes;
-mod handlers;
+pub(crate) mod multipart;
 mod multiplayer;
+pub(crate) mod portal;
+mod progression;
 mod request;
 mod social;
-pub(crate) mod web_portal;
 
 pub(crate) use request::{
     is_account_capture_path, is_appstore_payment_path, GetContext, PostContext,
@@ -36,7 +43,7 @@ struct HttpService {
     clock: Clock,
     state: Arc<ServerState>,
     assets: Option<Arc<crate::assets::Distribution>>,
-    plugins: Option<Arc<crate::plugin_delivery::PluginDelivery>>,
+    plugins: Option<Arc<crate::assets::PluginDelivery>>,
     client_lua_console: bool,
 }
 
@@ -45,7 +52,7 @@ pub async fn serve(
     clock: Clock,
     state: Arc<ServerState>,
     assets: Option<Arc<crate::assets::Distribution>>,
-    plugins: Option<Arc<crate::plugin_delivery::PluginDelivery>>,
+    plugins: Option<Arc<crate::assets::PluginDelivery>>,
     client_lua_console: bool,
 ) -> std::io::Result<()> {
     let http = Arc::new(HttpService {
@@ -59,7 +66,7 @@ pub async fn serve(
     let mut connections = tokio::task::JoinSet::new();
     loop {
         let (stream, peer) = tokio::select! {
-            accepted = crate::listeners::accept(&listener) => accepted?,
+            accepted = crate::gateway::listeners::accept(&listener) => accepted?,
             _ = connections.join_next(), if !connections.is_empty() => continue,
         };
         let io = TokioIo::new(stream);
@@ -85,8 +92,8 @@ impl HttpService {
         req: Request<Incoming>,
         peer: SocketAddr,
     ) -> Result<Response<crate::assets::AssetBody>, Infallible> {
-        let response = if web_portal::matches(req.uri().path()) {
-            web_portal::route(
+        let response = if portal::matches(req.uri().path()) {
+            portal::route(
                 req,
                 self.listener,
                 peer,
@@ -99,7 +106,7 @@ impl HttpService {
         } else {
             if let Some(plugins) = &self.plugins {
                 if let Some(response) =
-                    crate::plugin_delivery::PluginDelivery::route(Arc::clone(plugins), &req).await
+                    crate::assets::PluginDelivery::route(Arc::clone(plugins), &req).await
                 {
                     return Ok(response);
                 }

@@ -1,0 +1,507 @@
+use dtnext_rules_core::some_or;
+use crate::inventory::layers::bump_layer;
+use super::*;
+
+const VISITS: &[&str] = &["rlv2", "run", "relicVisitKinds"];
+const HYDRA: &str = "rogue_6_start_4";
+const HYDRA_LAYERS: &[&str] = &["rlv2", "run", "hydraLayers"];
+
+fn active_entries(pkg: &Package, current: &Value, key: &str) -> Vec<(String, String, RelicBuff)> {
+    instances(current)
+        .filter(|(_, row)| row["used"].as_bool() != Some(true))
+        .filter_map(|(slot, row)| Some((slot, row["id"].as_str()?)))
+        .flat_map(|(slot, id)| {
+            relic_buffs(pkg, THEME, id)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(move |effect| effect.key == key)
+                .map(move |effect| (slot.to_owned(), id.to_owned(), effect))
+        })
+        .collect()
+}
+
+fn set_layer(current: &mut Value, slot: &str, layer: i64) {
+    current["inventory"]["relic"][slot]["layer"] = json!(layer.max(0));
+}
+
+fn positive(effect: &RelicBuff, key: &str) -> i64 {
+    (effect.num(key).unwrap_or(0.) as i64).max(0)
+}
+
+pub(crate) fn init_layer(pkg: &Package, current: &mut Value, id: &str) {
+    let slot = instances(current)
+        .find(|(_, row)| row["id"].as_str() == Some(id))
+        .map(|(slot, _)| slot.to_owned());
+    let Some(slot) = slot else { return };
+    let init = relic_buffs(pkg, THEME, id)
+        .unwrap_or_default()
+        .iter()
+        .filter(|buff| buff.key.starts_with("layer_"))
+        .find_map(|buff| buff.num("init"));
+    if let Some(init) = init {
+        set_layer(current, &slot, init as i64);
+    }
+}
+
+pub(crate) fn dynamic_layers(state: &mut PlayerState, pkg: &Package, current: &mut Value) {
+    let count = current["module"]["scrap"]["inventory"]
+        .as_object()
+        .map_or(0, Map::len) as i64;
+    for (slot, _, effect) in active_entries(pkg, current, "layer_scrap_owned") {
+        set_layer(current, &slot, count.min(positive(&effect, "max")));
+    }
+    let kinds = visited_count(state);
+    for (slot, _, effect) in active_entries(pkg, current, "layer_meet_node_types") {
+        if effect.text("node").as_deref() == Some("NOBAT,EMPTY") {
+            set_layer(current, &slot, kinds.min(positive(&effect, "max")));
+        }
+    }
+}
+
+pub(crate) fn floor_entry_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
+    let count = crate::ext::ext_get_i64(state, HYDRA_LAYERS).unwrap_or(0);
+    if count == 0 {
+        return Vec::new();
+    }
+    relic_buffs(pkg, THEME, HYDRA)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|buff| buff.key == "zone_into_buff")
+        .filter_map(|buff| {
+            let key = buff.text("buff")?;
+            let blackboard: Vec<_> = buff
+                .entries
+                .into_iter()
+                .filter_map(|(key, value, _)| {
+                    Some(json!({"key":key,"value":value? * count as f64,"valueStr":null}))
+                })
+                .collect();
+            Some(json!({"key":key,"blackboard":blackboard}))
+        })
+        .collect()
+}
+
+fn treasure_marker(detail: &Record<'_>, marker: &str) -> bool {
+    dtnext_data::record::strings(detail.table("GameConst").and_then(|row| row.list("TreasureBuffs")))
+        .any(|id| id == marker)
+}
+
+fn treasure_reward(pkg: &Package, marker: &str) -> Option<(String, i64)> {
+    let buffs = relic_buffs(pkg, THEME, marker)?;
+    let mut rows = buffs.iter().filter(|row| row.key == "immediate_reward");
+    let row = rows.next()?;
+    let id = row.text("id").filter(|id| !id.is_empty())?;
+    let count = row.num("count").filter(|n| {
+        n.is_finite() && n.fract() == 0.0 && *n > 0.0 && *n <= f64::from(i32::MAX)
+    })? as i64;
+    rows.next().is_none().then_some((id, count))
+}
+
+pub(crate) fn prepare_nodes(
+    pkg: &Package,
+    current: &Value,
+    zone_id: &str,
+    nodes: &mut Map<String, Value>,
+    seed: u64,
+    pushes: &mut Vec<Value>,
+) {
+    for effect in buffs(pkg, current, "map_gen_delta") {
+        let reveal_all = effect
+            .text("force_clear_zones")
+            .is_some_and(|zones| zones.split(',').any(|id| id == zone_id));
+        let types = effect.text("force_clear_node_types").unwrap_or_default();
+        for node in nodes.values_mut() {
+            if reveal_all || matches_node(pkg, node["type"].i64_or_zero(), &types) {
+                node["visibility"] = json!(0);
+            }
+        }
+    }
+    let Some(detail) = pkg.rogue_detail(THEME) else { return };
+    for effect in buffs(pkg, current, "zone_into_node_attach_buff") {
+        let Some(marker) = effect.text("id").filter(|marker| treasure_marker(&detail, marker)) else {
+            continue;
+        };
+        if treasure_reward(pkg, &marker).is_none() { continue; }
+        let types = some_or!(effect.text("node"), continue);
+        let candidates: Vec<_> = nodes
+            .iter()
+            .filter_map(|(id, node)| {
+                let kind = node["type"].as_i64()?;
+                (kind != 4
+                    && matches_node(pkg, kind, &types)
+                    && kind != 8192
+                    && node["zone_end"].as_bool() != Some(true)
+                    && node["attach"].is_null())
+                .then(|| id.clone())
+            })
+            .collect();
+        if let Some(node) = pick_n(seed, &candidates, 1).pop() {
+            crate::rogue_6_mechanics::attach(&mut nodes[&node], &marker);
+            pushes.push(push::buoy_appeared(&marker));
+        }
+    }
+}
+
+fn matches_node(pkg: &Package, kind: i64, names: &str) -> bool {
+    pkg.enum_name("enum__Torappu_RoguelikeEventType", kind)
+        .is_some_and(|name| names.split(',').any(|candidate| candidate == name))
+}
+
+pub(crate) fn enter_floor(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    current: &mut Value,
+    player: &mut Value,
+    zone_id: &str,
+    same_region: bool,
+    now: i64,
+) -> RuleResult<Vec<Value>> {
+    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
+    let mut pushes = Vec::new();
+
+    // FEATURE rewards already enter inventory.consumable through RunRewards.
+    // Consume only held, package-authored AP receipts, on materializing a grid.
+    let ap_item = "rogue_6_ap";
+    if current["module"]["gridZone"]["stepRemain"].is_i64()
+        && roguelike_item_type(&detail, ap_item) == Some("SPECIAL_ZONE_AP")
+    {
+        let due: Vec<_> = current["inventory"]["consumable"]
+            .object_entries()
+            .filter_map(|(id, stored)| {
+                let units = stored.as_i64().filter(|n| *n > 0)?;
+                if roguelike_item_type(&detail, id) != Some("FEATURE") {
+                    return None;
+                }
+                let buffs = relic_buffs(pkg, THEME, id)?;
+                let mut effects = buffs.iter().filter(|buff| buff.key == "zone_into_reward_once"
+                    && buff.text("id").as_deref() == Some(ap_item));
+                let amount = effects.next()?.num("count").filter(|n| {
+                    n.is_finite() && n.fract() == 0.0 && *n > 0.0 && *n <= f64::from(i32::MAX)
+                })? as i64;
+                effects.next().is_none().then(|| (id.clone(), units, amount.saturating_mul(units)))
+            })
+            .collect();
+        for (id, units, amount) in due {
+            pushes.extend(grant_effect(
+                state, pkg, &detail, current, player, ap_item, amount, now, "floor-entry-ap",
+            )?);
+            crate::consumable_add(current, &id, -units);
+        }
+    }
+
+    // 追忆重入原区域不算发现新区；zone_4_1 则有独立的原包入区条目。
+    if same_region {
+        return Ok(pushes);
+    }
+    for (ordinal, (slot, id, effect)) in active_entries(pkg, current, "zone_into_reward").into_iter().enumerate() {
+        let reward = effect.text("id").unwrap_or_default();
+        let selector = effect.text("zone");
+        let count = positive(&effect, "count");
+        if matches!(reward.as_str(), "rogue_6_ap" | "pool_treasure" | "pool_scrap_6")
+            && selector.as_deref().is_none_or(|zone| zone == zone_id)
+        {
+            pushes.extend(grant_effect(
+                state, pkg, &detail, current, player, &reward, count, now,
+                &format!("entry|{zone_id}|{id}|{slot}|{ordinal}"),
+            )?);
+        }
+    }
+    if has_relic(current, HYDRA) {
+        let layers = crate::ext::ext_get_i64(state, HYDRA_LAYERS)
+            .unwrap_or(0)
+            .saturating_add(1);
+        crate::ext::ext_set_i64(state, HYDRA_LAYERS, layers)?;
+    }
+    for (slot, _, effect) in active_entries(pkg, current, "layer_zone_in_up_elite_down") {
+        bump_layer(current, &slot, &effect, positive(&effect, "up_layer"));
+    }
+    Ok(pushes)
+}
+
+pub(crate) fn record_visit_kinds(
+    state: &mut PlayerState,
+    pkg: &Package,
+    kinds: impl IntoIterator<Item = i64>,
+) -> RuleResult {
+    let mut visited = crate::ext::ext_read::<BTreeSet<i64>>(state, VISITS)?.unwrap_or_default();
+    let before = visited.len();
+    visited.extend(kinds.into_iter().filter_map(|kind| {
+        match pkg.enum_name("enum__Torappu_RoguelikeEventType", kind) {
+            Some("BATTLE_NORMAL" | "BATTLE_ELITE" | "BATTLE_BOSS" | "BATTLE_SAVAGE" | "DUEL")
+            | None => None,
+            Some("STORY_HIDDEN") => Some(32_768),
+            Some(_) => Some(kind),
+        }
+    }));
+    if visited.len() != before {
+        crate::ext::ext_set(state, VISITS, json!(visited))?;
+    }
+    Ok(())
+}
+
+fn visited_count(state: &mut PlayerState) -> i64 {
+    crate::ext::ext_get(state, VISITS)
+        .and_then(|v| v.as_array().map(Vec::len))
+        .unwrap_or(0) as i64
+}
+
+pub(crate) fn battle_gold(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &Value,
+    base: i64,
+) -> i64 {
+    let count = visited_count(state) as f64;
+    let bonus = buffs(pkg, current, "battle_extra_gold_per_layer")
+        .iter()
+        .filter_map(|buff| buff.num("ratio"))
+        .sum::<f64>()
+        * count;
+    let gold_bonus = reward_bonus(pkg, current, "rogue_6_gold")
+        .into_iter()
+        .sum::<i64>() as f64
+        / 100.;
+    ((base as f64) * (1. + bonus + gold_bonus).max(0.)).round() as i64
+}
+
+pub(crate) fn shop_visit(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    current: &mut Value,
+    player: &mut Value,
+    zone: &str,
+    node: &str,
+    kind: i64,
+    now: i64,
+) -> RuleResult<Vec<Value>> {
+    let effects = active_entries(pkg, current, "layer_node_in");
+    if effects.is_empty() {
+        return Ok(Vec::new());
+    }
+    let path = ["rlv2", "run", "relicShopNodes", zone, node];
+    if crate::ext::ext_get_i64(state, &path).is_some() {
+        return Ok(Vec::new());
+    }
+    let mut active = false;
+    let mut pushes = Vec::new();
+    for (slot, id, effect) in effects {
+        if !effect
+            .text("node")
+            .is_some_and(|names| matches_node(pkg, kind, &names))
+        {
+            continue;
+        }
+        active = true;
+        let layer = bump_layer(current, &slot, &effect, 1);
+        pushes.extend(layer_reward(
+            state,
+            pkg,
+            current,
+            player,
+            &id,
+            layer,
+            "NODE_INTO",
+            now,
+        )?);
+    }
+    if active {
+        crate::ext::ext_set_i64(state, &path, 1)?;
+    }
+    Ok(pushes)
+}
+
+pub(crate) fn finish_cache(
+    state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &Value, now: i64,
+    pushes: &mut Vec<Value>,
+) -> RuleResult<bool> {
+    let Some(detail) = pkg.rogue_detail(THEME) else { return Ok(false) };
+    let zone = player["cursor"]["zone"].i64_or_zero().to_string();
+    let position = &player["cursor"]["position"];
+    let (x, y) = some_or!(position["x"].as_i64().zip(position["y"].as_i64()), return Ok(false));
+    let id = some_or!(x.checked_mul(100).and_then(|x| x.checked_add(y)), return Ok(false)).to_string();
+    let claimed = ["rlv2", "run", "relicCache", &zone, &id];
+    if crate::ext::ext_get_i64(state, &claimed).is_some() {
+        return Ok(false);
+    }
+    let map_node = &current["map"]["zones"][&zone]["nodes"][&id];
+    if map_node["fts"].i64_or_zero() <= 0 { return Ok(false); }
+    let Some(marker) = map_node["attach"].array_items().filter_map(Value::as_str)
+        .find(|marker| treasure_marker(&detail, marker)).map(str::to_owned)
+    else {
+        return Ok(false);
+    };
+    let (item, count) = treasure_reward(pkg, &marker).or_internal("藏果地缺少零件奖励")?;
+    if item.starts_with("pool_scrap_") {
+        pushes.extend(reward_pools::grant_scrap(
+            state, pkg, current, now, &item, count, &format!("cache|{zone}|{id}|{marker}"),
+        )?);
+    } else {
+        for _ in 0..count {
+            pushes.extend(scrap::gain(state, pkg, current, &item, now)?);
+        }
+    }
+    crate::ext::ext_set_i64(state, &claimed, 1)?;
+    Ok(true)
+}
+
+fn layer_reward(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    current: &mut Value,
+    player: &mut Value,
+    id: &str,
+    layer: i64,
+    trigger: &str,
+    now: i64,
+) -> RuleResult<Vec<Value>> {
+    let mut pushes = Vec::new();
+    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
+    for (index, effect) in relic_buffs(pkg, THEME, id)
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+    {
+        if effect.key != "relic_layer_reward"
+            || effect.text("trig").as_deref() != Some(trigger)
+            || layer < positive(&effect, "target")
+        {
+            continue;
+        }
+        let reward = some_or!(effect.text("id"), continue);
+        let path = ["rlv2", "run", "relicLayerRewards", id, &index.to_string()];
+        let count = crate::ext::ext_get_i64(state, &path).unwrap_or(0);
+        if count >= positive(&effect, "limit").max(1) {
+            continue;
+        }
+        crate::ext::ext_set_i64(state, &path, count + 1)?;
+        pushes.extend(grant_effect(
+            state,
+            pkg,
+            &detail,
+            current,
+            player,
+            &reward,
+            positive(&effect, "count"),
+            now,
+            &format!("layer|{id}|{index}|{count}"),
+        )?);
+    }
+    Ok(pushes)
+}
+
+pub(crate) fn start_hunt_layers(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+) -> RuleResult {
+    let effects = active_entries(pkg, current, "layer_zone_end_battle");
+    let mut changed = false;
+    for (slot, _, effect) in effects
+        .into_iter()
+        .filter(|(_, id, _)| id == "rogue_6_relic_cargo_16")
+    {
+        bump_layer(current, &slot, &effect, 1);
+        changed = true;
+    }
+    if changed {
+        state.set_value(
+            &["rlv2", "current", "inventory", "relic"],
+            &current["inventory"]["relic"],
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn battle_layers(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    current: &mut Value,
+    player: &mut Value,
+    stage: &str,
+    battle_id: &str,
+    victory: bool,
+    perfect: bool,
+    hunt: bool,
+    kills: i64,
+    now: i64,
+) -> RuleResult<Vec<Value>> {
+    let mut pushes = Vec::new();
+    if victory {
+        for (slot, id, effect) in active_entries(pkg, current, "layer_pass_stage") {
+            if effect
+                .text("stage_ids")
+                .is_some_and(|ids| ids.split(',').any(|candidate| candidate == stage))
+            {
+                let layer = bump_layer(current, &slot, &effect, 1);
+                pushes.extend(layer_reward(
+                    state,
+                    pkg,
+                    current,
+                    player,
+                    &id,
+                    layer,
+                    "AFTER_BATTLE",
+                    now,
+                )?);
+            }
+        }
+        if perfect {
+            for (slot, _, effect) in active_entries(pkg, current, "layer_after_perfect_battle") {
+                bump_layer(current, &slot, &effect, 1);
+            }
+        }
+    }
+    // The caller accepts only completed attempts. Only authored rows with
+    // is_success additionally require a win; resolved kills are not undone.
+    for (slot, id, effect) in active_entries(pkg, current, "layer_after_battle_data") {
+        if !victory && positive(&effect, "is_success") > 0 {
+            continue;
+        }
+        let salt = format!("relic-stack|{id}|{battle_id}");
+        let delta = match effect.text("suffix").as_deref() {
+            Some("rogue6Relic60KillCnt") => kills,
+            None => i64::from(
+                reward_pools::rng(state, current, &salt).next_f64()
+                    < effect.num("prob").unwrap_or(1.),
+            ),
+            _ => 0,
+        };
+        bump_layer(
+            current,
+            &slot,
+            &effect,
+            delta.saturating_mul(positive(&effect, "scale")),
+        );
+    }
+    if hunt && victory {
+        for (slot, _, effect) in active_entries(pkg, current, "layer_zone_end_battle")
+            .into_iter()
+            .filter(|(_, id, _)| id == "rogue_6_relic_fight_30")
+        {
+            bump_layer(current, &slot, &effect, 1);
+        }
+    }
+    Ok(pushes)
+}
+
+pub(crate) fn level_rewards(
+    pkg: &Package,
+    current: &Value,
+    player: &mut Value,
+    before: i64,
+) {
+    let after = player["property"]["level"].as_i64().unwrap_or(before);
+    for effect in buffs(pkg, current, "player_level_rewards") {
+        let target = positive(&effect, "level");
+        if before < target
+            && target <= after
+            && effect.text("id").as_deref() == Some("rogue_6_gold")
+        {
+            add_property_i64(player, "gold", positive(&effect, "count"));
+        }
+    }
+}
+
+pub(crate) fn artifact_kills(report: &Value) -> i64 {
+    crate::battle::logged_counter(report, "rogue6Relic60KillCnt")
+}

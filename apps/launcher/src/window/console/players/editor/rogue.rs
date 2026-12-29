@@ -1,7 +1,9 @@
 use super::*;
 
 mod items;
+pub(super) mod map;
 mod operators;
+pub(super) mod overview;
 mod route;
 
 pub(super) fn theme_name(id: &str) -> &str {
@@ -258,7 +260,7 @@ impl Rogue {
     }
 
     pub(super) fn render(
-        &self, value: &Value, map: &rogue_map::Preview, p: Palette, cx: &Context<Console>,
+        &self, value: &Value, map: &map::Preview, p: Palette, cx: &Context<Console>,
     ) -> Div {
         let current = &value["current"];
         let active = string(&current["game"]["theme"]);

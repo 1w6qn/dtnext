@@ -4,16 +4,11 @@ use cli::Args;
 use dtnext_config::{clock::Clock, Config};
 use std::path::Path;
 
-mod activity_history;
 mod cli;
-mod clock_sandbox;
-mod desktop_recovery;
-mod launcher_host;
+mod desktop;
 mod management;
 mod resources;
-mod save_overview;
 mod startup;
-mod version_test_account;
 
 fn main() -> std::process::ExitCode {
     match run_server() {
@@ -43,7 +38,7 @@ async fn run_server() -> anyhow::Result<()> {
         return Ok(());
     }
     if let Some(request) = args.desktop_snapshot.as_deref() {
-        return desktop_recovery::run(request);
+        return desktop::recovery::run(request);
     }
     if let Some(path) = args.preview_player_import.as_deref() {
         return preview_player_import(path);
@@ -52,7 +47,7 @@ async fn run_server() -> anyhow::Result<()> {
         .launcher_slot
         .as_deref()
         .map(|slot| -> anyhow::Result<_> {
-            launcher_host::Host::start(
+            desktop::Host::start(
                 slot,
                 args.config
                     .as_deref()
@@ -65,7 +60,7 @@ async fn run_server() -> anyhow::Result<()> {
         })
         .transpose()?;
     if let Some(path) = &args.export_save_replay {
-        return save_overview::export_replay(
+        return management::saves::export_replay(
             path,
             &args.snapshot_uid,
             args.replay_stage.as_deref().context("未指定录像关卡")?,
@@ -75,19 +70,19 @@ async fn run_server() -> anyhow::Result<()> {
         );
     }
     if args.decode_save_replay {
-        return save_overview::decode_replay_stdin(
+        return management::saves::decode_replay_stdin(
             args.replay_out.as_deref().context("未指定录像输出路径")?,
             args.replay_stage.as_deref(),
         );
     }
     if let Some(path) = &args.save_display_catalog {
-        return save_overview::print_display_catalog(path);
+        return management::saves::print_display_catalog(path);
     }
     if let Some(path) = &args.preview_maxed_save {
-        return save_overview::print_maxed_template(path);
+        return management::saves::print_maxed_template(path);
     }
     if let Some(path) = &args.inspect_save_snapshot {
-        return save_overview::print_snapshot(path, &args.snapshot_uid);
+        return management::saves::print_snapshot(path, &args.snapshot_uid);
     }
     let cfg = match &args.config {
         Some(path) => {

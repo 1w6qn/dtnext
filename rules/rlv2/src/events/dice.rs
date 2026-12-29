@@ -1,0 +1,534 @@
+pub(crate) mod rolls;
+
+use crate::development::effects::{self as native_growth, Effect as Growth};
+use dtnext_rules_core::prelude::*;
+use crate::economy::{ResourceQuote, SpendKind, TradePlan};
+use crate::runtime::pending::PendingQueue;
+use crate::*;
+use crate::runtime::profile::{choice as selection, Topic};
+
+pub fn dice_choice(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    choice: &str,
+) -> RuleResult<Vec<Value>> {
+    apply_dice_choice(state, pkg, now, choice)
+}
+
+fn merchant_refresh_target(
+    state: &mut PlayerState,
+    pkg: &Package,
+    theme: &str,
+    pending: &PendingQueue,
+    dice_index: &str,
+    dice: &Value,
+) -> Option<(String, i64)> {
+    if theme != Topic::Rogue2.id()
+        || dice["_isSancheck"].as_bool() != Some(false)
+        || dice["rerollCount"].as_i64() != Some(0)
+        || dice_index.strip_prefix("e_").and_then(|seq| seq.parse::<i64>().ok()).is_none()
+    {
+        return None;
+    }
+    let marker = crate::ext::ext_get(state, &["rlv2", "shopRefresh"])?;
+    let target = marker.field_str("event")?;
+    let shop_seq = target.strip_prefix("e_")?.parse::<i64>().ok()?;
+    let is_shop = |event: &Value| {
+        event.field_str("index") == Some(target)
+            && matches!(event.field_str("type"), Some("SHOP" | "BATTLE_SHOP"))
+            && shop_content(event).is_some_and(|shop| shop.is_object())
+    };
+    let paired = marker.field_str("diceEvent") == Some(dice_index)
+        && pending.as_slice().iter().skip(1).any(is_shop);
+    (paired && crate::shop::saved_merchant_result(pkg, &dice["result"]))
+        .then(|| (target.to_owned(), shop_seq))
+}
+
+fn apply_dice_choice(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    choice: &str,
+) -> RuleResult<Vec<Value>> {
+    let theme = common::require_theme(state)?;
+    let hooks = selection::for_theme(&theme).dice;
+    let pool_config = active_pool_config(state, &theme)?;
+    let detail = common::theme_detail(pkg, &theme)?;
+    let crate::runtime::ActionContext { state, mut current, mut player, .. } =
+        crate::runtime::ActionContext::load(state)?;
+    let mut pending = PendingQueue::from_player(&player);
+    // 客户端只会在 pending[0] 是 DICE 时发请求（RoguelikeDicePage._EventOnComplete）。
+    let mut event = pending.find_kind("DICE").filter(|(position, _)| *position == 0)
+        .map(|(_, event)| event.clone()).or_bad_request("当前没有待处理的骰子事件")?;
+    let event_index = event.field_str("index")
+        .unwrap_or_default()
+        .to_string();
+    let mut dice = event
+        .get("content")
+        .and_then(|content| content.get("dice"))
+        .cloned().or_bad_request("骰子事件内容缺失")?;
+    let old_result = dice.get("result").cloned().or_bad_request("骰子结果缺失")?;
+    match choice {
+        "LEAVE" => {
+            let refresh_target = merchant_refresh_target(state, pkg, &theme, &pending, &event_index, &dice);
+            let module_before = current.get("module").cloned();
+            let troop_before = hooks.track_archive().then(|| current["troop"].clone());
+            let mission_before = hooks.before_leave(state, pkg, &current, &mut player, &dice, &old_result)?;
+            let inventory_before = current.get("inventory").cloned();
+            let buff_before = current.get("buff").cloned();
+            let mut troop_changed = false;
+            let mut gained_virtues = Vec::new();
+            if let Some(mutation) = old_result.get("mutation") {
+                troop_changed = apply_dice_mutation(state, &mut current, mutation)?;
+            }
+            if let Some(virtues) = old_result.field_array("virtue") {
+                let mut buff = current
+                    .get("buff")
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "tmpHP": 0, "capsule": null, "squadBuff": [] }));
+                let mut squad = buff.field_array("squadBuff")
+                    .cloned()
+                    .unwrap_or_default();
+                for virtue in virtues.iter().filter_map(Value::as_str) {
+                    if !squad.iter().any(|entry| entry.as_str() == Some(virtue)) {
+                        squad.push(json!(virtue));
+                        gained_virtues.push(virtue.to_owned());
+                    }
+                }
+                buff["squadBuff"] = Value::Array(squad);
+                current["buff"] = buff;
+            }
+            let rewards = old_result.field_array("reward").cloned().unwrap_or_default();
+            let run = RunRewards::new(pkg, &theme, &detail, now);
+            let mut pushes = TradePlan::new(ResourceQuote::default(), rewards).commit(
+                &run, state, &mut player, &mut current,
+            )?;
+            if hooks.track_archive() {
+                pushes.extend(run.virtues(state, &mut player, &mut current, gained_virtues)?);
+            }
+            hooks.after_grants(state, &mut player, &current, mission_before)?;
+            // 发奖可能前插 RECRUIT pending，必须在发奖后重新读 pending，再按事件 index 移除 DICE。
+            let mut pending = PendingQueue::take(&mut player);
+            let _ = pending.consume_kind(&event_index, "DICE");
+            hooks.continue_leave(state, &detail, pending.as_mut_slice(), &event_index, &old_result)?;
+            if let Some((refresh_target, shop_event_index)) = refresh_target {
+                let result = crate::shop::merchant_roll(pkg, old_result["diceRoll"].i64_or_zero())?;
+                let shop_event = pending.event_mut(&refresh_target).or_internal("刷新来源商店已失效")?;
+                let shop = shop_content(shop_event).or_internal("刷新来源货架缺失")?;
+                let generation = event_index.strip_prefix("e_").and_then(|n| n.parse::<i64>().ok())
+                    .or_internal("刷新骰子事件编号无效")?;
+                let round = crate::shop::ShopRound::Dice { result, previous: shop.clone(), generation };
+                let mut rebuilt = rebuild_shop_for_event(
+                    state, pkg, now, &theme, &detail, &current, shop_event_index, round, pool_config.as_ref(),
+                )?.or_internal("刷新来源商店节点缺失")?;
+                crate::shop::offer_rogue_2_refresh_relic(
+                    state, pkg, &detail, &current, &mut rebuilt, result, &event_index, pool_config.as_ref(),
+                );
+                crate::shop::apply_rogue_2_roll(
+                    state, pkg, &current, &shop, &mut rebuilt, result, &event_index,
+                );
+                rebuilt["bank"] = shop["bank"].clone();
+                replace_shop_content(shop_event, rebuilt);
+                crate::ext::ext_remove(state, &["rlv2", "shopRefresh"])?;
+            }
+            if pending.is_empty() {
+                troop_changed |= hooks.on_empty_queue(state, pkg, &mut current, &player, &dice);
+            }
+            pending.resume(&mut player);
+            current["player"] = player;
+            let player = &current["player"];
+            state.save_part("player", player)?;
+            if troop_changed || troop_before.as_ref().is_some_and(|before| current["troop"] != *before) {
+                state.save_present(&current, &["troop"])?;
+            }
+            state.save_changed(&current, "inventory", &inventory_before)?;
+            state.save_changed(&current, "module", &module_before)?;
+            state.save_changed(&current, "buff", &buff_before)?;
+            crate::endbook::note_current_scene(state, pkg, now)?;
+            Ok(pushes)
+        }
+        "REROLL" => {
+            let reroll_count = dice.field_i64("rerollCount").unwrap_or(0);
+            RuleError::reject_if(
+                projected_reroll_count(pkg, &theme, &old_result, reroll_count)? <= 0,
+                "当前骰子没有可重投次数",
+            )?;
+            let quote = ResourceQuote::single(SpendKind::Reroll, 1)?;
+            let wish = hooks.read_wish(state, &event_index);
+            RuleError::reject_if(!quote.can_pay_parts(&player, &current), "骰子数量不足，无法重投")?;
+            let mut history = dice.field_array("_history")
+                .cloned()
+                .unwrap_or_default();
+            history.push(old_result.clone());
+            let history_len = history.len() as i64;
+            let mut new_result = dice_reroll_result(
+                pkg,
+                &theme,
+                state,
+                &event_index,
+                history_len,
+                &current,
+                &detail,
+                &old_result,
+                pool_config.as_ref(),
+            )?;
+            if let Some(chosen) = wish.as_ref().and_then(Value::as_array) {
+                let roll = new_result["diceRoll"].i64_or_zero();
+                new_result["reward"] = json!(rolls::wish_rewards(state, &detail, &current, chosen, roll, &event_index));
+            }
+            let left = projected_reroll_count(pkg, &theme, &new_result, reroll_count - 1)?;
+            dice["result"] = new_result;
+            dice["_history"] = Value::Array(history);
+            dice["rerollCount"] = json!(left);
+            event["content"]["dice"] = dice;
+            let replaced = if event.field_str("index").is_some() {
+                pending.replace(&event_index, event)
+            } else {
+                pending.replace_at(0, event)
+            };
+            debug_assert!(replaced);
+            if wish.is_none() {
+                player["diceRerollUsed"] = json!(true);
+            }
+            let mission_before = hooks.before_reroll(pkg, &current, &mut player);
+            let before = current["module"]["dice"]["count"].i64_or_zero();
+            quote.pay_parts(&mut player, &mut current)?;
+            if hooks.track_archive() {
+                let paid = before.saturating_sub(current["module"]["dice"]["count"].i64_or_zero());
+                crate::monthly::note_item_use(state, pkg, &current["game"], "DICE_POINT", paid)?;
+            }
+            player["state"] = json!("PENDING");
+            pending.install(&mut player);
+            hooks.after_reroll(pkg, &mut current, &mut player, mission_before);
+            current["player"] = player;
+            let player = &current["player"];
+            let module = current.get("module").cloned().unwrap_or_else(|| json!({}));
+            state.save_part("player", player)?;
+            state.save_part("module", module)?;
+            Ok(Vec::new())
+        }
+        other => Err(RuleError::bad_request(format!(
+            "未知的骰子选项：{other}（仅 LEAVE/REROLL）"
+        ))),
+    }
+}
+
+fn apply_dice_mutation(
+    state: &mut PlayerState,
+    current: &mut Value,
+    mutation: &Value,
+) -> RuleResult<bool> {
+    let mutation_id = mutation.field_str("id")
+        .unwrap_or_default();
+    let chars = mutation.field_array("chars")
+        .cloned()
+        .unwrap_or_default();
+    if mutation_id.is_empty() || chars.is_empty() {
+        return Ok(false);
+    }
+    let mut troop = current
+        .get("troop")
+        .cloned()
+        .unwrap_or_else(|| json!({ "chars": {} }));
+    let mut troop_chars = some_or!(troop.field_object("chars").cloned(), return Ok(false));
+    let mut gained = Vec::new();
+    for char_key in chars.iter().filter_map(Value::as_str) {
+        let character = some_or!(troop_chars.get_mut(char_key).and_then(Value::as_object_mut), continue);
+        let buff = character.entry("charBuff").or_insert_with(|| json!([]));
+        if !buff.is_array() {
+            *buff = json!([]);
+        }
+        let buff_list = some_or!(buff.as_array_mut(), continue);
+        if !buff_list.is_empty() {
+            continue;
+        }
+        buff_list.push(json!(mutation_id));
+        gained.push(json!(char_key));
+    }
+    let changed = !gained.is_empty();
+    if changed {
+        rolls::persist_mutation(state, mutation_id, gained)?;
+        troop["chars"] = Value::Object(troop_chars);
+        current["troop"] = troop;
+    }
+    Ok(changed)
+}
+
+pub(crate) fn dice_face_count(pkg: &Package, theme: &str, dice_id: &str) -> RuleResult<i64> {
+    let id = if dice_id.is_empty() { "rogue_2_dice_1" } else { dice_id };
+    pkg.rogue_module(theme).and_then(|module| module.table("Dice")?.dict_record("Dice", id))
+        .and_then(|dice| dice.i64("DiceFaceCount")).filter(|face| *face > 0)
+        .or_internal("骰子面数配置无效")
+}
+
+/// 灯火档：SanRanges 里最小 SanMax >= 当前 san（抓包 san=100→g1、65→g2、0→g4）。
+pub(crate) fn sancheck_group(pkg: &Package, theme: &str, san: i64) -> Option<String> {
+    let module = pkg.rogue_module(theme)?;
+    let ranges = module.table("SanCheck")?.list("SanRanges")?;
+    let mut best: Option<(i64, String)> = None;
+    for row in ranges.records() {
+        let group = row.nonempty_str("DiceGroupId")?;
+        let max_san = row.i64("SanMax")?;
+        if max_san < san {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(max, _)| max_san < *max) {
+            best = Some((max_san, group.to_string()));
+        }
+    }
+    best.map(|(_, group)| group)
+}
+
+/// 倾听呼唤使用可在所有灯火档掷出启示的专属骰组。
+pub(crate) fn challenge_group(current: &Value, group: &str) -> Option<String> {
+    if !rolls::enhanced_dice(current) {
+        return None;
+    }
+    let num = group
+        .strip_prefix("rogue_2_dicegroup_")?
+        .parse::<i64>()
+        .ok()?;
+    if (1..=4).contains(&num) {
+        Some(format!("rogue_2_dicegroup_{}", num + 18))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn group_for_choice(pkg: &Package, theme: &str, choice: &str) -> Option<String> {
+    let module = pkg.rogue_module(theme)?;
+    let choices = module.table("Dice")?.list("DiceChoices")?;
+    for row in choices.records() {
+        if row.str("Key") == Some(choice) {
+            return row.nonempty_str("Value").map(str::to_string);
+        }
+    }
+    None
+}
+
+pub(crate) fn free_reroll_available(pkg: &Package, unlocked: Option<&Value>, player: &Value) -> bool {
+    if native_growth::amount(pkg, "rogue_2", unlocked, Growth::SanReroll, None) == 0 {
+        return false;
+    }
+    !player.field_bool("diceRerollUsed")
+        .unwrap_or(false)
+}
+
+/// 排异候选干员：troop.chars 中 charBuff 为空的 instId（每人最多一种、永久）。
+fn mutation_candidates(current: &Value) -> Vec<String> {
+    let Some(chars) = current
+        .get("troop")
+        .and_then(|troop| troop.get("chars"))
+        .and_then(Value::as_object)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (inst_id, character) in chars {
+        let busy = character.field_array("charBuff").is_some_and(|buffs| !buffs.is_empty());
+        if !busy {
+            out.push(inst_id.clone());
+        }
+    }
+    out
+}
+
+fn virtue_pool(detail: &Record<'_>, theme: &str, current: &Value) -> Vec<String> {
+    let rows = some_or!(detail.list("SquadBuffData"), return Vec::new());
+    let prefix = format!("{theme}_virtue_");
+    let enhanced = rolls::enhanced_dice(current);
+    let owned = &current["buff"]["squadBuff"];
+    let mut out = Vec::new();
+    for row in rows.records() {
+        if let Some(key) = row.str("Key") {
+            if key.strip_prefix(&prefix).and_then(|n| n.parse::<u8>().ok())
+                .is_some_and(|n| if enhanced { (8..=14).contains(&n) } else { (1..=7).contains(&n) })
+                && !owned.array_items().any(|entry| entry.as_str() == Some(key))
+            {
+                out.push(key.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn run_mutation(
+    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
+    pool_config: Option<&RunPoolConfig>,
+) -> Option<String> {
+    if let Some(id) = rogue_2_progress::run_mutation(state) {
+        return Some(id);
+    }
+    let pool = difficulty_effects::mutations(pkg, current, detail);
+    pick_pool_n(
+        random::keyed(state, current, "dice", "run-mutation"),
+        &pool, 1, pool_config, PoolKind::DiceMutation,
+    ).pop()
+}
+
+pub(crate) fn grant_immediate_mutation(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    current: &mut Value,
+    source: &str,
+) -> RuleResult {
+    let chars = pick_n(crate::random::keyed(state, current, "mutation-target", source), &mutation_candidates(current), 1);
+    let config = active_pool_config(state, Topic::Rogue2.id())?;
+    if let Some(id) = run_mutation(state, pkg, detail, current, config.as_ref()) {
+        apply_dice_mutation(state, current, &json!({"id": id, "chars": chars}))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn grant_immediate_virtues(
+    state: &mut PlayerState, detail: &Record<'_>, current: &mut Value, source: &str, count: usize,
+) -> Vec<String> {
+    let theme = Topic::Rogue2.id();
+    let pool = virtue_pool(detail, theme, current);
+    let roll = crate::random::keyed(state, current, "virtue", source);
+    let squad = &mut current["buff"]["squadBuff"];
+    if !squad.is_array() {
+        *squad = json!([]);
+    }
+    if let Some(owned) = squad.as_array_mut() {
+        let gained = pick_n(roll, &pool, count);
+        owned.extend(gained.iter().map(|id| json!(id)));
+        return gained;
+    }
+    Vec::new()
+}
+fn dice_event_rule<'p>(dice: &Record<'p>, id: &str) -> Option<Record<'p>> {
+    dice.dict_record("DiceEvents", id).filter(|rule| rule.str("DiceEventId") == Some(id))
+}
+
+fn dice_point_rule<'p>(dice: &Record<'p>, group: &str, roll: i64) -> Option<Record<'p>> {
+    // Keep package order on equal bounds, including the high-point fallback.
+    let mut best: Option<(i64, Record<'p>)> = None;
+    let mut fallback: Option<(i64, Record<'p>)> = None;
+    for row in dice.list("DiceEvents")?.records() {
+        let rule = row.table("Value")?;
+        if rule.nonempty_str("DiceGroupId")? != group {
+            continue;
+        }
+        let max = rule.i64("DicePointMax")?;
+        if max >= roll && best.as_ref().is_none_or(|(previous, _)| max < *previous) {
+            best = Some((max, rule));
+        }
+        if fallback.as_ref().is_none_or(|(previous, _)| max > *previous) {
+            fallback = Some((max, rule));
+        }
+    }
+    best.or(fallback).map(|(_, rule)| rule)
+}
+
+pub(crate) fn projected_reroll_count(
+    pkg: &Package, theme: &str, result: &Value, offered: i64,
+) -> RuleResult<i64> {
+    if offered <= 0 || theme != Topic::Rogue2.id() {
+        return Ok(offered.max(0));
+    }
+    let dice = pkg.rogue_module(theme).and_then(|module| module.table("Dice"))
+        .or_internal("骰子模块缺失")?;
+    let rule = if let Some(id) = result.field_str("diceEventId").filter(|id| !id.is_empty()) {
+        dice_event_rule(&dice, id)
+    } else if let (Some(group), Some(roll)) = (result.field_str("diceRuleGroupId"), result.field_i64("diceRoll")) {
+        dice_point_rule(&dice, group, roll)
+    } else {
+        // 早期存档可能仅保留重投次数，无法还原对应档位。
+        return Ok(offered);
+    };
+    let rule = rule.or_internal("缺少对应点数的骰子事件")?;
+    Ok(if rule.require_bool("CanReroll")? { offered } else { 0 })
+}
+
+/// 19 份抓包均命中首个覆盖骰点的 DicePointMax 档位。同一事件的排异共用一个 ID。
+pub(crate) fn roll_dice_result(
+    pkg: &Package,
+    theme: &str,
+    state: &mut PlayerState,
+    current: &Value,
+    detail: &Record<'_>,
+    group: &str,
+    seed_key: &str,
+    pool_config: Option<&RunPoolConfig>,
+) -> RuleResult<(i64, Map<String, Value>)> {
+    let face = dice_face_count(pkg, theme, current["module"]["dice"]["id"].str_or_empty())?;
+    let mut rng = SeededRng::new(crate::random::keyed(state, current, "dice", seed_key));
+    let roll = 1 + rng_below(&mut rng, face as usize) as i64;
+    let rule = pkg.rogue_module(theme).and_then(|module| module.table("Dice"))
+        .and_then(|dice| dice_point_rule(&dice, group, roll))
+        .or_internal("缺少对应点数的骰子事件")?;
+    let class = rule.require_enum("DiceResultClass", "enum__Torappu_DiceResultClass")?;
+    let show = rule.require_enum("ShowType", "enum__Torappu_DiceResultShowType")?;
+    let id = rule.nonempty_str("DiceEventId").or_internal("骰子事件编号缺失")?;
+    let mut result = Map::new();
+    result.insert("diceRoll".into(), json!(roll));
+    result.insert("diceEventId".into(), json!(id));
+    result.insert("diceRuleGroupId".into(), json!(group));
+    if show == "MUTATION" {
+        let count = if class == "VERYBAD" { 2 } else { 1 };
+        let candidates = mutation_candidates(current);
+        let chars = pick_n(
+            crate::random::keyed(state, current, "dice-mutation", seed_key),
+            &candidates,
+            count,
+        );
+        let mutation = run_mutation(state, pkg, detail, current, pool_config);
+        if let (Some(mutation_id), false) = (mutation, chars.is_empty()) {
+            result.insert(
+                "mutation".into(),
+                json!({ "id": mutation_id, "chars": chars }),
+            );
+        }
+    } else if show == "VIRTUE" {
+        let pool = virtue_pool(detail, theme, current);
+        let virtue = pick_pool_n(
+            crate::random::keyed(state, current, "dice-virtue", seed_key),
+            &pool,
+            1,
+            pool_config,
+            PoolKind::DiceVirtue,
+        );
+        if let Some(virtue_id) = virtue.first() {
+            result.insert("virtue".into(), json!([virtue_id]));
+        }
+    }
+    Ok((roll, result))
+}
+
+/// REROLL 的新 result：同规则组重投；旧 result 的 reward 原样保留（WISH 透传奖励）。
+fn dice_reroll_result(
+    pkg: &Package,
+    theme: &str,
+    state: &mut PlayerState,
+    event_index: &str,
+    history_len: i64,
+    current: &Value,
+    detail: &Record<'_>,
+    old_result: &Value,
+    pool_config: Option<&RunPoolConfig>,
+) -> RuleResult<Value> {
+    let group = old_result.field_str("diceRuleGroupId").filter(|id| !id.is_empty())
+        .or_else(|| {
+            let id = old_result.field_str("diceEventId")?;
+            let dice = pkg.rogue_module(theme)?.table("Dice")?;
+            dice_event_rule(&dice, id)?.nonempty_str("DiceGroupId")
+        }).or_internal("无法确定重投的骰子规则组")?;
+    let seed_key = format!("dice-reroll|{event_index}|{history_len}|{group}");
+    let (_, mut result) = roll_dice_result(
+        pkg,
+        theme,
+        state,
+        current,
+        detail,
+        group,
+        &seed_key,
+        pool_config,
+    )?;
+    if let Some(reward) = old_result.get("reward") {
+        result.insert("reward".into(), reward.clone());
+    }
+    Ok(Value::Object(result))
+}

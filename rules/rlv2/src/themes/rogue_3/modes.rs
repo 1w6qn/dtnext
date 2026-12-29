@@ -1,0 +1,478 @@
+use crate::runtime::pending::PendingQueue;
+use dtnext_rules_core::prelude::*;
+use dtnext_data::record::key_values;
+use crate::*;
+use crate::ext::{ext_get_i64, ext_remove, ext_set, ext_set_i64};
+
+const THEME: &str = "rogue_3";
+const INTERVIEW: &str = "MONTH_TEAM";
+const INVESTIGATION: &str = "CHALLENGE";
+const INTERVIEW_CHAR: &[&str] = &["rlv2", "run", "samiInterviewCharacter"];
+
+pub(crate) fn investigation(current: &Value) -> Option<u8> {
+    common::challenge_number(&current["game"], THEME)
+}
+
+pub(crate) fn grant_gold(state: &mut PlayerState, player: &mut Value, count: i64) {
+    add_property_i64(player, "gold", count);
+    if count > 0 && player["state"] != "INIT" {
+        run_counter_add(state, &["samiGold"], count);
+    }
+}
+
+fn has_ending(state: &mut PlayerState, outer: &Value) -> bool {
+    ExplorationCounts::load(state, THEME).endings("NORMAL").next().is_some()
+        || outer["record"]["bandGrade"]
+            .as_object()
+            .is_some_and(|rows| !rows.is_empty())
+}
+
+pub(crate) fn sync_outer(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    outer: &mut Value,
+    played: bool,
+    now: i64,
+) {
+    let investigation_open = has_ending(state, outer) && crate::rogue_3_story::expansion_open(detail, 1, now);
+    if outer["collect"]["mode"]["NORMAL"].is_null() {
+        outer["collect"]["mode"]["NORMAL"] = json!({"state":1,"progress":null});
+    }
+    common::sync_random_group(outer, played);
+    for (mode, allowed) in [(INTERVIEW, played), (INVESTIGATION, investigation_open)] {
+        let slot = &mut outer["collect"]["mode"][mode];
+        if slot.is_null() || allowed && slot["state"].i64_or_zero() == 0 {
+            *slot = json!({"state":i64::from(allowed),"progress":[0,1]});
+        }
+    }
+    if played {
+        let valid: Vec<_> = key_values(detail.list("MonthSquad"))
+            .map(|(id, _)| id)
+            .filter(|id| monthly::monthly_character(pkg, detail, THEME, id, now).is_some())
+            .collect();
+        outer["monthTeam"]["valid"] = json!(valid);
+    }
+    if !investigation_open
+        && outer["collect"]["mode"][INVESTIGATION]["state"].i64_or_zero()
+            == 0
+    {
+        return;
+    }
+    for (id, row) in key_values(detail.list("Challenges")) {
+        let open = common::challenge_requirement_met(detail, &row, outer);
+        common::sync_challenge_grade(outer, id, open);
+    }
+}
+
+pub(crate) fn check_entry(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    mode: &str,
+    id: &str,
+    now: i64,
+) -> RuleResult {
+    RuleError::reject_if(mode == INTERVIEW && monthly::monthly_character(pkg, detail, THEME, id, now).is_none(), "该探索者档案尚未开放")?;
+    if mode == INVESTIGATION {
+        let mut outer = state
+            .get(&["rlv2", "outer", THEME])
+            .unwrap_or_else(|| json!({}));
+        sync_outer(state, pkg, detail, &mut outer, true, now);
+        RuleError::reject_if(outer["challenge"]["grade"][id].i64_or_zero() == 0, "该深入调查条目尚未开放")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn prepare_run(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    init: &Record<'_>,
+    current: &mut Value,
+    now: i64,
+) -> RuleResult {
+    let mode = current["game"]["mode"].str_or_empty()
+        .to_owned();
+    if mode == "NORMAL" {
+        return Ok(());
+    }
+    let id = current["game"]["predefined"].str_or_empty()
+        .to_owned();
+    let mut events = Vec::new();
+    // 萨米的开局收藏品按 ArchiveComp.Relic 的目录编号匹配。
+    let interview = opening::month_entry(&id, &["166", "185", "103", "211", "229", "138", "230", "144"]);
+    let numbers: &[&str] = match (mode.as_str(), id.as_str()) {
+        (INTERVIEW, _) => interview.as_slice(),
+        (INVESTIGATION, "rogue_3_challenge_07") => &["071", "074", "077"],
+        _ => &[],
+    };
+    let relics = if mode == INVESTIGATION && numbers.is_empty() {
+        crate::opening::challenge_holdings(pkg, detail, THEME, &id)?.items
+    } else if !numbers.is_empty() {
+        let archive = detail
+            .table("ArchiveComp").and_then(|row| row.table("Relic")).or_internal("缺少萨米开局收藏品目录")?;
+        numbers.iter()
+            .map(|number| {
+                key_values(archive.list("Relic"))
+                    .find(|(_, row)| row.str("OrderId") == Some(number))
+                    .map(|(id, _)| id.to_owned())
+                    .ok_or_else(|| RuleError::internal(format!("收藏品目录缺少编号 {number}")))
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        Vec::new()
+    };
+    if !relics.is_empty() {
+        events.push(pending_event(
+            "GAME_INIT_MODE_RELIC",
+            0,
+            json!({"initModeRelic":{"items":relics}}),
+        ));
+    }
+    if mode == INTERVIEW {
+        let member = monthly::monthly_member(pkg, detail, THEME, &id, now).or_internal("缺少探索者档案访谈对象")?;
+        let character = monthly::build_character(pkg, THEME, member)?;
+        events.push(pending_event("GAME_INIT_TEAM",0,json!({"initTeam":{
+            "team":id,"chars":[{"charId":member.id,"tmplId":character["currentTmpl"],"uniEquipIdOfChar":character["currentEquip"],"type":"MONTHLY"}]
+        }})));
+        ext_set(state, INTERVIEW_CHAR, character)?;
+    }
+    let mut pending = PendingQueue::take(&mut current["player"]);
+    let bands = vec_strings(init, "InitialBandRelic");
+    for event in pending.as_mut_slice() {
+        match event["type"].as_str() {
+            Some("GAME_INIT_GIFT" | "GAME_INIT_SUPPORT") => continue,
+            Some("GAME_INIT_RELIC") => {
+                event["content"]["initRelic"]["items"] = band_options(bands.iter().cloned());
+            }
+            _ => {}
+        }
+        events.push(event.take());
+    }
+    crate::opening::number_steps(&mut events, false);
+    PendingQueue::new(events).install(&mut current["player"]);
+    current["game"]["outer"] = json!({"support":false});
+    if mode == INVESTIGATION {
+        let max = level_table(detail, current)?.iter().map(|entry| entry.level)
+            .filter(|&level| level > 0).max().or_internal("缺少调查等级上限")?;
+        current["player"]["property"]["maxLevel"] = json!(max);
+        add_inventory_relic(state, current, "rogue_3_feature_explore", now)?;
+        current["player"]["innerMission"] = json!(challenge_tasks(state, pkg, current, detail));
+    }
+    Ok(())
+}
+
+pub(crate) fn finish_opening(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    mut current: Value,
+    event: Value,
+) -> RuleResult<Vec<Value>> {
+    let pushes = if event["type"] == "GAME_INIT_TEAM" {
+        let character = crate::ext::ext_get(state, INTERVIEW_CHAR)
+            .or_internal("缺少待加入的访谈对象")?;
+        current["troop"]["chars"]["1"] = character;
+        ext_remove(state, INTERVIEW_CHAR)?;
+        Vec::new()
+    } else {
+        let mut player = current["player"].take();
+        let pushes = crate::opening::grant_mode_relics(
+            state, pkg, now, THEME, &mut current, &mut player, &event,
+        )?;
+        current["player"] = player;
+        pushes
+    };
+    state.set_value(&["rlv2", "current"], current)?;
+    Ok(pushes)
+}
+
+pub(crate) fn boss_stage(current: &Value, entropy: u64) -> Option<&'static str> {
+    Some(match investigation(current)? {
+        2 | 3 | 9 => "ro3_b_4",
+        4 | 10 => "ro3_b_5",
+        6 | 8 => "ro3_b_6",
+        _ => ["ro3_b_4", "ro3_b_5", "ro3_b_6"][rng_below(&mut SeededRng::new(entropy), 3)],
+    })
+}
+
+fn percentage(text: &str) -> Option<(i64, &str)> {
+    let (digits, rest) = text.split_once('%')?;
+    let value = digits.parse::<i64>().ok().filter(|&n| n >= 0)?;
+    Some((value, rest))
+}
+
+pub(crate) fn battle_exp(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &Value,
+    kind: i64,
+    outcome: &BattleOutcome,
+    won: bool,
+    stage: &str,
+) -> Option<i64> {
+    let challenge = investigation(current)?;
+    let detail = pkg.rogue_detail(THEME)?;
+    let config = detail.table("GameConst")?.str("ExploreExpOnKill")?;
+    let scores = config.split(',').map(str::parse::<i64>).collect::<Result<Vec<_>, _>>().ok()?;
+    let mut exp = 0_i64;
+    let mut known = 0_i64;
+    for (enemy, count) in &outcome.enemy_kills {
+        let row = pkg.enemy_data(enemy)?;
+        let rank = usize::try_from(row.enum_value("EnemyLevel")?).ok()?;
+        known = known.saturating_add(*count);
+        exp = exp.saturating_add(count.saturating_mul(*scores.get(rank)?));
+    }
+    exp = exp.saturating_add(
+        outcome
+            .kill_cnt
+            .saturating_sub(known)
+            .max(0)
+            .saturating_mul(*scores.first()?),
+    );
+    let node = if challenge == 6 && kind == 1 && stage.starts_with("ro3_b_") {
+        // The escort preset places a leader encounter on an ordinary tile.
+        Some("BATTLE_BOSS")
+    } else {
+        pkg.enum_name("enum__Torappu_RoguelikeEventType", kind)
+    };
+    let node_factor = if won {
+        relic_buffs(pkg, THEME, "rogue_3_feature_explore").into_iter().flatten()
+            .filter(|buff| buff.key == "node_extra_exp" && buff.label_value("node") == node)
+            .filter_map(|buff| buff.num("ratio"))
+            .filter(|ratio| ratio.is_finite() && *ratio >= -1.0)
+            .fold(100i64, |factor, ratio| factor.saturating_add((ratio * 100.0).round() as i64))
+    } else { 100 };
+    let conditions = current["game"]["predefined"].as_str()
+        .and_then(|id| detail.dict_record("Challenges", id))
+        .and_then(|row| row.list("ChallengeConditionDes"));
+    let base = dtnext_data::record::strings(conditions).find_map(|text| {
+        let (n, tail) = percentage(text.strip_prefix("调查熟练度获取效率+")?)?;
+        tail.starts_with("，将遭遇").then_some(n)
+    }).unwrap_or(0);
+    let per_use = dtnext_data::record::strings(conditions).find_map(|text| {
+        let (n, tail) = percentage(text.strip_prefix("使用密文板时调查熟练度获取效率永久提升")?)?;
+        tail.is_empty().then_some(n)
+    });
+    let added = per_use.map_or(0, |n| {
+        ext_get_i64(state, &["rlv2", "run", "totemsUsed"]).unwrap_or(0).max(0).saturating_mul(n)
+    });
+    let mode_factor = 100i64.saturating_add(base).saturating_add(added);
+    Some(exp.saturating_mul(node_factor).saturating_mul(mode_factor) / 10_000)
+}
+
+pub(crate) fn retreat_cost(pkg: &Package, current: &Value, node_type: i64) -> Option<i64> {
+    investigation(current)?;
+    let rule = relic_buffs(pkg, THEME, "rogue_3_feature_explore")?
+        .into_iter()
+        .find(|buff| buff.key == "resume_on_battle_fail")?;
+    let node = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type)?;
+    if rule.text("node")?.split(',').any(|ty| node == ty.trim()) {
+        return None;
+    }
+    Some((rule.num("cost_max_hp")? as i64).max(0))
+}
+
+pub(crate) fn retreat(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &Value,
+    player: &mut Value,
+    node_type: i64,
+    battle_index: Option<&str>,
+    zone: i64,
+    node_index: &str,
+) -> RuleResult<bool> {
+    let cost = some_or!(retreat_cost(pkg, current, node_type), return Ok(false));
+    let hp = player["property"]["hp"]["max"]
+        .as_i64()
+        .unwrap_or(1)
+        .saturating_sub(cost)
+        .max(1);
+    player["property"]["hp"] = json!({"max":hp,"current":hp});
+    let mut pending = PendingQueue::take(player);
+    if let Some(index) = battle_index {
+        pending.consume_kind(index, "BATTLE").or_internal("缺少本次撤退的战斗事件")?;
+    }
+    pending.resume(player);
+    let cursor = player["cursor"].clone();
+    if let Some(trace) = player["trace"].as_array_mut() {
+        if node_type & 3 != 0 && trace.last() == Some(&cursor) {
+            state.remove_value_with_delta(&[
+                "rlv2", "current", "map", "zones", &zone.to_string(), "nodes", node_index, "fts",
+            ])?;
+            trace.pop();
+            player["cursor"]["position"] = trace
+                .last()
+                .filter(|previous| previous["zone"] == cursor["zone"])
+                .map(|previous| previous["position"].clone())
+                .unwrap_or(Value::Null);
+        }
+    }
+    state.save_part("player", &*player)?;
+    ext_remove(state, &["rlv2", "battle"])?;
+    Ok(true)
+}
+
+fn investigation_levels<'a>(detail: &Record<'a>, current: &Value) -> Option<dtnext_data::List<'a>> {
+    let investigation = investigation(current)?;
+    detail.table("DetailConst")?.dict_record("PredefinedLevelTable",
+        &format!("CHALLENGE_0_rogue_3_challenge_{investigation:02}"),
+    )?.list("Levels")
+}
+
+/// Deployment slots are applied from the current level on battle entry,
+/// never added to persistent squad capacity or accumulated again on a retry.
+pub(crate) fn investigation_deploy_bonus(detail: &Record<'_>, current: &Value) -> i64 {
+    let current_level = current["player"]["property"]["level"].i64_or_zero();
+    investigation_levels(detail, current).into_iter().flat_map(|levels| levels.records())
+        .filter(|row| row.i64("Key").is_some_and(|level| level > 0 && level <= current_level))
+        .filter_map(|row| row.table("Value")?.i64("BattleCharLimitUp"))
+        .fold(0, i64::saturating_add)
+}
+
+pub(crate) fn level_table(
+    detail: &Record<'_>,
+    current: &Value,
+) -> RuleResult<Vec<crate::battle::LevelRow>> {
+    let levels = investigation_levels(detail, current).or_internal("缺少调查等级表")?;
+    crate::battle::level_rows(levels)
+}
+
+pub(crate) fn boss_tools(
+    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
+    battle_id: &str, rewards: &mut Vec<Value>,
+) {
+    if !relic_buffs(pkg, THEME, "rogue_3_feature_explore").into_iter().flatten().any(|buff| {
+        buff.key == "boss_extra_3_in_1" && buff.text("pool_id").as_deref() == Some("pool_explore_tools")
+    }) {
+        return;
+    }
+    let tools = current["inventory"]["exploreTool"].as_object();
+    let pool: Vec<_> = key_values(detail.list("ExploreTools"))
+        .filter(|(id, _)| !tools.is_some_and(|slots| slots.values().any(|tool| tool["id"] == *id)))
+        .map(|(id, _)| id.to_owned()).collect();
+    let items: Vec<_> = pick_n(random::keyed(state, current, "battle", &format!("boss-tools|{battle_id}")), &pool, 3)
+        .into_iter().enumerate().map(|(sub, id)| json!({"id":id,"count":1,"sub":sub})).collect();
+    if !items.is_empty() {
+        rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
+    }
+}
+
+pub(crate) fn gain_tool(
+    state: &mut PlayerState, current: &mut Value, id: &str, count: i64, now: i64,
+) -> RuleResult {
+    add_explore_tool(state, current, id, count, now)?;
+    count_exploration_item(state, count);
+    state.set_value(&["rlv2", "outer", THEME, "challenge", "collect", "exploreTool", id],
+        json!({"state":2,"progress":null}))?;
+    Ok(())
+}
+
+pub(crate) fn level_rewards(
+    state: &mut PlayerState,
+    detail: &Record<'_>,
+    current: &Value,
+    battle_id: &str,
+    levels: i64,
+    rewards: &mut Vec<Value>,
+) {
+    if investigation(current).is_none() || levels <= 0 {
+        return;
+    }
+    let mut pool = crate::archive::relics::pool(state, detail, current, THEME);
+    let mut rng = SeededRng::new(random::keyed(
+        state, current, "battle", &format!("investigation-prize|{battle_id}"),
+    ));
+    for _ in 0..levels.min(pool.len() as i64) {
+        let index = rng_below(&mut rng, pool.len());
+        let id = pool.remove(index);
+        rewards.push(json!({"index":rewards.len(),"done":0,"exDrop":3,
+            "items":[{"id":id,"count":1,"sub":0}]}));
+    }
+}
+
+pub(crate) fn record_battle(
+    state: &mut PlayerState, outcome: &BattleOutcome, won: bool, perfect: bool,
+) {
+    if !outcome.interrupt && state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some(INVESTIGATION) {
+        run_counter_add(state, &["samiKills"], outcome.kill_cnt.max(0));
+        run_counter_add(state, &["samiPerfect"], i64::from(won && perfect));
+    }
+}
+
+pub(crate) fn refresh_investigation_tasks(
+    state: &mut PlayerState,
+    pkg: &Package,
+) -> RuleResult {
+    if state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() != Some(INVESTIGATION)
+        || current_theme(state).as_deref() != Some(THEME)
+    {
+        return Ok(());
+    }
+    let Some(current) = state.get(&["rlv2", "current"]) else { return Ok(()) };
+    let Some(detail) = pkg.rogue_detail(THEME) else { return Ok(()) };
+    record_vision(state, &current)?;
+    let tasks = challenge_tasks(state, pkg, &current, &detail);
+    common::save_missions(state, Value::Array(tasks))
+}
+
+pub(crate) fn challenge_tasks(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &Value,
+    detail: &Record<'_>,
+) -> Vec<Value> {
+    let id = some_or!(current["game"]["predefined"].as_str(), return Vec::new());
+    let row = some_or!(detail.dict_record("Challenges", id), return Vec::new());
+    let mut list: Vec<_> = key_values(row.list("ChallengeTasks")).collect();
+    list.sort_by_key(|(id, _)| *id);
+    list.into_iter()
+        .filter_map(|(id, task)| {
+            let common::ChallengeTask { kind, target, param: arg } = common::ChallengeTask::read(&task)?;
+            let value = match kind {
+                "LEVEL_REACH" => current["player"]["property"]["level"].i64_or_zero(),
+                "CERTAIN_ZONE_ENTER" => {
+                    i64::from(current["map"]["zones"].as_object().is_some_and(|zones| {
+                        zones.values().any(|zone| zone["id"].as_str() == Some(arg))
+                    }))
+                }
+                "CHAR_RECRUIT_RARITY" => current["troop"]["chars"].object_values()
+                    .filter(|ch| {
+                        ch["charId"]
+                            .as_str()
+                            .and_then(|id| pkg.character(id))
+                            .and_then(|row| row.i64("Rarity"))
+                            .is_some_and(|rarity| arg.split(',').any(|id| id.parse() == Ok(rarity)))
+                    })
+                    .count() as i64,
+                "NODE_ENTER" => common::run_counts(state, "visitedNodeTypes", arg.split(','))
+                    .fold(0, i64::saturating_add),
+                "VISION_REACH" => i64::from(
+                    exploration::vision_value(&current["module"])
+                        .max(common::run_count(state, "samiMaxVision"))
+                        >= arg.parse().unwrap_or(i64::MAX),
+                ),
+                "ITEM_GET" if arg == "GOLD" => common::run_count(state, "samiGold"),
+                "ITEM_GET" if arg == "RELIC" => common::run_count(state, "gainedRelics"),
+                "BATTLE_STATE" => common::run_count(state, "samiPerfect"),
+                "ENEMY_KILL" => common::run_count(state, "samiKills"),
+                "TOTEM_USE" => common::run_count(state, "totemsUsed"),
+                _ => 0,
+            };
+            Some(json!({"taskId":id,"tmpl":kind,"progress":[value.clamp(0,target.max(0)),target]}))
+        })
+        .collect()
+}
+
+pub(crate) fn record_vision(state: &mut PlayerState, current: &Value) -> RuleResult {
+    if investigation(current) == Some(4) {
+        let path = ["rlv2", "run", "samiMaxVision"];
+        let vision = exploration::vision_value(&current["module"]);
+        if vision > ext_get_i64(state, &path).unwrap_or(0) {
+            ext_set_i64(state, &path, vision)?;
+        }
+    }
+    Ok(())
+}

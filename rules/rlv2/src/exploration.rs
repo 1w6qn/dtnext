@@ -1,5 +1,8 @@
-use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
-pub(in crate::rlv2) mod policy;
+pub(crate) mod expedition;
+pub mod map;
+pub(crate) mod portal;
+use crate::development::effects::{self as native_growth, Effect as Growth};
+pub(crate) mod policy;
 use policy::{landing, zone_flow};
 
 pub(super) use zone_flow::{FloorEntry, ZoneFlow, advance_zone_flow};
@@ -137,7 +140,7 @@ pub fn move_to(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, to: 
     Ok(())
 }
 
-pub(super) fn shop_closed(cols: &crate::rlv2::map::ColumnMaps, state: &mut PlayerState, theme: &str, node_type: i64) -> bool {
+pub(super) fn shop_closed(cols: &crate::map::ColumnMaps, state: &mut PlayerState, theme: &str, node_type: i64) -> bool {
     matches!(node_type, EV_BATTLE_SHOP | EV_SHOP)
         && map::shop_stages(cols, theme).is_some_and(|stages| stages.into_iter().any(|stage| {
             crate::ext::ext_get_i64(state, &["rlv2", "run", "wonStages", stage]).unwrap_or(0) > 0
@@ -248,7 +251,7 @@ fn open_landing(
 fn open_node_shop(
     visit: &mut policy::NodeVisit<'_, '_, '_>, rules: &policy::NodeRules, theme: &str, reward_keys: &[String],
 ) -> RuleResult<Value> {
-    let closed = shop_closed(&crate::rlv2::catalog::loaded(visit.pkg)?.columns, visit.state, theme, visit.landing.kind);
+    let closed = shop_closed(&crate::catalog::loaded(visit.pkg)?.columns, visit.state, theme, visit.landing.kind);
     let zone = visit.landing.zone;
     let shop = if let Some(shop) = (rules.shop)(visit, closed)? {
         shop

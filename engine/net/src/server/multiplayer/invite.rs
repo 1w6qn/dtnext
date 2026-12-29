@@ -6,9 +6,9 @@ use dtnext_shard::player_ops::team_quest::TeamQuestCommand;
 use serde_json::json;
 
 use super::{autochess, multiplay::v3, team_quest};
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::{PostContext, bad_request, json_ok};
-use crate::{ServerState, arkhub, state::valid_dev_uid};
+use crate::{ServerState, gateway::arkhub, state::valid_dev_uid};
 
 enum Mode<'a> {
     AutoChess(&'a str),

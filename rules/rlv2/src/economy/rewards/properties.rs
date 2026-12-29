@@ -1,9 +1,9 @@
 use dtnext_rules_core::prelude::*;
 
 use super::{record_capacity, Grant, RunRewards};
-use crate::rlv2::{
+use crate::{
     add_hp, add_property_i64, battle, clamp_hp_current, collection, common, inventory, rogue_2_modes,
-    rogue_5_combat, rogue_6_relics,
+    rogue_5_battle, rogue_6_relics,
 };
 
 impl Grant<'_, '_> {
@@ -12,7 +12,7 @@ impl Grant<'_, '_> {
         if count < 0 {
             let paid = inventory::spend_hp_keep_one(self.state, theme, self.player, count.saturating_neg());
             if theme == "rogue_5" {
-                rogue_5_combat::record_hp_cost(pkg, self.current, paid);
+                rogue_5_battle::record_hp_cost(pkg, self.current, paid);
             }
             return;
         }
@@ -100,7 +100,7 @@ impl Grant<'_, '_> {
         property["exp"] = json!(exp);
         self.player["property"] = property;
         if theme == "rogue_5" {
-            rogue_5_combat::level_rewards(self.state, pkg, self.current, self.player, before, now)?;
+            rogue_5_battle::level_rewards(self.state, pkg, self.current, self.player, before, now)?;
         }
         if theme == "rogue_6" {
             rogue_6_relics::triggers::level_rewards(pkg, self.current, self.player, before);

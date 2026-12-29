@@ -6,11 +6,13 @@ use dtnext_rules_core::character::{AMIYA, GAME_DATA_TABLE};
 use dtnext_data::List;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod mercenary;
+pub(crate) mod starting;
 mod ticket;
 use ticket::{activation, stash};
 use candidate::assist;
 mod candidate;
-pub(in crate::rlv2) mod effects;
+pub(crate) mod effects;
 mod initial;
 
 use initial::rogue_6_initial_ticket_ready;
@@ -44,9 +46,9 @@ pub use activation::repair_pending_reward_tickets;
 
 
 #[derive(Clone,Copy,PartialEq,Eq)]
-pub(in crate::rlv2) enum TicketEffect { Cure, Candle }
+pub(crate) enum TicketEffect { Cure, Candle }
 
-pub(in crate::rlv2) fn custom_ticket_effect(detail: &Record<'_>, id: &str) -> Option<TicketEffect> {
+pub(crate) fn custom_ticket_effect(detail: &Record<'_>, id: &str) -> Option<TicketEffect> {
     let ticket = detail.dict_record("CustomTickets", id)?;
     if ticket.nonempty_str("Id") != Some(id)
         || roguelike_item_type(detail, id) != Some("CUSTOM_TICKET")
@@ -73,7 +75,7 @@ type TrackRoster=fn(&mut PlayerState,&Package,&Value,&mut Value,bool)->RuleResul
 type TrackOpening=fn(&mut PlayerState,&Package,&mut Value,&Value);
 
 #[derive(Clone,Copy)]
-pub(in crate::rlv2) struct RecruitRules {
+pub(crate) struct RecruitRules {
     pub wait_for_initial_group:bool,
     allow_stash_assist:bool,
     monthly_troop:bool,
@@ -103,7 +105,7 @@ fn prepare_cure(_state:&mut PlayerState,current:&Value,candidate:&mut Value)->Ru
         return Ok(None);
     };
     let mut after=operator.clone();
-    if !super::rogue_2_combat::purify(&mut after) {return Ok(None);}
+    if !super::rogue_2_battle::purify(&mut after) {return Ok(None);}
     after["isCure"]=json!(true);
     after["isUpgrade"]=json!(false);
     after["population"]=json!(0);
@@ -151,33 +153,33 @@ const PLAIN_RECRUIT:RecruitRules=RecruitRules{
     challenge_upgrade_cost:None,refresh_progress:None,special:None,prepare_direct:None,
     bind:None,recruited:None,roster:None,opening:None,troop_refresh:None,
 };
-pub(in crate::rlv2) const RECRUIT_1:RecruitRules=RecruitRules{
+pub(crate) const RECRUIT_1:RecruitRules=RecruitRules{
     wait_for_initial_group:true,opening:Some(super::rogue_1_opening::recruit),..PLAIN_RECRUIT
 };
-pub(in crate::rlv2) const RECRUIT_2:RecruitRules=RecruitRules{
+pub(crate) const RECRUIT_2:RecruitRules=RecruitRules{
     special:Some(SpecialTicket {
-        effect:TicketEffect::Cure,candidates:super::rogue_2_combat::purify_candidates,
+        effect:TicketEffect::Cure,candidates:super::rogue_2_battle::purify_candidates,
         prepare:prepare_cure,add_pending:true,
     }),
     monthly_troop:true,recruited:Some(super::rogue_2_modes::recruit),
     roster:Some(record_commission_roster),..PLAIN_RECRUIT
 };
-pub(in crate::rlv2) const RECRUIT_3:RecruitRules=RecruitRules {
+pub(crate) const RECRUIT_3:RecruitRules=RecruitRules {
     artifice_rarities:Some(super::rogue_3_totem::temporary_recruit_rarities),
     refresh_progress:Some(super::rogue_3_modes::refresh_investigation_tasks),..PLAIN_RECRUIT
 };
-pub(in crate::rlv2) const RECRUIT_4:RecruitRules=RecruitRules{
+pub(crate) const RECRUIT_4:RecruitRules=RecruitRules{
     troop_refresh:Some(super::rogue_4_mechanics::refresh_troop),
     operator_discount:Some(super::rogue_4_mechanics::tinman_recruit_hope_delta),
     challenge_upgrade_cost:Some(super::rogue_4_challenge::upgrade_hope),..PLAIN_RECRUIT
 };
-pub(in crate::rlv2) const RECRUIT_5:RecruitRules=RecruitRules{
+pub(crate) const RECRUIT_5:RecruitRules=RecruitRules{
     allow_stash_assist:false,special:Some(SpecialTicket{
         effect:TicketEffect::Candle,
         candidates:super::rogue_5_mechanics::candle_candidates,prepare:prepare_candle,add_pending:false,
     }),..PLAIN_RECRUIT
 };
-pub(in crate::rlv2) const RECRUIT_6:RecruitRules=RecruitRules{
+pub(crate) const RECRUIT_6:RecruitRules=RecruitRules{
     wait_for_initial_group:true,prepare_direct:Some(prepare_band_recruit),
     bind:Some(super::rogue_6_relics::bind_recruit),..PLAIN_RECRUIT
 };

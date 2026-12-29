@@ -1,37 +1,18 @@
+pub(crate) mod inventory;
+pub(crate) mod policy;
 mod rewards;
-pub(in crate::rlv2) use rewards::{draw_small_gift, newest_relic_slot};
+pub(crate) mod shop;
+pub(crate) mod trader;
+
+pub(crate) use rewards::{draw_small_gift, newest_relic_slot};
 
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
-pub(in crate::rlv2) mod policy {
-    //! Static composition only; amounts remain in native data or the existing local policy.
-    use dtnext_rules_core::prelude::*;
-    use crate::rlv2::{runtime::profile::Topic, shop, trader, recruit};
-
-    pub(in crate::rlv2) struct EconomyRules {
-        pub shop: shop::MerchantRules,
-        pub bank: trader::BankRules,
-        pub recruit: recruit::RecruitRules,
-        pub wallet: super::WalletRules,
-    }
-    pub(in crate::rlv2) fn of(theme:&str)->Option<&'static EconomyRules> {
-        Topic::parse(theme).map(|topic|topic.profile().economy)
-    }
-    pub(in crate::rlv2) fn require(theme:&str)->RuleResult<&'static EconomyRules> {
-        of(theme).or_bad_request("当前主题没有集成战略经济规则")
-    }
-    pub(in crate::rlv2) static ROGUE_1:EconomyRules=EconomyRules{shop:shop::SHOP_1,bank:trader::BANK_1,recruit:recruit::RECRUIT_1,wallet:super::WALLET_1};
-    pub(in crate::rlv2) static ROGUE_2:EconomyRules=EconomyRules{shop:shop::SHOP_2,bank:trader::BANK_2,recruit:recruit::RECRUIT_2,wallet:super::WALLET_2};
-    pub(in crate::rlv2) static ROGUE_3:EconomyRules=EconomyRules{shop:shop::SHOP_3,bank:trader::BANK_3,recruit:recruit::RECRUIT_3,wallet:super::WALLET_3};
-    pub(in crate::rlv2) static ROGUE_4:EconomyRules=EconomyRules{shop:shop::SHOP_4,bank:trader::BANK_4,recruit:recruit::RECRUIT_4,wallet:super::WALLET_4};
-    pub(in crate::rlv2) static ROGUE_5:EconomyRules=EconomyRules{shop:shop::SHOP_5,bank:trader::BANK_5,recruit:recruit::RECRUIT_5,wallet:super::WALLET_5};
-    pub(in crate::rlv2) static ROGUE_6:EconomyRules=EconomyRules{shop:shop::SHOP_6,bank:trader::BANK_6,recruit:recruit::RECRUIT_6,wallet:super::WALLET_6};
-}
 
 use super::*;
 
 #[derive(Clone, Copy)]
-pub(in crate::rlv2) enum NativeResource {
+pub(crate) enum NativeResource {
     Gold,
     Hp,
     Shield,
@@ -41,7 +22,7 @@ pub(in crate::rlv2) enum NativeResource {
 }
 
 impl NativeResource {
-    pub(in crate::rlv2) fn id<'a>(self, detail: &Record<'a>) -> Option<&'a str> {
+    pub(crate) fn id<'a>(self, detail: &Record<'a>) -> Option<&'a str> {
         detail.table("GameConst")?.nonempty_str(match self {
             Self::Gold => "GoldItemId",
             Self::Hp => "HpItemId",
@@ -52,7 +33,7 @@ impl NativeResource {
         })
     }
 
-    pub(in crate::rlv2) fn require<'a>(self, detail: &Record<'a>) -> RuleResult<&'a str> {
+    pub(crate) fn require<'a>(self, detail: &Record<'a>) -> RuleResult<&'a str> {
         self.id(detail).or_bad_request("原包缺少当前主题资源编号；未执行交易")
     }
 }
@@ -234,7 +215,7 @@ impl TradePlan {
             let paid = self.quote.costs.iter()
                 .filter_map(|(kind, count)| matches!(kind, SpendKind::Hp { .. }).then_some(*count))
                 .fold(0i64, i64::saturating_add);
-            super::rogue_5_combat::record_hp_cost(rewards.pkg, current, paid);
+            super::rogue_5_battle::record_hp_cost(rewards.pkg, current, paid);
         }
         let mut pushes=after_payment(state,player,current)?;
         for item in &self.grants {
@@ -322,7 +303,7 @@ enum CreditCounter { Omit, WhileExploring, AfterOpeningZone, Collection, All }
 enum DebitCounter { Omit, WhileExploring, All }
 
 #[derive(Clone,Copy)]
-pub(in crate::rlv2) struct WalletRules {
+pub(crate) struct WalletRules {
     credit:fn(&mut PlayerState,&mut Value,i64),
     count_credit:CreditCounter,
     count_debit:DebitCounter,
@@ -342,11 +323,11 @@ fn count_band_shop_gold(state: &mut PlayerState, player: &mut Value, count: i64)
     count_shop_gold(state, player, count);
     run_counter_add(state, &["bandProgress", "merchantGold"], count);
 }
-pub(in crate::rlv2) const WALLET_1:WalletRules=WalletRules{
+pub(crate) const WALLET_1:WalletRules=WalletRules{
     count_credit:CreditCounter::WhileExploring,count_debit:DebitCounter::WhileExploring,
     shop_gold:Some(count_shop_gold),adjust_award:Some(super::rogue_1_battle::award_gold),..BASE_WALLET
 };
-pub(in crate::rlv2) const WALLET_2:WalletRules=WalletRules{
+pub(crate) const WALLET_2:WalletRules=WalletRules{
     count_credit:CreditCounter::AfterOpeningZone,
     shop_gold:Some(|state,player,n|{
         super::rogue_2_commission::gold_spent(player,n);
@@ -354,17 +335,17 @@ pub(in crate::rlv2) const WALLET_2:WalletRules=WalletRules{
     }),
     ..BASE_WALLET
 };
-pub(in crate::rlv2) const WALLET_3:WalletRules=WalletRules{
+pub(crate) const WALLET_3:WalletRules=WalletRules{
     credit:super::rogue_3_modes::grant_gold,..BASE_WALLET
 };
-pub(in crate::rlv2) const WALLET_4:WalletRules=WalletRules{
+pub(crate) const WALLET_4:WalletRules=WalletRules{
     count_credit:CreditCounter::Collection,count_debit:DebitCounter::All,shop_gold:Some(count_band_shop_gold),..BASE_WALLET
 };
-pub(in crate::rlv2) const WALLET_5:WalletRules=WalletRules{
+pub(crate) const WALLET_5:WalletRules=WalletRules{
     count_credit:CreditCounter::All,count_debit:DebitCounter::All,count_bank_receipt:true,shop_gold:Some(count_band_shop_gold),
     shop_hp:Some(|state,n|run_counter_add(state,&["hpSpent"],n)),adjust_award:Some(super::rogue_5_copper::gain_count),..BASE_WALLET
 };
-pub(in crate::rlv2) const WALLET_6:WalletRules=WalletRules{
+pub(crate) const WALLET_6:WalletRules=WalletRules{
     count_debit:DebitCounter::All,shop_gold:Some(count_shop_gold),
     ..BASE_WALLET
 };

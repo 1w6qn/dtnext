@@ -25,10 +25,7 @@ fn rule_file<'a>(
     let find = |module: &str| {
         let module = module.trim_start_matches("crate::").replace("::", "/");
         let file = format!("/{module}.rs");
-        let nested = format!("/{module}/mod.rs");
-        rules
-            .clone()
-            .find(|f| f.path.ends_with(&file) || f.path.ends_with(&nested))
+        rules.clone().find(|f| f.path.ends_with(&file))
     };
     let resolve = |path: &str| {
         find(path).or_else(|| {
@@ -46,6 +43,20 @@ fn rule_file<'a>(
                 module = Some(source);
                 break;
             }
+        }
+    }
+    // 独立规则包从根模块导出动作。按导出来源区分同名的公开函数。
+    if let Some(file) = module
+        && file.text.contains(&format!("pub use dtnext_rules_{domain}::*;"))
+    {
+        let root = format!("rules/{domain}/src");
+        let entry = format!("{root}/lib.rs");
+        if let Some(lib) = files.iter().find(|f| f.path == entry)
+            && let Some(export) = exports(lib.tokens()?, false).get(action)
+            && let Some((owner, _)) = export.rsplit_once("::")
+        {
+            let path = format!("{root}/{}.rs", owner.replace("::", "/"));
+            return Ok(files.iter().find(|f| f.path == path));
         }
     }
     // 一个域可以从相邻模块重导出动作，新动作仍落到域本身。

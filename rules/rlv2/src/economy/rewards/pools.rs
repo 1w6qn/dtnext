@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 
 use super::{Grant, RunRewards};
-use crate::rlv2::{
+use crate::{
     add_inventory_relic, content, push,
     random::{active_pool_config, pool_index},
     rng_below, rogue_2_modes, rogue_3_chaos, rogue_4_mechanics, rogue_6,
@@ -10,7 +10,7 @@ use crate::rlv2::{
 
 // 原包没有给出池成员和权重。沿用黑流树海档案 2026-10-25 的观测名单，
 // 按 2.7.91 各主题 Items 中名称、描述均唯一匹配的 legacy 编号等权抽取。
-pub(in crate::rlv2) fn draw_small_gift(
+pub(crate) fn draw_small_gift(
     state: &mut PlayerState,
     theme: &str,
     detail: &Record<'_>,
@@ -35,7 +35,7 @@ pub(in crate::rlv2) fn draw_small_gift(
     let available = if theme == "rogue_6" {
         rogue_6_relics::random_pool(state, detail, current)
     } else {
-        crate::rlv2::archive::relics::pool(state, detail, current, theme)
+        crate::archive::relics::pool(state, detail, current, theme)
     };
     let candidates = numbers
         .iter()
@@ -69,7 +69,7 @@ impl Grant<'_, '_> {
                 ("rogue_2", "pool_meide" | "pool_meide_challenge") => {
                     // 原包只给出随机收藏品数量，沿用本局解锁资格与收藏品池权重。
                     let mut candidates =
-                        crate::rlv2::archive::relics::pool(self.state, detail, self.current, theme);
+                        crate::archive::relics::pool(self.state, detail, self.current, theme);
                     let config = active_pool_config(self.state, theme)?;
                     let index = pool_index(rng, &candidates, config.as_ref(), PoolKind::ItemRelic)
                         .or_internal("萨尔贡的慷慨没有可发放的收藏品")?;
@@ -82,7 +82,7 @@ impl Grant<'_, '_> {
                     .or_internal("密文板奖励池为空")?,
                 ("rogue_4", "pool_sacrifice_n" | "pool_sacrifice_r") => {
                     let rarity = if pool.ends_with("_r") { 3 } else { 2 };
-                    let locked = crate::rlv2::archive::relics::unavailable(self.state, detail, self.current, theme);
+                    let locked = crate::archive::relics::unavailable(self.state, detail, self.current, theme);
                     let items = rogue_4_mechanics::reward_candidates(pkg, self.current, &locked, rarity, 1, rng)?;
                     let Some(item) = items.first() else { break };
                     item.field_str("id")

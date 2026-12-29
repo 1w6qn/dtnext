@@ -2,10 +2,10 @@ use dtnext_contract::request;
 use dtnext_rules::rlv2::CopperCommand;
 use dtnext_shard::player_ops::rlv2::{NodeMissionAction, Rlv2Command, Rlv2Rogue4Command};
 
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::{PostContext, assist, bad_request};
 
-crate::bindings::forward_commands! {
+crate::server::bindings::forward_commands! {
     rlv2 => [Rlv2Command] {
         battle_finish(req) => Rlv2Command::BattleFinish {
             data: req.data,

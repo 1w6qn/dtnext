@@ -1,0 +1,255 @@
+use dtnext_rules_core::prelude::*;
+use crate::*;
+use std::sync::{Arc, Weak};
+
+const THEME: &str = "rogue_4";
+const OUTER: &[&str] = &["rlv2", "outer", THEME];
+
+pub fn run_count(state: &mut PlayerState, key: &str) -> i64 {
+    crate::ext::ext_get_i64(state, &["rlv2", "run", "sarkaz", key]).unwrap_or(0)
+}
+
+fn constant(pkg: &Package) -> Option<Record<'_>> {
+    pkg.rogue_root()?
+        .table("Constant")
+}
+
+fn normal_cleared(outer: &Value, counts: &ExplorationCounts) -> bool {
+    counts.endings("NORMAL").next().is_some() || best_normal_grade(outer, counts).is_some()
+}
+
+pub fn best_normal_grade(outer: &Value, counts: &ExplorationCounts) -> Option<i64> {
+    common::completed_grade(outer, "ro4_ending_", counts)
+}
+
+fn has_explored(outer: &Value, counts: &ExplorationCounts) -> bool {
+    counts.played_normal()
+        || normal_cleared(outer, counts)
+        || outer["collect"]["mode"]["MONTH_TEAM"]["state"].i64_or_zero()
+            > 0
+}
+
+fn challenge_rows<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
+    detail.records("Challenges").filter_map(|row| row.table("Value"))
+}
+
+pub(crate) fn sync_challenges(outer: &mut Value, counts: &ExplorationCounts, detail: &Record<'_>, now: i64) {
+    let has_saved_access = outer["collect"]["mode"]["CHALLENGE"]["state"].as_i64() == Some(1);
+    if !(normal_cleared(outer, counts) || has_saved_access)
+        || !common::difficulty_open(detail, "CHALLENGE", 0, now)
+    {
+        return;
+    }
+    for row in challenge_rows(detail) {
+        let id = some_or!(row.str("ChallengeId"), continue);
+        if common::challenge_completed(outer, id) {
+            outer["challenge"]["grade"][id] = json!(2);
+        } else if outer["challenge"]["grade"][id].i64_or_zero() == 0
+            && common::challenge_requirement_met(detail, &row, outer)
+        {
+            outer["challenge"]["grade"][id] = json!(1);
+        }
+    }
+}
+
+pub(crate) fn check_entry(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    args: &CreateGameArgs,
+    mode: &str,
+    now: i64,
+) -> RuleResult {
+    RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
+    let constants = constant(pkg);
+    RuleError::reject_if(!common::difficulty_open(detail, mode, args.mode_grade, now), "该探索难度尚未开放")?;
+
+    let mut outer = state.get(OUTER).unwrap_or(Value::Null);
+    let counts = ExplorationCounts::load(state, THEME);
+    let id = args.predefined_id.as_deref().unwrap_or_default();
+    let available = match mode {
+        "NORMAL" => id.is_empty() && common::normal_available(&outer, args.mode_grade, best_normal_grade(&outer, &counts)),
+        "MONTH_TEAM" => has_explored(&outer, &counts) && monthly::narrator(pkg, detail, id, now).is_some(),
+        "CHALLENGE" => {
+            sync_challenges(&mut outer, &counts, detail, now);
+            detail.dict_record("Challenges", id).is_some()
+                && outer["challenge"]["grade"][id].i64_or_zero() > 0
+        }
+        _ => false,
+    };
+    RuleError::reject_if(!available, "尚未解锁该探索难度或模式")?;
+    let cooldown = match mode {
+        "NORMAL" => constants.and_then(|row| row.i64("OrdiModeReOpenCoolDown")),
+        "MONTH_TEAM" => constants.and_then(|row| row.i64("MonthModeReOpenCoolDown")),
+        _ => None,
+    }
+    .unwrap_or(0);
+    if let Some(last) = outer["record"]["last"].as_i64().filter(|&last| last > 0) {
+        RuleError::reject_if(now < last.saturating_add(cooldown), "探索重开冷却尚未结束")?;
+    }
+    Ok(())
+}
+
+fn sync_unlocks(outer: &mut Value, counts: &ExplorationCounts, pkg: &Package, detail: &Record<'_>, now: i64) {
+    let completed = best_normal_grade(outer, counts);
+    let month_open = has_explored(outer, counts);
+    let challenge_open = normal_cleared(outer, counts) && common::difficulty_open(detail, "CHALLENGE", 0, now);
+    outer["collect"]["mode"]["NORMAL"] = json!({"state":1,"progress":null});
+    common::sync_random_group(outer, month_open);
+    for (mode, unlocked) in [("MONTH_TEAM", month_open), ("CHALLENGE", challenge_open)] {
+        let row = &mut outer["collect"]["mode"][mode];
+        let state = i64::from(unlocked);
+        if row.is_null() || row["state"].i64_or_zero() < state {
+            *row = json!({"state":state,"progress":[state,1]});
+        }
+        if common::difficulty_open(detail, mode, 0, now) {
+            let available = row["state"].i64_or_zero() > 0;
+            common::sync_grade(outer, mode, 0, i64::from(available));
+        }
+    }
+    for (grade, row) in common::mode_grades(detail, "NORMAL") {
+        if !common::enrollment_open(detail, row.str("EnrollId"), now) {
+            continue;
+        }
+        common::sync_grade(outer, "NORMAL", grade, common::normal_grade_state(grade, completed));
+    }
+    let teams = detail.records("MonthSquad").filter_map(|row| row.str("Key"))
+        .filter(|id| monthly::narrator(pkg, detail, id, now).is_some())
+        .collect::<Vec<_>>();
+    outer["monthTeam"]["valid"] = json!(teams);
+    sync_challenges(outer, counts, detail, now);
+}
+
+pub struct CheckedRogue4 {
+    package: Weak<Package>,
+    outer: dtnext_state::ObjectStamp,
+    checked_at: i64,
+    next_change: Option<i64>,
+}
+
+// 难度与挑战取决于 Enrolls，月度队伍在各自的起止时间及全部常驻时切换。
+fn next_unlock_change(pkg: &Package, detail: &Record<'_>, now: i64) -> Option<i64> {
+    let stored = pkg.rogue_topic(THEME)
+        .and_then(|topic| topic.i64("FullStoredTime"))
+        .filter(|&time| time > 0);
+    let teams = dtnext_data::record::key_values(detail.list("MonthSquad"))
+        .flat_map(|(_, row)| [row.i64("StartTime"), row.i64("EndTime")])
+        .flatten();
+    dtnext_data::record::key_values(detail.list("Enrolls"))
+        .filter_map(|(_, row)| row.i64("EnrollTime"))
+        .chain(teams)
+        .chain(seed_mode::changes(detail))
+        .chain(stored)
+        .filter(|&time| time > now)
+        .min()
+}
+
+pub fn sync(
+    state: &mut PlayerState,
+    pkg: &Arc<Package>,
+    now: i64,
+    checked: &mut Option<Arc<CheckedRogue4>>,
+) -> RuleResult {
+    if !common::topic_open(state, pkg, THEME, now) {
+        return Ok(());
+    }
+    if checked.as_ref().is_some_and(|last| {
+        last.package.as_ptr() == Arc::as_ptr(pkg)
+            && now >= last.checked_at
+            && last.next_change.is_none_or(|time| now < time)
+            && state.object_stamp(OUTER).is_some_and(|outer| last.outer.matches(&outer))
+    }) {
+        return monthly::initialise_theme_missions(state, pkg, THEME, now);
+    }
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(()));
+    let version = state.version();
+    if state.object_len(OUTER).is_none() {
+        let init = some_or!(find_init_row(&detail, "NORMAL", 0, None), return Ok(()));
+        ensure_outer_theme(state, pkg, THEME, &detail, &init)?;
+    }
+    initialise_outer(state, pkg, &detail, now)?;
+    if state.version() == version {
+        *checked = state.object_stamp(OUTER).map(|outer| Arc::new(CheckedRogue4 {
+            package: Arc::downgrade(pkg),
+            outer,
+            checked_at: now,
+            next_change: next_unlock_change(pkg, &detail, now),
+        }));
+    }
+    Ok(())
+}
+
+pub(crate) fn initialise_outer(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    now: i64,
+) -> RuleResult {
+    let before = state.get(OUTER).unwrap_or_else(|| json!({}));
+    let mut outer = before.clone();
+    for (section, keys) in [
+        ("monthTeam", &["mission", "reward"][..]),
+        ("challenge", &["reward", "grade", "collect"]),
+        ("collect", &["fragment", "disaster", "nodeUpgrade"]),
+    ] {
+        for &key in keys {
+            if outer[section][key].is_null() {
+                outer[section][key] = json!({});
+            }
+        }
+    }
+    let counts = ExplorationCounts::load(state, THEME);
+    sync_unlocks(&mut outer, &counts, pkg, detail, now);
+    seed_mode::sync(&mut outer, detail, now, None);
+    // Old successful results can repair missing gallery keys. A previously
+    // stored picture is neither evidence of a clear nor something to revoke.
+    for (ending, _) in dtnext_data::record::key_values(detail.list("Endings")) {
+        if ["NORMAL", "MONTH_TEAM"].into_iter()
+            .any(|mode| counts.ending_count(mode, ending) > 0)
+        {
+            crate::endbook::project_ending_picture(pkg, detail, THEME, &mut outer, ending, now);
+        }
+    }
+    crate::growth_bands::for_package(pkg).sync_outer(THEME, detail, &mut outer, now);
+    if outer != before {
+        state.set_value(OUTER, outer)?;
+    }
+    monthly::initialise_theme_missions(state, pkg, THEME, now)
+}
+
+pub(crate) fn settle(
+    state: &mut PlayerState,
+    pkg: &Package,
+    outer: &mut Value,
+    current: &Value,
+    brief: &Value,
+    success: bool,
+    now: i64,
+) -> RuleResult {
+    let mode = brief["mode"].str_or_empty();
+    if !matches!(mode, "NORMAL" | "MONTH_TEAM") {
+        return Ok(());
+    }
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(()));
+    let ending = brief["ending"].str_or_empty();
+    let grade = brief["modeGrade"].i64_or_zero();
+    let band = brief["band"].str_or_empty();
+    let cleared = success && detail.dict_record("Endings", ending).is_some();
+    let ranked = cleared && !seed_mode::enabled(&current["game"]);
+    let counts = ExplorationCounts::record(
+        state, THEME, mode, (ranked && mode == "NORMAL").then_some(grade), ranked.then_some(ending),
+    )?;
+    if cleared {
+        crate::endbook::project_clear(pkg, &detail, THEME, outer, current, ending, now);
+        crate::endbook::project_battle_conditions(state, pkg, &detail, outer, ending, now);
+        if ranked && mode == "NORMAL" && !band.is_empty() {
+            let root = content::normal_band_id(&detail, band);
+            common::record_band(outer, root, ending, grade, 0);
+        }
+    }
+    if mode == "NORMAL" {
+        common::record_history(outer, &detail, THEME, brief, success, now);
+    }
+    sync_unlocks(outer, &counts, pkg, &detail, now);
+    Ok(())
+}

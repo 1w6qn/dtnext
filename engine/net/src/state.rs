@@ -4,7 +4,7 @@ use dtnext_rules::autochess::simulation::cooperative::ReleaseHint;
 
 use dtnext_shard::ShardRouter;
 
-use crate::capture::Capture;
+use crate::Capture;
 use dtnext_social::SocialStore;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,27 +33,27 @@ pub struct ServerState {
     pub secret: String,
     pub major_version: String,
     pub(crate) auth_mode: AuthMode,
-    pub(crate) accounts: Option<Arc<crate::user_accounts::Accounts>>,
+    pub(crate) accounts: Option<Arc<crate::accounts::Accounts>>,
     pub router: Arc<ShardRouter>,
     pub social: SocialStore,
     local_quest_assists: dtnext_rules::social::LocalQuestAssistCatalog,
     pub(crate) capture: Arc<Capture>,
-    pub(crate) external_pay: Option<crate::server::external_pay::Gateway>,
-    pub(crate) web_portal: Option<crate::server::web_portal::Gateway>,
+    pub(crate) external_pay: Option<crate::server::economy::payments::gateway::Gateway>,
+    pub(crate) web_portal: Option<crate::server::portal::Gateway>,
     survey_urls: std::collections::BTreeMap<String, url::Url>,
     pub(crate) building_emoji_catalog: std::collections::BTreeMap<String, Vec<String>>,
-    pub(crate) arkhub: crate::arkhub::Gateway,
+    pub(crate) arkhub: crate::gateway::arkhub::Gateway,
     arkhub_pixel_review_token: Option<[u8; 32]>,
     pub(crate) arkhub_pixel_public_origin: Option<url::Url>,
-    pub(crate) autochess: crate::listeners::Endpoint,
+    pub(crate) autochess: crate::gateway::listeners::Endpoint,
     // Only non-sensitive version fields from successful logins; never a
     // credential, device identifier or raw login request.
     observed_builds: Mutex<std::collections::BTreeMap<String, (Instant, ReleaseHint)>>,
-    pub(crate) enemy_duel: crate::enemy_duel::Gateway,
-    pub(crate) multiplay: crate::multiplay::Gateway,
+    pub(crate) enemy_duel: crate::gateway::enemy_duel::Gateway,
+    pub(crate) multiplay: crate::gateway::multiplay::Gateway,
     pub(crate) multiplay_policy: dtnext_config::MultiplayPolicy,
-    pub(crate) multiplay_client_logs: Option<crate::multiplay::client_logs::Sink>,
-    pub(crate) multiplay_v3: crate::multiplay::v3::Gateway,
+    pub(crate) multiplay_client_logs: Option<crate::gateway::multiplay::logs::Sink>,
+    pub(crate) multiplay_v3: crate::gateway::multiplay::v3::Gateway,
 }
 
 impl ServerState {
@@ -80,21 +80,21 @@ impl ServerState {
             web_portal: None,
             survey_urls: Default::default(),
             building_emoji_catalog: Default::default(),
-            arkhub: crate::arkhub::Gateway::default(),
+            arkhub: crate::gateway::arkhub::Gateway::default(),
             arkhub_pixel_review_token: None,
             arkhub_pixel_public_origin: None,
             autochess: Default::default(),
             observed_builds: Default::default(),
-            enemy_duel: crate::enemy_duel::Gateway::default(),
-            multiplay: crate::multiplay::Gateway::default(),
+            enemy_duel: crate::gateway::enemy_duel::Gateway::default(),
+            multiplay: crate::gateway::multiplay::Gateway::default(),
             multiplay_policy: Default::default(),
             multiplay_client_logs: None,
-            multiplay_v3: crate::multiplay::v3::Gateway::default(),
+            multiplay_v3: crate::gateway::multiplay::v3::Gateway::default(),
         }
     }
 
     pub fn with_web_portal(mut self, dir: Option<&std::path::Path>, channel_supported: bool, gacha_supported: bool, bulletin: Option<Vec<dtnext_rules::web_portal::Bulletin>>) -> Self {
-        self.web_portal = Some(crate::server::web_portal::Gateway::load(dir, channel_supported, gacha_supported, bulletin));
+        self.web_portal = Some(crate::server::portal::Gateway::load(dir, channel_supported, gacha_supported, bulletin));
         self
     }
 
@@ -123,7 +123,7 @@ impl ServerState {
             (self.auth_mode == AuthMode::Managed) == cfg.is_some(),
             "auth_mode=managed and [user_accounts] must be configured together"
         );
-        self.accounts = cfg.map(crate::user_accounts::Accounts::open).transpose()?;
+        self.accounts = cfg.map(crate::accounts::Accounts::open).transpose()?;
         Ok(self)
     }
 
@@ -137,7 +137,7 @@ impl ServerState {
             if !durable || free_cash || self.auth_mode != AuthMode::Single {
                 return Err(dtnext_config::Error::config("外部支付需要单账号模式及分片持久化，且必须关闭免费现金购买"));
             }
-            self.external_pay = Some(crate::server::external_pay::Gateway::new(cfg)
+            self.external_pay = Some(crate::server::economy::payments::gateway::Gateway::new(cfg)
                 .map_err(|_| dtnext_config::Error::config("外部支付配置无效：请核对商户、证书、环境变量及核价表"))?);
         }
         Ok(self)
@@ -222,7 +222,7 @@ impl ServerState {
 
     pub fn with_multiplay_policy(mut self, policy: dtnext_config::MultiplayPolicy) -> std::io::Result<Self> {
         self.multiplay_client_logs = policy.client_log_dir.as_deref()
-            .map(crate::multiplay::client_logs::Sink::open).transpose()?;
+            .map(crate::gateway::multiplay::logs::Sink::open).transpose()?;
         self.multiplay_policy = policy;
         Ok(self)
     }

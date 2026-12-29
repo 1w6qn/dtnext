@@ -1,4 +1,4 @@
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::assist::{select_strangers, set_relationship};
 use crate::server::{send_to_shard, shard_reply, social, PostContext};
 use std::hash::{DefaultHasher, Hash, Hasher};

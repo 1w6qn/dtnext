@@ -1,3 +1,4 @@
+mod appearance;
 mod art;
 mod client;
 mod console;
@@ -5,10 +6,9 @@ mod controls;
 mod dialogs;
 mod jobs;
 mod logs;
-mod official {
-    pub(super) mod import;
-    pub(super) mod observation;
-}
+#[cfg(windows)]
+mod motion;
+mod official;
 mod pages;
 mod tasks;
 
@@ -27,12 +27,12 @@ use std::{
 };
 
 use crate::{
-    appearance::{self, Appearance, CustomColors, Palette},
     backend, job,
     library::{self, Library},
     native, path_text,
     service::{self, Backup, Service},
 };
+use appearance::{Appearance, CustomColors, Palette};
 use client::{BridgeFiles, Client, Inspection, Plugins};
 use controls::*;
 use dialogs::{Dialog, DialogSlot};
@@ -412,7 +412,7 @@ pub(crate) fn open(repo: PathBuf) -> Result<()> {
                 },
                 |window, cx| {
                     #[cfg(windows)]
-                    crate::window_motion::install(window);
+                    motion::install(window);
                     let desktop = cx.new(|cx| Desktop::new(repo, theme, prefs, art, window, cx));
                     cx.new(|cx| Root::new(desktop, window, cx))
                 },

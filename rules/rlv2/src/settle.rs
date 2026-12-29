@@ -3,7 +3,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use dtnext_rules_core::prelude::*;
-use crate::rlv2::common::RunState;
+use crate::common::RunState;
 use super::common::{self, default_ending};
 use super::statistics::{self, RunStatistics};
 use super::runtime::{pending::PendingQueue, profile::Topic};
@@ -56,7 +56,7 @@ fn advance_buff_score(before: i64, gain: i64, cap: Option<i64>) -> i64 {
 
 pub(crate) fn clear_current(state: &mut PlayerState) -> RuleResult {
     super::exploration::clear_run_context(state)?;
-    crate::rlv2::collection::clear(state)?;
+    crate::collection::clear(state)?;
     state.set_value(
         &["rlv2", "current"],
         json!({
@@ -228,7 +228,7 @@ fn game_settle_inner(
     let point_owned_before = outer_get_i64(&outer, "buff", "pointOwned");
 
     let growth_score_cap = buff_score_cap(pkg, &theme);
-    let cap = crate::rlv2::sample_cap(pkg, &theme, now).or_internal("里程碑上限配置无效")?;
+    let cap = crate::sample_cap(pkg, &theme, now).or_internal("里程碑上限配置无效")?;
     let samples = SampleGrant::new(policy, plan.samples, bp_from, cap);
     let score_i64 = plan.score;
     let mut score = plan.report(policy, &samples, point_owned_before);
@@ -281,9 +281,9 @@ fn game_settle_inner(
         (pkg.services.medals)(state, pkg, now, &settlement)?;
         rules.hooks.after_medals(state, &brief, policy.normal() && success == 1)?;
     }
-    crate::rlv2::training::settle(state, &current, &brief, success == 1)?;
+    crate::training::settle(state, &current, &brief, success == 1)?;
     let sp_operator_info = (pkg.services.progress)(state, pkg, now, &settlement)?;
-    crate::rlv2::collection::settle(state, pkg, now, &theme, &mode, &brief, success == 1)?;
+    crate::collection::settle(state, pkg, now, &theme, &mode, &brief, success == 1)?;
 
     let mut game = Map::new();
     game.insert("record".into(), record);
@@ -355,7 +355,7 @@ fn apply_growth(
         let path = ["rlv2", "progress", theme, "candleRemainder"];
         let remainder = crate::ext::ext_get_i64(state, &path).unwrap_or(bp_from % ratio);
         let candles = remainder.saturating_add(bp_to - bp_from);
-        let available = crate::rlv2::development::remaining_growth_cost(
+        let available = crate::development::remaining_growth_cost(
             pkg, theme, outer.pointer("/buff/unlocked"), now,
         )
         .saturating_sub(point_owned_before)
@@ -370,7 +370,7 @@ fn apply_growth(
 
     if policy.growth_currency() == GrowthCurrency::Score {
         let growth_left =
-            crate::rlv2::development::remaining_growth_cost(pkg, theme, outer.pointer("/buff/unlocked"), now);
+            crate::development::remaining_growth_cost(pkg, theme, outer.pointer("/buff/unlocked"), now);
         let detail = common::theme_detail(pkg, theme)?;
         let ratio = detail.table("GameConst")
             .and_then(|constants| constants.i64("GpScoreRatio"))

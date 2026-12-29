@@ -7,14 +7,14 @@ mod relics;
 use dtnext_rules_core::prelude::*;
 
 use super::{credit_gold, record_capacity, wallet, GrantOrigin, RunRewards};
-use crate::rlv2::{
+use crate::{
     add_property_i64, apply_resource_gain,
     buffs::{configured_item, RewardTarget},
     random, rogue_1_opening, rogue_2_modes, roguelike_item_type, runtime,
     sample_cap, RelicBuff, SeededRng,
 };
-pub(in crate::rlv2) use pools::draw_small_gift;
-pub(in crate::rlv2) use relics::newest_relic_slot;
+pub(crate) use pools::draw_small_gift;
+pub(crate) use relics::newest_relic_slot;
 
 struct Grant<'a, 's> {
     run: RunRewards<'a>,
@@ -52,7 +52,7 @@ pub(super) fn grant(
 }
 
 impl RunRewards<'_> {
-    pub(in crate::rlv2) fn virtues(
+    pub(crate) fn virtues(
         self,
         state: &mut PlayerState,
         player: &mut Value,
@@ -64,7 +64,7 @@ impl RunRewards<'_> {
         Ok(grant.pushes)
     }
 
-    pub(in crate::rlv2) fn activate_held(
+    pub(crate) fn activate_held(
         self,
         state: &mut PlayerState,
         player: &mut Value,
@@ -76,7 +76,7 @@ impl RunRewards<'_> {
         Ok(grant.pushes)
     }
 
-    pub(in crate::rlv2) fn triggered_rewards(
+    pub(crate) fn triggered_rewards(
         self,
         state: &mut PlayerState,
         player: &mut Value,
@@ -202,7 +202,7 @@ impl<'a, 's> Grant<'a, 's> {
             rogue_1_opening::refresh_mission(self.state, pkg, self.player);
         }
         if matches!(theme, "rogue_2" | "rogue_6") && matches!(kind, "RELIC" | "CAPSULE") {
-            crate::rlv2::archive::collections::note_symbols(self.state, self.current)?;
+            crate::archive::collections::note_symbols(self.state, self.current)?;
         }
         Ok(())
     }

@@ -10,9 +10,8 @@ use clap::Parser;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-include!("cli_reports.rs");
 mod planner;
-mod proof_cover;
+mod reports;
 
 #[derive(Parser)]
 #[command(about = "固定布局的基建产出与排班求解，不写回存档")]
@@ -314,7 +313,7 @@ fn main_inner() -> Result<()> {
         dtnext_rules_base::mood::validate_raw_mood_scale(&package)?;
         serde_json::to_writer(
             std::io::stdout().lock(),
-            &roster_sample::fixture(&package, args.sample_phase_cap.map(usize::from))?,
+            &reports::roster::fixture(&package, args.sample_phase_cap.map(usize::from))?,
         )?;
         println!();
         return Ok(());
@@ -472,10 +471,10 @@ fn main_inner() -> Result<()> {
         };
         match (&args.proof_root_cover, &args.proof_root_cells, check) {
             (Some(path), None, planner::Check::Proof(request)) => {
-                proof_cover::verify(path, &state, &package, options, request)?
+                reports::coverage::verify(path, &state, &package, options, request)?
             }
             (None, Some(path), planner::Check::Proof(request)) => {
-                proof_cover::scan(path, &state, &package, options, request)?
+                reports::coverage::scan(path, &state, &package, options, request)?
             }
             (None, None, check) => match planner::solve(
                 resumed.as_ref().map(|(copy, _)| copy).unwrap_or(&state),
@@ -493,7 +492,7 @@ fn main_inner() -> Result<()> {
             _ => unreachable!("clap requires --prove-optimal for --proof-root-cover"),
         }
     } else {
-        comparison::run(
+        reports::comparison::run(
             &args,
             args.config.as_deref().expect("clap requires --config"),
             &state,

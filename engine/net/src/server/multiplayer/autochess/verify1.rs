@@ -3,10 +3,10 @@ use dtnext_shard::player_ops::autochess::AutoChessVerify1;
 use serde_json::Value;
 
 use super::AssistMode;
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::{assist::set_relationship, service_unavailable, PostContext};
 
-crate::bindings::json_commands! {
+crate::server::bindings::json_commands! {
     autochess_verify1 => operation AutoChessVerify1(path);
     handle get_friend_char_assist_list(ctx, req) =>
         AssistMode::Verify1.list(&ctx, &req.act_id, &req.char_id).await;

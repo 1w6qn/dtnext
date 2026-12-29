@@ -1,0 +1,217 @@
+use super::*;
+use crate::buffs::{EffectQuery, Stack};
+
+pub(in crate::runtime::opening) const ROGUE_1: BandRules = BandRules {
+    hp_cover: HpCover::CurrentAndMax,
+    ..DEFAULT
+};
+pub(in crate::runtime::opening) const ROGUE_2: BandRules = BandRules {
+    hp_cover: HpCover::Current,
+    reward: Some(reward_relic_or_life),
+    ..DEFAULT
+};
+pub(in crate::runtime::opening) const ROGUE_3: BandRules = BandRules {
+    hp_cover: HpCover::Current,
+    reward: Some(count_totem_rewards),
+    max_vision: Some(rogue_3_chaos::effective_vision_max),
+    after_buffs: Some(draw_totems),
+    ..DEFAULT
+};
+pub(in crate::runtime::opening) const ROGUE_4: BandRules = BandRules {
+    training: false,
+    immediate_rewards: false,
+    publish: Some(publish_relic_effects),
+    ..DEFAULT
+};
+pub(in crate::runtime::opening) const ROGUE_5: BandRules = BandRules {
+    hp_cover: HpCover::Current,
+    reward: Some(reward_stash_capacity),
+    publish: Some(publish_rogue_5_band),
+    ..DEFAULT
+};
+pub(in crate::runtime::opening) const ROGUE_6: BandRules = BandRules {
+    choose: Some(rogue_6_opening::choose_band),
+    ..DEFAULT
+};
+
+fn reward_relic_or_life(
+    state: &mut PlayerState,
+    pkg: &Package,
+    grant: &mut BandGrant,
+    id: &str,
+    count: i64,
+    now: i64,
+) -> RuleResult<bool> {
+    if id == "rogue_2_hpmax" {
+        for key in ["max", "current"] {
+            let before = grant.property["hp"][key].i64_or_zero();
+            grant.property["hp"][key] = json!(before.saturating_add(count));
+        }
+    } else if id == rogue_2_battle::SURVIVOR_CONTRACT {
+        let mut current = json!({"inventory": grant.inventory.take()});
+        add_inventory_relic(state, &mut current, id, now)?;
+        rogue_2_battle::update_battle_layers(pkg, &mut current, None);
+        grant.inventory = current["inventory"].take();
+        if let Some(current) = state.get(&["rlv2", "current"]) {
+            rogue_2_modes::progress(pkg, &current, &mut grant.player, "ITEM_GET", "RELIC", count);
+            crate::run_counter_add(state, &["gainedRelics"], 1);
+        }
+    } else {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn count_totem_rewards(
+    _: &mut PlayerState,
+    _: &Package,
+    grant: &mut BandGrant,
+    id: &str,
+    count: i64,
+    _: i64,
+) -> RuleResult<bool> {
+    if id != "pool_all_totem" {
+        return Ok(false);
+    }
+    grant.deferred_count = grant.deferred_count.saturating_add(count);
+    Ok(true)
+}
+
+fn draw_totems(
+    state: &mut PlayerState,
+    pkg: &Package,
+    grant: &mut BandGrant,
+    band: &str,
+    now: i64,
+) -> RuleResult {
+    if grant.deferred_count <= 0 {
+        return Ok(());
+    }
+    let game = state.run_part("game").unwrap_or_default();
+    let mut current = json!({
+        "game":game, "player":grant.player.take(), "inventory":grant.inventory.take(), "module":grant.module.take(),
+    });
+    let extra_required = current["game"]["mode"] == "CHALLENGE"
+        && current["game"]["predefined"]
+            .as_str()
+            .and_then(|id| pkg.rogue_detail("rogue_3")?.dict_record("Challenges", id))
+            .is_some_and(|row| {
+                dtnext_data::record::strings(row.list("ChallengeConditionDes")).any(|line| {
+                    line.split('，')
+                        .any(|clause| clause == "初始获得额外密文板")
+                })
+            });
+    let extra = if extra_required {
+        View::for_run(pkg, &current)
+            .with_band(band)
+            .active(Phase::Opening)
+            .amount(EffectQuery::new(
+                "rogue_3.extraOpeningTotems",
+                "value",
+                Stack::Sum,
+            ))
+            .filter(|n| *n > 0.0 && n.fract() == 0.0)
+            .or_bad_request("该调查需要额外初始密文板，当前规则未提供数量")? as i64
+    } else {
+        0
+    };
+    for slot in 0..grant.deferred_count.saturating_add(extra) {
+        if let Some(id) = rogue_3_chaos::random_totem(state, &current, pkg, &format!("open-band-{slot}")) {
+            battle_reward::gain_rogue_3_totem(state, pkg, &mut current, &id, now)?;
+        }
+    }
+    grant.player = current["player"].take();
+    grant.inventory = current["inventory"].take();
+    grant.module = current["module"].take();
+    Ok(())
+}
+
+fn reward_stash_capacity(
+    _: &mut PlayerState,
+    pkg: &Package,
+    grant: &mut BandGrant,
+    id: &str,
+    count: i64,
+    _: i64,
+) -> RuleResult<bool> {
+    if !id.ends_with("_stash_recruit_limit") {
+        return Ok(false);
+    }
+    if let Some(detail) = pkg.rogue_detail("rogue_5") {
+        training_effects::adjust_stash(&detail, &mut grant.inventory, count)?;
+    }
+    Ok(true)
+}
+
+fn publish_relic_effects(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    mut grant: BandGrant,
+    band: &str,
+    now: i64,
+) -> RuleResult<Vec<Value>> {
+    let detail = pkg
+        .rogue_detail("rogue_4")
+        .or_internal("缺少萨卡兹主题数据")?;
+    let mut current = rogue_4_mechanics::current(state)?;
+    current["inventory"] = grant.inventory;
+    current["module"] = grant.module;
+    current["troop"] = grant.troop;
+    let pushes = rogue_4_relics::on_gain(
+        state,
+        pkg,
+        &detail,
+        &mut current,
+        &mut grant.player,
+        band,
+        now,
+    )?;
+    current["player"] = grant.player;
+    rogue_4_mechanics::write_current(state, current)?;
+    Ok(pushes)
+}
+
+/// Coins and the number drawn come from the selected band's same opening
+/// rows when the first money box is created. Other authored items are awarded
+/// in this transaction, before the recruit or first-floor event can be used.
+fn publish_rogue_5_band(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    mut grant: BandGrant,
+    band: &str,
+    now: i64,
+) -> RuleResult<Vec<Value>> {
+    const THEME: &str = "rogue_5";
+    let detail = pkg.rogue_detail(THEME).or_internal("缺少界园主题数据")?;
+    let mut current = common::require_current(state)?;
+    current["inventory"] = grant.inventory;
+    current["module"] = grant.module;
+    current["troop"] = grant.troop;
+    current["player"] = grant.player.clone();
+    let mut pushes = Vec::new();
+    let active = View::new(THEME).with_package(pkg).with_band(band).selected(Phase::Opening);
+    let rewards = RunRewards::new(pkg, THEME, &detail, now);
+    for effect in active.opening() {
+        let OpeningEffect::ImmediateReward { id, count } = effect else { continue };
+        if count <= 0 { continue; }
+        match content::roguelike_item_type(&detail, id) {
+            Some("RELIC" | "LEGACY" | "DIVINATION_KIT") => {
+                pushes.extend(rewards.give(state, &mut grant.player, &mut current, id, count)?);
+            }
+            Some("FEATURE") if View::new(THEME).with_package(pkg)
+                .definition(Phase::EnterFloor, id).rows("node_finish_all_reward").next().is_some() =>
+            {
+                // FEATURE is not a counted collectible; its retained buff does
+                // use the relic-slot protocol for sky node completion.
+                if !has_relic(&current, id) {
+                    add_inventory_relic(state, &mut current, id, now)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    recruit_effects::freeze_tactical_upgrades(state, pkg, band)?;
+    state.save_part("player", grant.player)?;
+    state.save_present(&current, &["inventory", "module", "troop", "buff"])?;
+    Ok(pushes)
+}

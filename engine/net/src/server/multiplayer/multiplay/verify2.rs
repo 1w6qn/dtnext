@@ -2,7 +2,7 @@ use super::lobby::{Lobby::Verify2, Request};
 use dtnext_rules::multiplay_verify2::Action;
 use dtnext_shard::player_ops::multiplay::MultiplayVerify2;
 
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::PostContext;
 
 super::lobby::lobby_commands! {

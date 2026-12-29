@@ -120,7 +120,7 @@ fn trace(
     let mut trace = Trace::default();
     let operations = source::operations()?;
     if let Some(op) = operations.iter().find(|op| op.domain.as_deref() == Some(domain)) {
-        let binding = "engine/net/src/bindings/ordinary.rs";
+        let binding = "engine/net/src/server/bindings/ordinary.rs";
         let line = fs::read_to_string(binding)?
             .lines()
             .position(|s| s.contains("for_each_delta_handler!($domain, emit)"))
@@ -154,7 +154,7 @@ fn trace(
         trace.rules.push(format!("{domain}::{action}"));
     } else {
         let handler = handler_path(domain)?;
-        let mut roots = vec!["engine/net/src/server", "engine/net/src/bindings"];
+        let mut roots = vec!["engine/net/src/server"];
         if let Some(path) = handler.as_deref() {
             roots.push(path);
         }
@@ -268,20 +268,17 @@ fn exports(ts: &[Token], include_restricted: bool) -> BTreeMap<String, String> {
 }
 
 pub(crate) fn handler_path(domain: &str) -> Result<Option<String>> {
-    let path = "engine/net/src/server/handlers.rs";
+    let path = "engine/net/src/server/dispatch.rs";
     let handlers = File::new(path, fs::read_to_string(path)?);
     let bindings = handlers
         .tokens()?
         .windows(3)
         .find(|ts| word(ts, 0) == "mod" && word(ts, 1) == "bindings" && word(ts, 2) == "{")
         .context("找不到网络层的 bindings 模块")?;
-    let target = exports(&bindings[2].inner, true)
-        .remove(domain)
-        .unwrap_or_else(|| format!("crate::bindings::{domain}"));
-    let module = target
-        .replacen("super::", "server::handlers::", 1)
-        .trim_start_matches("crate::")
-        .replace("::", "/");
+    let Some(target) = exports(&bindings[2].inner, true).remove(domain) else {
+        return Ok(None);
+    };
+    let module = target.trim_start_matches("crate::").replace("::", "/");
     let file = format!("engine/net/src/{module}.rs");
     Ok(Path::new(&file).is_file().then_some(file))
 }

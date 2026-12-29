@@ -1,10 +1,10 @@
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::PostContext;
 use dtnext_rules::halfidle::{Action, Upgrade};
 use dtnext_shard::player_ops::halfidle::Halfidle;
 use serde_json::json;
 
-crate::bindings::forward_commands! {
+crate::server::bindings::forward_commands! {
     halfidle {
         unlock_tech(r) => Halfidle {
             activity_id: r.activity_id,

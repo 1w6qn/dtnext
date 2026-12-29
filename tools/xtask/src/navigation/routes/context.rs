@@ -218,11 +218,7 @@ pub(super) fn rule_state(
     files: &[File],
     report: &mut Report,
 ) -> Result<()> {
-    let prefix = match file
-        .path
-        .strip_suffix("lib.rs")
-        .or_else(|| file.path.strip_suffix("mod.rs"))
-    {
+    let prefix = match file.path.strip_suffix("lib.rs") {
         Some(dir) => dir.to_owned(),
         None => format!("{}/", file.path.trim_end_matches(".rs")),
     };

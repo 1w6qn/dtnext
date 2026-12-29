@@ -1,5 +1,5 @@
 use super::*;
-use crate::rlv2::training_effects;
+use crate::training_effects;
 use dtnext_rules_core::character::char_rarity;
 
 pub(super) struct TemporaryRecruit {
@@ -143,7 +143,7 @@ impl RecruitTicket<'_> {
             else {
                 continue;
             };
-            let Some(source) = crate::rlv2::mercenary::character(pkg, char_id, 0) else {
+            let Some(source) = crate::mercenary::character(pkg, char_id, 0) else {
                 continue;
             };
             let mut candidate =

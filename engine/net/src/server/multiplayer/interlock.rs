@@ -1,9 +1,9 @@
 use dtnext_shard::player_ops::interlock::{Interlock, InterlockCommand};
 
-use crate::bindings::PlayerResponse;
+use crate::server::bindings::PlayerResponse;
 use crate::server::PostContext;
 
-crate::bindings::forward_commands! {
+crate::server::bindings::forward_commands! {
     interlock;
     [Interlock { activity_id, command: InterlockCommand }] {
         milestone as Claim, refresh_squad, set_squad, set_defend,

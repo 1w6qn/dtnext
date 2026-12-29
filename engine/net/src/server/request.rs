@@ -11,9 +11,10 @@ use http::{HeaderMap, Method, Request};
 use http_body_util::{BodyExt, Limited};
 use hyper::body::{Body, Incoming};
 
-use super::{bad_request, external_pay, handlers, multiplayer, not_found, unauthorized};
-use crate::bindings::{PlayerContext, PlayerResponse};
-use crate::capture::CaptureDraft;
+use super::dispatch::{dispatch, dispatch_get};
+use super::{bad_request, economy::payments, multiplayer, not_found, unauthorized};
+use crate::server::bindings::{PlayerContext, PlayerResponse};
+use crate::server::capture::CaptureDraft;
 use crate::state::ServerState;
 
 // 战报和录像包含编码后的数据及外层 JSON。
@@ -143,13 +144,13 @@ fn body_limit(path: &str, post: PostRoute) -> usize {
             )
         )
     {
-        external_pay::BODY_LIMIT
+        payments::gateway::BODY_LIMIT
     } else if path.starts_with("/activity/arkhub/")
         || post == PostRoute::Arkhub(Arkhub::ReviewPixelArt)
     {
-        crate::arkhub::BODY_LIMIT
+        crate::gateway::arkhub::BODY_LIMIT
     } else if path.starts_with("/gallery/") {
-        crate::gallery::BODY_LIMIT
+        super::progression::gallery::BODY_LIMIT
     } else if post == PostRoute::Multiplay(Multiplay::UploadClientLog) {
         multiplayer::multiplay::UPLOAD_BODY_LIMIT
     } else {
@@ -186,7 +187,7 @@ pub(super) async fn handle(
                 state,
                 now: clock.server_time_seconds(),
             };
-            let dispatch = handlers::dispatch_get(endpoint.route, ctx, req.uri().query().unwrap_or_default());
+            let dispatch = dispatch_get(endpoint.route, ctx, req.uri().query().unwrap_or_default());
             dtnext_shard::with_endpoint(endpoint.path, dispatch).await
         }
         (_, Some(endpoint)) => {
@@ -271,7 +272,7 @@ async fn dispatch_post(
         scheme: parts.uri.scheme_str().unwrap_or("http"),
         authority: OnceLock::new(),
     };
-    dtnext_shard::with_endpoint(endpoint.path, handlers::dispatch(route, ctx, body)).await
+    dtnext_shard::with_endpoint(endpoint.path, dispatch(route, ctx, body)).await
 }
 
 fn close(mut response: PlayerResponse) -> PlayerResponse {

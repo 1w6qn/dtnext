@@ -1,12 +1,12 @@
 use dtnext_rules_core::prelude::*;
 
 use super::{Grant, GrantOrigin, RunRewards};
-use crate::rlv2::{
+use crate::{
     add_active_tool, collection, count_exploration_item,
     economy::locked_chest_quote,
     gain_exploration_relic, gain_recruit_ticket, monthly,
     recruit::{self, TicketEffect},
-    rogue_2_combat, rogue_2_modes,
+    rogue_2_battle, rogue_2_modes,
     roguelike_item_type,
 };
 
@@ -16,7 +16,7 @@ fn record_collection(
     list: &str,
     id: &str,
 ) -> RuleResult<usize> {
-    crate::rlv2::settle::note_discovery(state, branch, id)?;
+    crate::settle::note_discovery(state, branch, id)?;
     let path = ["rlv2", "run", list];
     let mut ids = crate::ext::ext_get(state, &path)
         .and_then(|value| value.as_array().cloned())
@@ -75,7 +75,7 @@ impl Grant<'_, '_> {
     ) -> RuleResult {
         match recruit::custom_ticket_effect(self.run.detail, id) {
             Some(TicketEffect::Cure) => {
-                if count > 0 && !rogue_2_combat::purify_candidates(self.current).is_empty() {
+                if count > 0 && !rogue_2_battle::purify_candidates(self.current).is_empty() {
                     self.recruit_tickets(id, 1, origin)?;
                 }
                 Ok(())
