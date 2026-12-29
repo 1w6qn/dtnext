@@ -137,6 +137,7 @@ impl Settlement<'_, super::cost::Cost> {
                 &crate::equipment_mission::EquipBattleInput {
                     stage_id: &self.stage.stage_id,
                     complete_state: self.outcome.complete_state,
+                    runs: self.phase.runs,
                     squad: &self.outcome.squad,
                     assist_char: self.pending.field_str("assistFriend"),
                     stats,

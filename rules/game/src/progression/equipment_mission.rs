@@ -21,6 +21,7 @@ pub struct EquipMissionAdvance {
 pub struct EquipBattleInput<'a> {
     pub stage_id: &'a str,
     pub complete_state: i64,
+    pub runs: i64,
     pub squad: &'a Value,
     /// 助战干员的战斗形态 ID。助战独立于开战编队的自有槽位。
     pub assist_char: Option<&'a str>,
@@ -303,6 +304,7 @@ impl StatView {
 struct BattleCtx {
     stage_id: String,
     complete_state: i64,
+    runs: i64,
     assist_char: Option<String>,
     /// 编队槽位数，含助战。
     member_count: usize,
@@ -315,6 +317,7 @@ impl BattleCtx {
         let mut ctx = BattleCtx {
             stage_id: input.stage_id.to_string(),
             complete_state: input.complete_state,
+            runs: input.runs,
             assist_char: None,
             member_count: 0,
             has_unresolved_member: false,
@@ -583,13 +586,15 @@ impl MissionGoal {
     fn next_progress(
         &self, package: &Package, ctx: &BattleCtx, stats: &StatView, id: &str, current: i64, target: i64,
     ) -> Option<i64> {
+        // 倍战折算通关场次。累计伤害、击杀等数值尚无按倍率结算的实测依据。
+        let advance = |delta| current.saturating_add(delta).min(target);
         match self {
             Self::Total(_, counter) => {
                 let delta = counter.value(stats, id)?;
-                (delta > 0).then(|| current.saturating_add(delta).min(target))
+                (delta > 0).then(|| advance(delta))
             }
             Self::Battles(_, condition) => {
-                condition.matches(package, ctx, stats, id)?.then(|| current.saturating_add(1))
+                condition.matches(package, ctx, stats, id)?.then(|| advance(ctx.runs))
             }
             Self::Stage { rank, stages, condition } => {
                 if ctx.complete_state < *rank

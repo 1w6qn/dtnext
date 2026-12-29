@@ -373,7 +373,8 @@ pub(crate) fn plot_reward(
         "main16_spitem_2" => battle_stats::trap_defeats(
             &stats["extraBattleInfo"], enemies, &stats["charStats"], "trap_272_nomstn",
         ) >= 7,
-        // 17-18 需击碎全部防火墙漏洞，首领击杀数不能证明此条件。
+        // 17-18 的 main17_spitem_1 需击碎全部防火墙漏洞。kill_murad 在点击前就已记录，
+        // musnake_heal_self 记录首领回血，两者和首领击杀数都不能证明破墙。
         _ => false,
     };
     earned.then(|| RewardBundle::new(id, 1, "PLOT_ITEM"))
