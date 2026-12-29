@@ -15,7 +15,7 @@ pub use clock::*;
 pub use elapsed::{advance_building, fast_forward_work, next_skill_boundary};
 pub(crate) use elapsed::project_labor_speed;
 pub(crate) use hire::hire_stock_full;
-pub use hire::refresh_hire_timeline;
+pub use hire::{available_hire_refresh, refresh_hire_timeline};
 
 pub const MAX_CHAR_AP: f64 = crate::mood::MAX_AP as f64;
 

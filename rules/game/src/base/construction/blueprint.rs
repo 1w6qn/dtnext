@@ -23,18 +23,67 @@ pub(crate) fn seed_maxed_slots(state: &mut PlayerState, package: &Package, now: 
     state.set_value(&["building", "layout"], Value::String(layout))?;
     let mut capacity = root.require_i64("InitMaxLabor")?.max(0);
     for (id, slot) in key_values(Some(slots)) {
+        capacity = capacity.saturating_add(slot.require_i64("ProvideLabor")?.max(0));
         if id == control {
             write_cleared_slot(state, id, Some("CONTROL"), max_control)?;
             touch_max_level(state, "CONTROL", max_control)?;
         } else {
             let passage = passage_room(slot.enum_value("Category").or_internal("满配基建缺少槽位分类")?);
             write_cleared_slot(state, id, passage, i64::from(passage.is_some()))?;
-            capacity = capacity.saturating_add(slot.require_i64("ProvideLabor")?.max(0));
         }
     }
-    state.set_value(&["building", "status", "labor"], serde_json::json!({
-        "value":capacity,"maxValue":capacity,"lastUpdateTime":now,"buffSpeed":0,"processPoint":0.0,
-    }))?;
+    state.set_value(&["building", "status", "labor"], opening::initial_labor(capacity, now))?;
+    Ok(())
+}
+
+// 旧满档的中枢和通道没有施工时间，其余设施均在同一秒满级完工。
+// 只补漏计的中枢容量，不补发无人机，也不推断普通档的历史上限。
+pub(super) fn repair_maxed_capacity(
+    state: &mut PlayerState, package: &Package, slots: &Slots,
+) -> RuleResult {
+    let path = ["building", "status", "labor", "maxValue"];
+    let Some(current) = state.get_i64(&path) else { return Ok(()) };
+    let Some(layout) = state.get_str(&["building", "layout"]) else { return Ok(()) };
+    let Some(authored) = package.building_layout(&layout).and_then(|row| row.list("Slots")) else {
+        return Ok(());
+    };
+    if authored.len() != slots.len() {
+        return Ok(());
+    }
+    let root = package.root(BUILDING_TABLE).or_internal("缺少基建表")?;
+    let control = root.require_str("ControlSlotId")?;
+    let mut capacity = root.require_i64("InitMaxLabor")?;
+    let mut omitted = 0;
+    for (id, slot) in key_values(Some(authored)) {
+        let provided = slot.require_i64("ProvideLabor")?;
+        capacity += provided;
+        if id == control {
+            omitted = provided;
+        }
+    }
+    if omitted <= 0 || current != capacity - omitted {
+        return Ok(());
+    }
+    let mut finished_at = None;
+    for (id, _) in key_values(Some(authored)) {
+        let Some(slot) = slots.get(id) else { return Ok(()) };
+        let Some(room) = slot.get_str("roomId") else { return Ok(()) };
+        let Some(level) = room_max_level(package, &room) else { return Ok(()) };
+        if slot.get_i64("state") != Some(2) || slot.get_i64("level") != Some(level)
+            || (id == control) != (room == "CONTROL")
+        {
+            return Ok(());
+        }
+        let Some(ts) = slot.get_i64("completeConstructTime") else { return Ok(()) };
+        if matches!(room.as_ref(), "CONTROL" | ELEVATOR_ROOM | CORRIDOR_ROOM) {
+            if ts != -1 { return Ok(()) }
+        } else if ts <= 0 || *finished_at.get_or_insert(ts) != ts {
+            return Ok(());
+        }
+    }
+    if finished_at.is_some() {
+        state.set_i64(&path, capacity)?;
+    }
     Ok(())
 }
 
@@ -102,9 +151,9 @@ fn plan_maxed_base_layout(
         let mut selected = Vec::new();
         let Some(required) = RoomFootprint::for_room(package, room) else { return selected; };
         empty.retain(|id| {
-            if selected.len() < limit && (id == meeting) == (room == "MEETING")
+            if selected.len() < limit
                 && footprints.get(id.as_str()).and_then(Option::as_ref)
-                    .is_some_and(|slot| slot.accepts(&required))
+                    .is_some_and(|slot| slot.allows(id, &required, room, meeting))
             {
                 selected.push(id.clone());
                 false

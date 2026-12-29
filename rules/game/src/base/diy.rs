@@ -16,7 +16,10 @@ pub struct DiyLevelOutcome {
 }
 
 pub fn upgrade_diy_level(state: &mut PlayerState, now: i64) -> Result<DiyLevelOutcome> {
-    let boundary = crate::reset::next_daily_boundary(now);
+    let daily = crate::reset::next_daily_boundary(now);
+    let boundary = state.get_i64(&["event", "building"])
+        .filter(|&event| event > now && event < daily)
+        .unwrap_or(daily);
     let changed = state.set_i64(&["event", "building"], boundary)?;
     Ok(DiyLevelOutcome {
         event_building: boundary,
@@ -97,7 +100,7 @@ pub fn change_diy_solution(
     state.set_value(&["building", "rooms", &room, room_slot_id, "diySolution"], solution)?;
     if !meeting {
         state.set_i64(&["building", "rooms", &room, room_slot_id, "comfort"], comfort)?;
-        if let Some(package) = package.filter(|_| comfort > 0) {
+        if let Some(package) = package.filter(|_| room == "DORMITORY" && comfort > 0) {
             dtnext_rules_core::mission::on_diy_comfort(state, package, comfort)?;
         }
     }
@@ -222,7 +225,9 @@ pub fn reproject_room_comfort(
     } else if known.is_none() && effective < basis {
         crate::ext::ext_set_i64(state, &fallback, basis)?;
     }
-    state.set_i64(&path, effective)?;
+    if state.set_i64(&path, effective)? && kind == "DORMITORY" && effective > 0 {
+        dtnext_rules_core::mission::on_diy_comfort(state, package, effective)?;
+    }
     Ok(())
 }
 

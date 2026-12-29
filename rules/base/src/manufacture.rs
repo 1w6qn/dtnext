@@ -4,6 +4,7 @@ mod settlement;
 mod solution;
 mod staffing;
 mod warehouse;
+mod work_time;
 
 use settlement::merged_costs;
 pub use settlement::{settle_manufacture, SettleOutcome};
@@ -228,6 +229,11 @@ pub fn accrue_manufacture_with(
     } else {
         0
     };
+    if work.limit > 0 {
+        let seconds = work_ratio(formula.work_left(work.limit, work.progress), speed)
+            .ceil().clamp(0.0, elapsed as f64);
+        work_time::advance(state, slot_id, formula, produced, seconds, process_point / speed)?;
+    }
     let output_solution_cnt = state.get_i64_or_zero(&path(slot_id, "outputSolutionCnt"))
         + produced;
     // 即便没有产出也推进时钟，否则下次会重复累计。

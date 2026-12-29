@@ -42,10 +42,14 @@ pub struct ResourcePointCtx {
 }
 
 fn ctx_from_slots(
+    state: &mut PlayerState,
     slots: &[RoomSlot],
     exclude_private_facility_level: bool,
 ) -> ResourcePointCtx {
-    let mut ctx = ResourcePointCtx::default();
+    let mut ctx = ResourcePointCtx {
+        extra_recruit_slots: extra_recruit_slots(state, slots),
+        ..ResourcePointCtx::default()
+    };
     for RoomSlot { room_type, level, members, .. } in slots {
         if room_type != "CORRIDOR"
             && room_type != "ELEVATOR"
@@ -57,25 +61,35 @@ fn ctx_from_slots(
             ctx.dorm_occupants += members.len() as i64;
             ctx.dorm_level_sum += *level;
         }
-        if room_type == "HIRE" {
-            ctx.extra_recruit_slots = ctx.extra_recruit_slots.max((*level).max(0));
-        }
     }
     ctx
 }
 
-/// 额外招募位不含初始位。异常存档可能有多个办公室，取最高等级以免重复计算。
-pub(crate) fn extra_recruit_slots(slots: &[RoomSlot]) -> i64 {
-    slots
+// 2.8.01 与公开招募表一致，通关 0-2 开放前两位，办公室二、三级各开放一位。
+pub(crate) const INITIAL_RECRUIT_SLOTS: i64 = 2;
+const OFFICE_SLOTS: [(&str, i64); 2] = [("2", 2), ("3", 3)];
+
+fn unlocked_office_slots(state: &mut PlayerState, level: i64) -> i64 {
+    // 竣工即生效，不等下次同步招募页。已开放的槽位与公开招募一样保留。
+    OFFICE_SLOTS.iter().filter(|&&(id, required)| {
+        level >= required
+            || matches!(state.get_i64(&["recruit", "normal", "slots", id, "state"]), Some(1..=3))
+    }).count() as i64
+}
+
+pub(crate) fn extra_recruit_slots(state: &mut PlayerState, slots: &[RoomSlot]) -> i64 {
+    let level = slots
         .iter()
         .filter(|slot| slot.room_type == "HIRE")
-        .map(|slot| slot.level.max(0))
+        .map(|slot| slot.level)
         .max()
-        .unwrap_or(0)
+        .unwrap_or(0);
+    unlocked_office_slots(state, level)
 }
 
 pub fn extra_recruit_slots_from_state(state: &mut PlayerState) -> i64 {
-    crate::construction::highest_level(state, "HIRE")
+    let level = crate::construction::highest_level(state, "HIRE");
+    unlocked_office_slots(state, level)
 }
 
 /// 「每有 N 名…」的步长：N 既可能是富文本标签，也可能是纯数字（官方中枢技能用纯数字）。
@@ -153,7 +167,8 @@ fn ctx_from_active(
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: Option<&Package>,
 ) -> ResourcePointCtx {
-    let mut ctx = ctx_from_slots(slots, facility_level_scope_enabled(state));
+    let exclude_private = facility_level_scope_enabled(state);
+    let mut ctx = ctx_from_slots(state, slots, exclude_private);
     let package = some_or!(package, return ctx);
     let mut control = Vec::new();
     let mut external = Vec::new();

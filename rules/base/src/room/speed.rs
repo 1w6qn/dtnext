@@ -188,9 +188,7 @@ fn count_scaled_value(
         return Some(gold_line_value(description, gold_lines));
     }
     if let Some(anchor) = description.find("每个招募位") {
-        // 办公室等级就是「不含初始位」的额外招募位数。`hire_spd&clue` 的首个百分比是
-        // 基础联络速度（每招募位的线索速度在第二个百分比）；`hire_spd_cost&extra` 则只有
-        // 每招募位百分比。按百分比与「每个招募位」的先后顺序区分，避免把两者相加。
+        // hire_spd&clue 的第二个百分比只作用于线索。hire_spd_cost&extra 仅有按位联络加成。
         if let Some(base) = parse_percent_values(&description[..anchor]).last() {
             return Some(*base);
         }

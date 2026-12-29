@@ -22,7 +22,7 @@ enum TendencyEffect {
     NamedFaction { misses: bool },
     CoworkerFactions,
     Board { owned: bool, during_share: bool },
-    UnownedBoardWithPartner(&'static str),
+    UnownedBoardWithPartner,
     ControlMeetingAffinity,
     ControlFaction,
     HireContacts,
@@ -100,7 +100,7 @@ const SKILL_RULES: &[TendencySkillRule] = &[
         room: "MEETING",
         family: "meet_spd&bd",
         tracks_run: false,
-        effect: TendencyEffect::UnownedBoardWithPartner("虎狼丸"),
+        effect: TendencyEffect::UnownedBoardWithPartner,
     },
     TendencySkillRule {
         room: "CONTROL",
@@ -383,15 +383,16 @@ fn choose(
                 } if !during_share || in_share => {
                     board_weights(constants, room, &mut weights, owned);
                 }
-                TendencyEffect::UnownedBoardWithPartner(partner_name)
+                TendencyEffect::UnownedBoardWithPartner
                     if buff.description.contains("尚未拥有的线索") =>
                 {
-                    let paired = buff.buff_id != "meet_spd&bd[999]"
-                        || meeting.iter().any(|other| {
-                            other.inst != worker.inst
-                                && crate::skill_text::character_name(package, &other.char_id)
-                                    == Some(partner_name)
-                        });
+                    let Some(partner) = crate::skill_text::keyword_after(&buff.description, "当与") else {
+                        continue;
+                    };
+                    let paired = meeting.iter().any(|other| {
+                        other.inst != worker.inst
+                            && crate::skill_text::character_name(package, &other.char_id) == Some(partner)
+                    });
                     if paired {
                         board_weights(constants, room, &mut weights, false);
                     }
@@ -450,7 +451,8 @@ fn choose(
             weights[index] += contribution * control_meeting_boost;
         }
     }
-    let recruit_slots = crate::resource_points::extra_recruit_slots_from_state(state).clamp(0, 3);
+    let recruit_slots = crate::resource_points::INITIAL_RECRUIT_SLOTS
+        + crate::resource_points::extra_recruit_slots_from_state(state);
     for worker in &offices {
         for buff in &worker.buffs {
             if !matches!(
@@ -468,7 +470,7 @@ fn choose(
                 let run = runs.get(&run_key(&worker.slot, worker.seat, worker.inst, buff));
                 let contacts = run.map_or(0, |run| run.contacts);
                 weights[index] +=
-                    STEP * warmup(run, now) * contacts as f64 * (1 + recruit_slots) as f64 / 4.0;
+                    STEP * warmup(run, now) * contacts as f64 * recruit_slots as f64 / 4.0;
             }
         }
     }

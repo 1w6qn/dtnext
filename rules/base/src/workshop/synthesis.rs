@@ -18,7 +18,7 @@ pub use probability::{
     extra_outcome_multiplier, forced_drop_from_buffs, forced_drop_item, ForcedDrop,
     workshop_prob_context, WorkshopProbContext, ws_bonus_threshold,
 };
-pub(crate) use probability::charge_skill;
+pub(crate) use probability::{charge_skill, probability_factor};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -63,30 +63,24 @@ activation_switch!(
     enable_workshop_dorm_threshold_fix,
 );
 
-/// 2.7.91 内容包：晶体元件、晶体电路、晶体电子单元；不是原始心情档位条件。
-pub(crate) fn crystal_workshop_skill(buff_id: &str) -> bool {
-    matches!(
-        buff_id,
-        "workshop_formula_cost5[000]" | "workshop_formula_device[070]"
-    )
+/// 2.8.01 的 Targets 只标 F_EVOLVE，技能描述还按主产物区分材料系列和单品。
+pub(crate) fn scoped_outputs(buff_id: &str) -> Option<&'static [&'static str]> {
+    Some(match buff_id {
+        "workshop_formula_device[000]" => &["30062", "30063", "30064"],
+        "workshop_formula_device[020]" => &["30042", "30043", "30044"],
+        "workshop_formula_device[021]" | "workshop_formula_cost5[100]" => &["30043"],
+        "workshop_formula_device[030]" => &["30032", "30033", "30034"],
+        "workshop_formula_device[050]" => &["30012", "30013", "30014"],
+        "workshop_formula_device[060]" => &["30052", "30053", "30054"],
+        "workshop_formula_device[070]" | "workshop_formula_cost5[000]" => &["31033", "31034", "30145"],
+        "workshop_formula_device[080]" => &["31094", "30165"],
+        "workshop_formula_device[111]" => &["31024"],
+        _ => return None,
+    })
 }
 
-pub(crate) fn iron_group_workshop_skill(buff_id: &str) -> bool {
-    matches!(
-        buff_id,
-        "workshop_formula_cost5[100]" | "workshop_formula_device[021]"
-    )
-}
-
-fn skill_matches_item(
-    buff: &ActiveBuff,
-    formula: &WorkshopFormula,
-    fixed: bool,
-) -> bool {
-    // 合成时对适用物品的限制独立于基建时钟。
-    (!fixed || !crystal_workshop_skill(&buff.buff_id)
-        || matches!(formula.item_id.as_str(), "31033" | "31034" | "30145"))
-        && (!iron_group_workshop_skill(&buff.buff_id) || formula.item_id == "30043")
+pub(crate) fn skill_matches_item(buff: &ActiveBuff, formula: &WorkshopFormula) -> bool {
+    scoped_outputs(&buff.buff_id).is_none_or(|ids| ids.contains(&formula.item_id.as_str()))
 }
 
 pub use crate::formula_unlock::{RoomRequirement as UnlockRoom, StageRequirement as UnlockStage};
@@ -143,6 +137,22 @@ pub struct SynthesisPlan {
     pub no_addition: Option<i64>,
 }
 
+pub(crate) fn buff_context(
+    state: &mut PlayerState,
+    package: &Package,
+    buffs: &[ActiveBuff],
+) -> RuleResult<WorkshopProbContext> {
+    if buffs.iter().any(|buff| buff.description.contains("<$cc.bd_")) {
+        let catalog = WorkshopCatalog::load(package);
+        return workshop_prob_context(state, &catalog.names, Some(package));
+    }
+    if buffs.iter().any(|buff| buff.description.contains("宿舍")) {
+        let catalog = WorkshopCatalog::load(package);
+        return Ok(probability::dorm_context(state, &catalog.names));
+    }
+    Ok(WorkshopProbContext::default())
+}
+
 pub fn plan_workshop_synthesis(
     state: &mut PlayerState,
     package: &Package,
@@ -169,11 +179,7 @@ pub fn plan_workshop_synthesis(
     let buffs = working.map_or_else(Vec::new, |(_, operator, _)| {
         operator.buffs(package, WORKSHOP_ROOM, false)
     });
-    let prob_ctx = if can_bonus {
-        workshop_prob_context(state, &catalog.names, Some(package))?
-    } else {
-        WorkshopProbContext::default()
-    };
+    let prob_ctx = buff_context(state, package, &buffs)?;
     let fixed_ap_cost = fixed_workshop_ap_cost_enabled(state);
     let (ap_cost_per, gold_cost_per) = if can_bonus {
         (

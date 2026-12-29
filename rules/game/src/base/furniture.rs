@@ -258,7 +258,13 @@ pub fn decompose_furniture(
         return Ok(out);
     };
     let owned = entry["count"].i64_or_zero();
-    let in_use = entry["inUse"].i64_or_zero().max(0);
+    // 导入档的 inUse 可能少于实际摆放数，装扮预设不占库存。
+    let placed: i64 = state.object_rows(&["building", "rooms"]).into_iter().flatten()
+        .flat_map(|(_, rooms)| rooms.entries())
+        .filter_map(|(_, room)| room.get_value("diySolution"))
+        .map(|solution| placed_ids(&solution).filter(|id| *id == furni_id).count() as i64)
+        .sum();
+    let in_use = entry["inUse"].i64_or_zero().max(placed);
     let available = owned.saturating_sub(in_use);
     if available < times {
         out.reject = Some(DecomposeReject::NotEnough);
@@ -268,6 +274,9 @@ pub fn decompose_furniture(
         .ok_or_else(|| RuleError::bad_request("内容包未定义该家具的分解产物"))?;
     let remaining = owned - times;
     state.set_i64(&["building", "furniture", furni_id, "count"], remaining)?;
+    if placed > entry["inUse"].i64_or_zero() {
+        state.set_i64(&["building", "furniture", furni_id, "inUse"], placed)?;
+    }
     let total = per.saturating_mul(times);
     if total > 0 {
         Resource::Inventory(product_id).credit(state, total)?;

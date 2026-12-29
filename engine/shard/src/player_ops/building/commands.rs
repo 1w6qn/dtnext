@@ -62,7 +62,7 @@ clue_operations! { |player, clue, package, now, outcome|
     TakeBoard { ty: String } => rules::take_clue_from_board(ty)
         log(changed = outcome.changed, board = %ty, "takeClueFromBoard")
         => Ok(player.delta_reply(response::building_take_clue_from_board_body));
-    DeleteOwn { clue_id: String } => rules::delete_own_clue(clue, clue_id)
+    DeleteOwn { clue_id: String } => rules::delete_own_clue(clue, clue_id, package, now)
         log(deleted = outcome.deleted, social_point = outcome.social_point, "deleteOwnClue")
         => Ok(player.delta_reply(response::building_delete_own_clue_body));
     DeleteReceive { clue_id: String } => rules::delete_receive_clue(clue_id)
@@ -117,7 +117,7 @@ player_operation! { |uid, now|
             )?;
             operation_info!("player::building::staffing", auto = outcome.auto,
                 changed = outcome.changed_count, slots = ?outcome.changed_slots, "batchChangeWorkChar applied");
-            let push = crate::building::batch_push("buildingBatchChangeWorkChar", outcome.changed_count);
+            let push = crate::building::batch_push("buildingBatchChangeWorkChar", outcome.changed_slots.len());
             Ok(player.delta_reply(|delta| response::building_batch_change_work_char_body(delta, push.as_deref())))
         });
     BatchRestChar { char_inst_ids: Option<Vec<i64>> } [Ordinary] =>
@@ -125,7 +125,7 @@ player_operation! { |uid, now|
             let outcome = dtnext_rules::batch_rest_char(&mut player.player, package, now, char_inst_ids.as_deref())?;
             operation_info!("player::building::staffing", removed = outcome.removed,
                 filled = outcome.filled, changed = outcome.changed, "batchRestChar applied");
-            let push = crate::building::batch_push("buildingBatchRestChar", outcome.removed + outcome.filled);
+            let push = crate::building::batch_push("buildingBatchRestChar", outcome.filled);
             Ok(player.delta_reply(|delta| response::building_batch_rest_char_body(delta, push.as_deref())))
         });
     UseOnePresetQueue { room_slot_id: String, index: Option<i64> } [Ordinary] =>

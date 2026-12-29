@@ -84,7 +84,8 @@ impl ShardWorker {
         take_delta: bool,
     ) -> ShardResult<SocialCommandResult> {
         use dtnext_store::wal::AppendDurability;
-        if matches!(action, "visit" | "gift" | "startShare" | "shareReward") {
+        let building_action = matches!(action, "visit" | "gift" | "startShare" | "shareReward");
+        if building_action {
             crate::execution::Periods::Ordinary.prepare(self, uid, now)?;
         }
         // 收件变更和防重记录落盘后才能确认。发送端丢失 ack 时按相同事件 ID 重投。
@@ -96,9 +97,12 @@ impl ShardWorker {
         self.request(uid, now, persist::OP_SOCIAL_COMMIT)
             .durability(durability)
             .require_store("社交写入需要可用的持久化日志")
-            .commit_action(|candidate, package| {
+            .commit_with(|receipt, candidate, package| {
                 let package = package.ok_or_else(|| ShardError::internal("社交内容包未加载"))?;
                 let state = &mut candidate.player;
+                if building_action {
+                    crate::building::initialize_current_building_skill_scope(state, receipt.resources(), now)?;
+                }
                 if !take_delta {
                     if let Some(id) = args.get("id").and_then(serde_json::Value::as_str) {
                         let duplicate = match action {

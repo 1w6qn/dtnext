@@ -62,52 +62,35 @@ pub(super) fn find_room<'a>(
     rooms: &'a Map<String, Value>,
     char_inst_id: Option<i64>,
     target_skill: Option<i64>,
-    waiting_only: bool,
+    for_upgrade: bool,
 ) -> Option<TrainingRoom<'a>> {
     rooms
         .iter()
         .filter(|(_, room)| {
             let inst = trainee_inst(room);
-            if let Some(wanted) = char_inst_id {
-                return inst > 0 && inst == wanted;
+            if inst <= 0 || char_inst_id.is_some_and(|wanted| inst != wanted) {
+                return false;
             }
-            let stored = trainee_skill(room).unwrap_or(-1);
-            inst > 0
-                && (!waiting_only || trainee_state(room) == SEAT_WAITING)
-                && target_skill.is_none_or(|wanted| stored == -1 || stored == wanted)
+            match trainee_state(room) {
+                SEAT_WAITING => for_upgrade,
+                SEAT_TRAINING | SEAT_COMPLETE => (for_upgrade || trainee_state(room) == SEAT_COMPLETE)
+                    && target_skill.is_none_or(|wanted| trainee_skill(room) == Some(wanted)),
+                _ => false,
+            }
         })
-        .min_by_key(|(slot, _)| *slot)
-        .map(|(slot, data)| TrainingRoom { slot, data })
-}
-
-pub(super) fn first_training_room(rooms: &Map<String, Value>) -> Option<TrainingRoom<'_>> {
-    rooms
-        .iter()
-        .min_by_key(|(slot, room)| {
-            let occupied = trainee_inst(room) > 0 && trainee_state(room) != SEAT_EMPTY;
-            (occupied, *slot)
-        })
+        .min_by_key(|(slot, room)| (trainee_state(room) != SEAT_WAITING, *slot))
         .map(|(slot, data)| TrainingRoom { slot, data })
 }
 
 pub(super) fn resolve_target(
-    selected: Option<TrainingRoom<'_>>,
-    char_inst_id: Option<i64>,
+    selected: TrainingRoom<'_>,
     target_skill: Option<i64>,
 ) -> Result<(i64, i64), SpecReject> {
-    let inst = char_inst_id
-        .or_else(|| selected.map(|room| trainee_inst(room.data)))
-        .filter(|&inst| inst > 0)
-        .ok_or(SpecReject::NoTrainee)?;
     let skill = target_skill
         .filter(|&index| index >= 0)
-        .or_else(|| {
-            selected
-                .and_then(|room| trainee_skill(room.data))
-                .filter(|&index| index >= 0)
-        })
+        .or_else(|| trainee_skill(selected.data).filter(|&index| index >= 0))
         .ok_or(SpecReject::NoSkill)?;
-    Ok((inst, skill))
+    Ok((trainee_inst(selected.data), skill))
 }
 
 pub(super) fn skill_level_limit(package: &Package, room_level: i64) -> Option<i64> {
@@ -338,35 +321,36 @@ pub(crate) fn refresh_training_speeds(state: &mut PlayerState, now: i64) -> Rule
             .and_then(|trainee| trainee.get("speed"))
             .and_then(Value::as_f64)
             .unwrap_or(f64::NAN);
-        if (current - speed).abs() > 1e-9 {
+        let speed_changed = !current.is_finite() || (current - speed).abs() > 1e-9;
+        if speed_changed {
             state.set_value(&seat_path(&slot_id, "trainee", "speed"), Value::from(speed))?;
             changed += 1;
         }
-        if now > 0 {
-            let inst = trainee_inst(&room);
-            let skill = trainee_skill(&room).unwrap_or(-1);
-            let process = trainee
-                .and_then(|trainee| trainee.get("processPoint"))
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
-            let max_point =
-                crate::ext::ext_get(state, &["building", "trainingMaxPoint", slot_id.as_str()])
-                    .and_then(|value| value.as_f64())
-                    .unwrap_or(0.0);
-            if inst > 0 && skill >= 0 && max_point > 0.0 {
-                let seconds = remaining_training_seconds(max_point, process, speed);
-                let eta = now.saturating_add(seconds.ceil() as i64);
-                let Some(mut edit) = training_skill(state, inst, skill) else {
-                    continue;
-                };
-                if edit.skill().field_i64("completeUpgradeTime") == Some(eta) {
-                    continue;
-                }
-                edit.set_deadline(eta);
-                if edit.save(state, inst)? {
-                    changed += 1;
-                }
+        if now <= 0 {
+            continue;
+        }
+        let inst = trainee_inst(&room);
+        let Some(skill) = trainee_skill(&room) else { continue };
+        let Some(mut edit) = training_skill(state, inst, skill) else { continue };
+        let deadline = edit.skill().field_i64("completeUpgradeTime");
+        let process = room["trainee"]["processPoint"].as_f64().unwrap_or(0.0);
+        let path = ["building", "trainingMaxPoint", slot_id.as_str()];
+        let max_point = match crate::ext::ext_get(state, &path).and_then(|value| value.as_f64()) {
+            Some(total) if total > 0.0 => total,
+            _ if speed_changed && current > 0.0 => {
+                // 导入档只有整秒截止时间。首次换速时按旧速反推剩余工作量，之后保留小数进度。
+                let Some(end) = deadline.filter(|end| *end > now) else { continue };
+                let total = process + (end - now) as f64 * current;
+                crate::ext::ext_set(state, &path, Value::from(total))?;
+                total
             }
+            _ => continue,
+        };
+        let seconds = remaining_training_seconds(max_point, process, speed);
+        let eta = now.saturating_add(seconds.ceil() as i64);
+        if deadline != Some(eta) {
+            edit.set_deadline(eta);
+            changed += usize::from(edit.save(state, inst)?);
         }
     }
     Ok(changed)

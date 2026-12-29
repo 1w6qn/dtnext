@@ -99,6 +99,9 @@ fn create_char(
     changed |= reconcile_skills(state, package, char_inst_id, char_id)?;
     changed |= reconcile_equips(state, char_inst_id, char_id, &char_equips(package, char_id))?;
     dtnext_rules_core::favor::seed_acquired(state, package, &key, char_id)?;
+    if state.object_len(&["building", "roomSlots"]).is_some_and(|count| count > 0) {
+        crate::construction::add_operator(state, &key, char_id, now)?;
+    }
     Ok(changed)
 }
 

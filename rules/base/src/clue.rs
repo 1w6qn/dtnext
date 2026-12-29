@@ -7,8 +7,11 @@ mod guarantee;
 mod speed;
 pub(crate) mod tendency;
 
-pub use accrual::{accrue_meeting, MeetingAccrual, next_clue_completion};
-pub(crate) use accrual::{accrue_meeting_interval, collection_blocked, next_clue_completion_at};
+pub use accrual::{accrue_meeting, initialize_collection, MeetingAccrual};
+pub(crate) use accrual::{
+    accrue_meeting_interval, collection_blocked, enable_remaining_points, next_clue_completion_at,
+    refresh_collection, REMAINING_POINTS,
+};
 pub use gifts::{
     accept_clue_gift, ClueBoxOutcome, duplicate_giftable_clues, get_clue_box, held_clue_types,
     prepare_clue_gift, receive_clue_to_stock_at, ReceiveClueOutcome, refresh_received_clue_day,
@@ -121,7 +124,7 @@ fn parse_clue_constants(package: &Package) -> RuleResult<ClueConstants> {
     })
 }
 
-const ROOM_FIELDS: [&str; 10] = [
+const ROOM_FIELDS: [&str; 11] = [
     "ownStock",
     "receiveStock",
     "board",
@@ -129,6 +132,7 @@ const ROOM_FIELDS: [&str; 10] = [
     "socialReward",
     "infoShare",
     "received",
+    "state",
     "speed",
     "processPoint",
     "lastUpdateTime",
@@ -203,12 +207,12 @@ fn refresh_daily_boundary(
     now: i64,
 ) -> RuleResult<bool> {
     let today = crate::reset::game_day_key(now);
-    let previous = ext_get_i64(state, &DAILY_CLUE_DAY);
+    let previous = ext_get_i64(state, &DAILY_CLUE_DAY).or_else(|| crate::reset::imported_day(state));
     if previous.is_some_and(|day| day >= today) {
         return Ok(false);
     }
     ext_set_i64(state, &DAILY_CLUE_DAY, today)?;
-    // 导入时当日尚未领取的线索保留原 ID，不能重抽或再次发放此前已领的信用。
+    // 未记录导入日期时，保留同日尚未领取的线索和已领取的信用状态。
     if previous.is_none() && room["dailyReward"].is_object()
         && room.field_i64("lastUpdateTime").is_some_and(|ts| crate::reset::game_day_key(ts) == today)
     {
@@ -217,13 +221,29 @@ fn refresh_daily_boundary(
     let staffed = crate::construction::completed_room_level(state, slot, "MEETING").is_some_and(|level| level > 0)
         && room_members(state, slot).next().is_some();
     if staffed {
-        let (clue, _, _) = make_clue(state, constants, now, (now, [1, 2, 3]), None, None)?;
-        room["dailyReward"] = clue;
+        let producers = clue_producers(state, slot)?;
+        room["dailyReward"] = make_clue(state, constants, now, (now, [1, 2, 3]), None, None, producers)?;
         room["socialReward"]["daily"] = json!(constants.output_basic_bonus);
     } else {
         room["dailyReward"] = Value::Null;
     }
     Ok(true)
+}
+
+fn clue_producers(state: &mut PlayerState, slot: &str) -> RuleResult<Vec<Value>> {
+    room_members(state, slot).map(|inst| {
+        let key = inst.to_string();
+        let operator = Operator::read(state, &key).or_internal("会客室进驻干员不存在")?;
+        let mut producer = json!({
+            "charId": operator.id,
+            "level": operator.level,
+            "evolvePhase": operator.phase,
+        });
+        if let Some(skin) = state.get_str(&["troop", "chars", &key, "skin"]) {
+            producer["skin"] = Value::String(skin);
+        }
+        Ok(producer)
+    }).collect()
 }
 
 fn make_clue(
@@ -233,11 +253,16 @@ fn make_clue(
     (seed_time, [faction_salt, number_salt, serial_salt]): (i64, [u64; 3]),
     stable_serial: Option<i64>,
     guaranteed: Option<&str>,
-) -> RuleResult<(Value, String, String)> {
+    producers: Vec<Value>,
+) -> RuleResult<Value> {
     let uid = state.uid()
         .unwrap_or_else(|| "0".to_string());
     let nick_name = state.get_str(&["status", "nickName"]).unwrap_or_default();
-    let nick_number = state.get_str(&["status", "nickNumber"]).unwrap_or_default();
+    let nick_number = match state.get(&["status", "nickNumber"]) {
+        Some(Value::String(text)) => text,
+        Some(Value::Number(number)) => number.to_string(),
+        _ => String::new(),
+    };
     let faction =
         guaranteed.map_or_else(|| pick_faction(constants, &uid, seed_time, faction_salt), str::to_owned);
     let variants = constants.numbers.get(&faction).or_internal("线索阵营未配置")?;
@@ -247,17 +272,16 @@ fn make_clue(
     let clue_id = format!("{uid}#{serial}#{now}");
     // 原生线索的 uid 为 int，本地非数字账号仍保留自己的标识。
     let sender = uid.parse::<i32>().map(Value::from).unwrap_or_else(|_| Value::String(uid));
-    let clue = json!({
+    Ok(json!({
         "id": clue_id,
         "type": faction,
         "number": number,
         "uid": sender,
         "name": nick_name,
         "nickNum": nick_number,
-        "chars": [],
+        "chars": producers,
         "inUse": 0,
-    });
-    Ok((clue, clue_id, faction))
+    }))
 }
 
 pub(crate) const STOCK_KEYS: [&str; 2] = ["ownStock", "receiveStock"];
@@ -447,8 +471,15 @@ pub fn delete_own_clue(
     state: &mut PlayerState,
     constants: &ClueConstants,
     clue_id: &str,
+    package: Option<&Package>,
+    now: i64,
 ) -> RuleResult<DeleteClueOutcome> {
-    delete_clue(state, clue_id, "ownStock", Some(constants.recycle_bonus))
+    let outcome = delete_clue(state, clue_id, "ownStock", Some(constants.recycle_bonus))?;
+    if outcome.deleted {
+        let package = package.or_internal("线索回收需要内容包")?;
+        accrual::resume_collection(state, package, constants, now)?;
+    }
+    Ok(outcome)
 }
 
 pub fn delete_receive_clue(state: &mut PlayerState, clue_id: &str) -> RuleResult<DeleteClueOutcome> {
@@ -500,6 +531,13 @@ pub struct MeetingRewardOutcome {
     pub rewards: Vec<crate::RewardBundle>,
 }
 
+fn pending_credit(value: &Value, unit: i64) -> i64 {
+    match value {
+        Value::Bool(true) => unit,
+        _ => value.as_i64().unwrap_or(0),
+    }
+}
+
 pub fn get_meetingroom_reward(
     state: &mut PlayerState, constants: &ClueConstants,
 ) -> RuleResult<MeetingRewardOutcome> {
@@ -508,11 +546,7 @@ pub fn get_meetingroom_reward(
     let mut amount = 0i64;
     // 抓包中的 socialReward 存各来源累计值。客户端读作布尔开关，领取时每个来源单列一个奖励。
     for (key, bonus) in [("daily", constants.output_basic_bonus), ("search", constants.output_operators_bonus)] {
-        let pending = &old["socialReward"][key];
-        let credit = match pending {
-            Value::Bool(true) => bonus,
-            _ => pending.as_i64().unwrap_or(0),
-        };
+        let credit = pending_credit(&old["socialReward"][key], bonus);
         if credit > 0 {
             amount = amount.checked_add(credit).or_internal("会客室待领信用溢出")?;
             outcome.rewards.push(crate::RewardBundle::new("SOCIAL_PT", credit, "SOCIAL_PT"));

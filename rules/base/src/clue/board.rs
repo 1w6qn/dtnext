@@ -262,11 +262,12 @@ pub fn start_info_share_session(state: &mut PlayerState, package: &Package, now:
     state.set_value(&["building", "rooms", "MEETING", &slot, "infoShare"], json!({"ts":deadline,"reward":0}))?;
     ext_set(state, &["meetingBoard", "infoShare"], json!({"deadline":deadline}))?;
     ext_set(state, &["socialRelations", "shareVisitors"], json!({"share":deadline,"visitors":{}}))?;
+    super::accrual::resume_collection(state, package, &constants, now)?;
     crate::mission::on_start_info_share(state, package, now)?;
     Ok(())
 }
 
-pub fn building_visitors(state: &mut PlayerState, now: i64) -> Value {
+pub fn building_visitors(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Value> {
     let recent = ext_get(state, &["socialRelations", "visitors"]);
     let deadline = meeting_slot(state)
         .and_then(|slot| state.get_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"]))
@@ -283,9 +284,21 @@ pub fn building_visitors(state: &mut PlayerState, now: i64) -> Value {
     };
     let mut response = json!({"share": deadline});
     // 访客助理仅展示 24 小时，交流结算则保留整个会话的访客。
-    response["recent"] = valid(recent, now.saturating_sub(86_400).max(0));
+    let mut recent = valid(recent, now.saturating_sub(86_400).max(0));
+    if let (Some(level), Some(visitors)) = (meeting_slot_level(state), recent.as_object_mut()) {
+        let limit = crate::construction::facility_phase(package, "MeetingData", level)
+            .and_then(|row| row.i64("MaxVisitorNum"))
+            .and_then(|n| usize::try_from(n).ok())
+            .or_internal("内容包缺少会客室访客上限")?;
+        if visitors.len() > limit {
+            let mut ordered: Vec<_> = std::mem::take(visitors).into_iter().collect();
+            ordered.sort_unstable_by(|(a, at), (b, bt)| bt.as_i64().cmp(&at.as_i64()).then_with(|| a.cmp(b)));
+            visitors.extend(ordered.into_iter().take(limit));
+        }
+    }
+    response["recent"] = recent;
     response["sharing"] = valid(sharing, 0);
-    response
+    Ok(response)
 }
 
 /// 访客人数仅用于展示，发起者奖励固定为 InitiatorBonus。

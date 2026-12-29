@@ -29,7 +29,12 @@ fn clause_between<'a>(text: &'a str, anchor: &str) -> Option<&'a str> {
     Some(&rest[..end])
 }
 
-pub(crate) fn parse_cost_rule(description: &str, buff_id: &str, fixed: bool) -> Option<CostRule> {
+pub(crate) fn parse_cost_rule(
+    description: &str,
+    buff_id: &str,
+    fixed: bool,
+    ctx: &WorkshopProbContext,
+) -> Option<CostRule> {
     let (kind, need, threshold, anchor) = if description.contains("心情消耗恒定为") {
         (CostRuleKind::Absolute, 0.0, false, "心情消耗恒定为")
     } else if let Some(need) = first_tag_number_after(description, "心情消耗为") {
@@ -46,11 +51,20 @@ pub(crate) fn parse_cost_rule(description: &str, buff_id: &str, fixed: bool) -> 
     } else {
         return None;
     };
+    let mut amount = first_tag_number_after(description, anchor)?;
+    if description.contains("宿舍内每有") {
+        let (threshold, step) = dorm_cost_condition(description)?;
+        let groups = ctx.dorm_low_mood(threshold).checked_div(step)?;
+        if groups == 0 {
+            return None;
+        }
+        amount *= groups as f64;
+    }
     Some(CostRule {
         kind,
         need,
         threshold,
-        amount: first_tag_number_after(description, anchor)?,
+        amount,
     })
 }
 
@@ -76,16 +90,10 @@ fn collect_cost_rules(
 ) -> Vec<CostRule> {
     let mut by_group: BTreeMap<&str, CostRule> = BTreeMap::new();
     for buff in buffs {
-        if !skill_matches_item(buff, formula, fixed) || !cost_targets_match(buff, formula) {
+        if !skill_matches_item(buff, formula) || !cost_targets_match(buff, formula) {
             continue;
         }
-        if buff.description.contains("宿舍内每有") {
-            let (threshold, step) = some_or!(dorm_cost_condition(&buff.description), continue);
-            if ctx.dorm_low_mood(threshold) < step {
-                continue;
-            }
-        }
-        let rule = some_or!(parse_cost_rule(&buff.description, &buff.buff_id, fixed), continue);
+        let rule = some_or!(parse_cost_rule(&buff.description, &buff.buff_id, fixed, ctx), continue);
         let group = buff_group_key(&buff.buff_id);
         let better = by_group.get(group).is_none_or(|prev| {
             (rule.kind == CostRuleKind::Absolute, rule.need)

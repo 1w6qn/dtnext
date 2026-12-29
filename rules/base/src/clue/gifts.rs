@@ -97,8 +97,7 @@ fn proven_received_clue(state: &mut PlayerState, clue: &Value, recipient: &str) 
 }
 
 /// 按自有库顺序返回可快捷赠送的 (线索 ID, 阵营)，每个阵营保留首张未置入线索。
-pub fn duplicate_giftable_clues(state: &mut PlayerState, now: i64) -> Vec<(String, String)> {
-    let uid = some_or!(state.get(&["status", "uid"]).as_ref().and_then(clue_uid), return Vec::new());
+pub fn duplicate_giftable_clues(state: &mut PlayerState, uid: &str, now: i64) -> Vec<(String, String)> {
     let (_, room) = some_or!(load_meeting(state), return Vec::new());
     let own = some_or!(room.field_array("ownStock"), return Vec::new());
     let mut kept = BTreeSet::new();
@@ -108,7 +107,7 @@ pub fn duplicate_giftable_clues(state: &mut PlayerState, now: i64) -> Vec<(Strin
         let faction = some_or!(clue.field_str("type").filter(|ty| !ty.is_empty()), continue);
         if !giftable_clue(clue, now)
             || room["board"][faction].as_str() == Some(id)
-            || proven_received_clue(state, clue, &uid)
+            || proven_received_clue(state, clue, uid)
         {
             continue;
         }
@@ -133,17 +132,16 @@ pub fn held_clue_types(state: &mut PlayerState, now: i64) -> RuleResult<Option<B
     Ok(Some(held))
 }
 
-/// 调用方负责校验好友关系，跨玩家提交失败时须丢弃源玩家候选态。
+/// 在发送方候选态中与发件箱事件一并提交。账号标识取自所属分片，导入档的 status.uid 可能不同。
 pub fn prepare_clue_gift(
     state: &mut PlayerState,
     constants: &ClueConstants,
     package: &Package,
+    source_uid: &str,
     clue_id: &str,
     friend_id: &str,
     now: i64,
 ) -> RuleResult<Value> {
-    let source_uid = state
-        .get(&["status", "uid"]).and_then(|value| clue_uid(&value)).or_bad_request("线索赠送来源账号无效")?;
     RuleError::reject_if(clue_id.is_empty() || friend_id.is_empty() || friend_id == source_uid, "线索赠送目标无效")?;
     let (slot_id, old) =
         load_meeting(state).or_bad_request("会客室不存在")?;
@@ -153,10 +151,13 @@ pub fn prepare_clue_gift(
     let own = room.get_mut("ownStock").and_then(Value::as_array_mut).or_bad_request("自有线索库存不存在")?;
     let index = find_clue(own, clue_id).or_bad_request("自有线索不存在")?;
     validate_clue_gift(constants, &own[index], now)?;
-    RuleError::reject_if(proven_received_clue(state, &own[index], &source_uid), "好友赠送的线索不能再次赠送")?;
+    RuleError::reject_if(proven_received_clue(state, &own[index], source_uid), "好友赠送的线索不能再次赠送")?;
     let mut gift = own.remove(index);
     gift["ts"] = json!(constants.gift_expiry(now));
     commit_room(state, &slot_id, &old, &room)?;
+    if old.field_i64("processPoint") == Some(0) {
+        super::accrual::resume_collection(state, package, constants, now)?;
+    }
     add_social_point(state, constants.transfer_bonus)?;
     crate::mission::on_send_clue(state, package, now)?;
     Ok(gift)
@@ -166,13 +167,12 @@ pub fn prepare_clue_gift(
 pub fn accept_clue_gift(
     state: &mut PlayerState,
     constants: &ClueConstants,
+    receiver_uid: &str,
     gift: &Value,
     now: i64,
 ) -> RuleResult {
     validate_clue_gift(constants, gift, now)?;
-    let receiver_uid = state
-        .get(&["status", "uid"]).and_then(|value| clue_uid(&value)).or_bad_request("线索接收账号无效")?;
-    if gift.get("uid").and_then(clue_uid).as_deref() == Some(receiver_uid.as_str()) {
+    if gift.get("uid").and_then(clue_uid).as_deref() == Some(receiver_uid) {
         return Err(RuleError::bad_request("不能接收自己的赠送线索"));
     }
     load_meeting(state).or_bad_request("会客室不存在")?;

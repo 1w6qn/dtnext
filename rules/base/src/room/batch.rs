@@ -1,6 +1,7 @@
 use super::assignment::{locked_trainees, tracked_training_conflict, validate_assignment};
 use super::preset::{
     apply_preset, pick_for_slot, pick_highest_ap_preset, positional_changes, preset_exclusions,
+    preset_limit,
 };
 use super::*;
 
@@ -64,19 +65,27 @@ fn apply_batch_change_work_char(
     let mut targets = Vec::new();
     match (room_slot_id, char_inst_ids) {
         (None, _) => {
-            let mut order: Vec<_> = (0..rooms.len()).collect();
-            order.sort_unstable_by_key(|&index| rooms[index].id);
-            let excluded = preset_exclusions(state, &rooms, &locked);
-            for index in order {
-                let room = &rooms[index];
-                // 全局轮换只处理空岗和有涣散干员的工作区，不把健康班组换下来。
+            let mut order = Vec::new();
+            let mut excluded = preset_exclusions(state, &rooms, &locked);
+            for (index, room) in rooms.iter().enumerate() {
+                let Some(kind) = room.row.get_str("roomId") else { continue };
+                if kind == DORMITORY_ROOM || package.is_some_and(|pkg| preset_limit(pkg, &kind).is_none()) {
+                    continue;
+                }
                 let mut stationed = room.occupied().peekable();
                 if stationed.peek().is_some()
                     && !stationed.any(|id| read_building_ap(state, &id.to_string()).is_some_and(|ap| ap <= 0.0))
                 {
-                    continue;
+                    excluded.extend(room.occupied());
+                } else {
+                    order.push(index);
                 }
-                if let Some(group) = pick_highest_ap_preset(state, room, &excluded, package) {
+            }
+            // 全局轮换保留健康班组。跨房预设发生冲突时沿用槽位顺序，后续房间改选可用队列。
+            order.sort_unstable_by_key(|&index| rooms[index].id);
+            for index in order {
+                if let Some(group) = pick_highest_ap_preset(state, &rooms[index], &excluded, package) {
+                    excluded.extend(group.iter().copied().filter(|&id| id > 0));
                     targets.push((index, group));
                 }
             }
@@ -109,7 +118,6 @@ fn apply_batch_change_work_char(
         let locked = locked_trainees(state);
         targets.retain(|(index, group)| tracked_training_conflict(&locked, rooms[*index].id, group).is_none());
     }
-    // 结算会推进训练状态，席位仍由排班写入。跨房抢位以最后一次排班为准。
     let originals: Vec<_> = targets.iter().map(|(index, _)| rooms[*index].members()).collect();
     for (index, group) in &targets {
         apply_preset(state, package, now, &mut rooms, *index, group)?;

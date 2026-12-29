@@ -7,7 +7,7 @@ struct ManufacturedProduct {
     item_id: String,
     count: i64,
     costs: Vec<ManufactCost>,
-    seconds: Option<i64>,
+    seconds: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -48,15 +48,9 @@ impl SettleOutcome {
             crate::medal::settle_manufacture_medals(state, package, now)?;
         }
         for product in &self.products {
-            if let Some(seconds) = product.seconds {
-                crate::report::assist_report_add_manufacture(
-                    state,
-                    now,
-                    &product.item_id,
-                    product.count,
-                    seconds,
-                )?;
-            }
+            crate::report::assist_report_add_manufacture(
+                state, now, &product.item_id, product.count, product.seconds,
+            )?;
         }
         Ok(())
     }
@@ -124,7 +118,7 @@ pub(super) fn collect_room(
     if harvested <= 0 {
         return Ok(harvested);
     }
-    let formula = some_or!(formula_for(state, formulas, slot_id)?, return Ok(harvested));
+    let formula = formula_for(state, formulas, slot_id)?.or_internal("待收取的制造产物缺少配方")?;
     let mut costs = merged_costs(formula.costs)?;
     let mut prepaid = reservation::read(state, slot_id)?;
     let batches = if prepaid.is_some() {
@@ -155,6 +149,7 @@ pub(super) fn collect_room(
         let remain = remain.checked_add(harvested - batches).or_internal("制造排产份数溢出")?;
         set_field(state, slot_id, "remainSolutionCnt", remain)?;
     }
+    let seconds = work_time::collect(state, slot_id, formula.cost_point, batches, harvested)?;
     if batches > 0 {
         if let Some(entry) = prepaid.as_mut() {
             entry.ready = 0;
@@ -166,10 +161,6 @@ pub(super) fn collect_room(
                 costs.iter().map(|cost| (cost.id.as_str(), cost.ty == "GOLD", cost.count)),
             )?;
         }
-        let speed = production_speed(state, slot_id);
-        // 副手报告按旧配方和收货时的有效速度，累计各生产线实际投入的秒数。
-        let seconds = (count > 0 && formula.cost_point > 0 && speed > 0.0)
-            .then(|| (batches as f64 * formula.cost_point as f64 / speed).round() as i64);
         product.credit(state, count)?;
         out.products.push(ManufacturedProduct {
             batches,

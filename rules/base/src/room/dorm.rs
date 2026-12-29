@@ -1,5 +1,5 @@
 use super::assignment::locked_trainees;
-use super::preset::preset_queue_locked;
+use super::preset::{clear_locked_workers_from_presets, preset_queue_locked};
 use super::*;
 
 pub(super) fn count_dorm_entries(
@@ -33,6 +33,12 @@ pub(super) fn apply_dorm_entries(
     if before == after {
         return Ok(false);
     }
+    let locked_workers = after.iter().zip(locked_rest_seats(state, slot)).enumerate()
+        .filter_map(|(seat, (&id, locked))| {
+            (locked && id > 0 && before.get(seat) != Some(&id)).then_some(id)
+        })
+        .collect();
+    clear_locked_workers_from_presets(state, &locked_workers)?;
     let path = ["building", "dormEntryOrder", slot];
     let old_order = crate::ext::ext_get(state, &path);
     let retained = |id: i64| {
@@ -119,8 +125,11 @@ pub fn batch_rest_char(
         if !wanted.is_empty() {
             rooms.sort_unstable_by_key(|room| room.id);
             for room in &mut rooms {
-                let locks = if modern { locked_rest_seats(state, room.id) } else { Vec::new() };
-                outcome.removed += room.clear(state, &wanted, &locks)?;
+                // 休整只在有替补时腾出满心情床位，显式下班名单也不能预先撤掉住客。
+                if modern && room.row.get_str("roomId").as_deref() == Some(DORMITORY_ROOM) {
+                    continue;
+                }
+                outcome.removed += room.clear(state, &wanted, &[])?;
             }
         }
     }
@@ -132,7 +141,9 @@ pub fn batch_rest_char(
         .into_iter()
         .filter_map(|key| {
             let inst_id: i64 = key.parse().ok()?;
-            if occupied.contains(&inst_id) || locked.contains(&inst_id) {
+            if inst_id <= 0 || occupied.contains(&inst_id) || locked.contains(&inst_id)
+                || !state.contains(&["troop", "chars", &key])
+            {
                 return None;
             }
             let ap = read_building_ap(state, &key);

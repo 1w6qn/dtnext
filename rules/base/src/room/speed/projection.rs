@@ -24,8 +24,9 @@ pub(crate) fn write_from_active(
     package: Option<&Package>,
     char_ids: &HashMap<i64, String>,
     control: Option<&ControlProjection>,
+    now: i64,
 ) -> RuleResult<usize> {
-    let Some(projection) = Projection::read(state, slots, active, pool, package, char_ids, control)
+    let Some(mut projection) = Projection::read(state, slots, active, pool, package, char_ids, control)
     else {
         return Ok(0);
     };
@@ -37,6 +38,16 @@ pub(crate) fn write_from_active(
         let Some(room_slots) = state.object_keys(&["building", "rooms", room]) else {
             continue;
         };
+        // 2.8.01 的“进行加工”按实际开工推算。换班后的新仓容要先于贸易站生效。
+        if room == "TRADING" && active.values().flatten().any(|buff| buff.family().is("trade_ord_spd&formula")) {
+            let mut types = HashSet::new();
+            for (slot, kind) in &projection.formulas {
+                if !crate::manufacture::idle(state, projection.package, slot, now)? {
+                    types.insert(kind);
+                }
+            }
+            projection.formula_type_count = types.len() as i64;
+        }
         for slot in room_slots {
             if let Some(outcome) =
                 projection.room_speed(state, room, &slot, families, basic, per_member)
@@ -70,6 +81,7 @@ struct Projection<'a> {
     power_rooms: i64,
     trading_rooms: i64,
     meeting_level_sum: i64,
+    formulas: Vec<(&'a str, String)>,
     formula_type_count: i64,
     gold: GoldContext<'a>,
 }
@@ -105,7 +117,7 @@ impl<'a> Projection<'a> {
         let (training_helpers, training_room_level) = training_rooms(state, slots, elapsed);
         let package = package?;
         let dorm_levels = dorm_level_total(slots);
-        let extra_recruit_slots = crate::resource_points::extra_recruit_slots(slots);
+        let extra_recruit_slots = crate::resource_points::extra_recruit_slots(state, slots);
         let power_rooms = slots
             .iter()
             .filter(|slot| slot.room_type == "POWER")
@@ -120,7 +132,8 @@ impl<'a> Projection<'a> {
             .filter(|slot| slot.room_type == "MEETING")
             .map(|slot| slot.level)
             .sum();
-        let (formula_type_count, gold_lines) = manufacture_formulas(state, slots, package);
+        let formulas = manufacture_formulas(state, slots, package);
+        let gold_lines = formulas.iter().filter(|(_, kind)| kind == "M_GOLD").count() as i64;
         let gold = gold_context(state, package, slots, active, char_ids, gold_lines);
         Some(Self {
             slots,
@@ -144,7 +157,8 @@ impl<'a> Projection<'a> {
             power_rooms,
             trading_rooms,
             meeting_level_sum,
-            formula_type_count,
+            formulas,
+            formula_type_count: 0,
             gold,
         })
     }
@@ -204,27 +218,13 @@ fn training_rooms(
     (helpers, level)
 }
 
-fn manufacture_formulas(
+fn manufacture_formulas<'a>(
     state: &mut PlayerState,
-    slots: &[RoomSlot],
+    slots: &'a [RoomSlot],
     package: &Package,
-) -> (i64, i64) {
-    let mut formula_types = HashSet::new();
-    let mut gold_lines = 0;
-    for slot in slots.iter().filter(|slot| slot.room_type == "MANUFACTURE") {
-        let Some(formula_id) = state.get_str(&[
-            "building",
-            "rooms",
-            "MANUFACTURE",
-            &slot.slot_id,
-            "formulaId",
-        ]) else {
-            continue;
-        };
-        if let Some(buff_type) = formula_buff_type(package, &formula_id) {
-            gold_lines += i64::from(buff_type == "M_GOLD");
-            formula_types.insert(buff_type);
-        }
-    }
-    (formula_types.len() as i64, gold_lines)
+) -> Vec<(&'a str, String)> {
+    slots.iter().filter(|slot| slot.room_type == "MANUFACTURE").filter_map(|slot| {
+        let id = state.get_str(&["building", "rooms", "MANUFACTURE", &slot.slot_id, "formulaId"])?;
+        Some((slot.slot_id.as_str(), formula_buff_type(package, &id)?))
+    }).collect()
 }

@@ -116,12 +116,11 @@ pub(crate) fn apply_sender(
             if crate::accrue::building_clock(state).is_some() {
                 crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
             }
-            state.set_value(&["status", "uid"], json!(uid))?;
             let constants = crate::clue::load_clue_constants(package)?;
             let mut sent = crate::social_profile::sent_clue_types(state, now)?;
             let plan = if let Some(holdings) = args.get("holdings") {
                 auto_gifts(
-                    crate::clue::duplicate_giftable_clues(state, now),
+                    crate::clue::duplicate_giftable_clues(state, uid, now),
                     serde_json::from_value(holdings.clone())?,
                     &sent,
                 )
@@ -138,7 +137,7 @@ pub(crate) fn apply_sender(
             let count = plan.len() as i64;
             for (id, target) in plan {
                 let mut gift = crate::clue::prepare_clue_gift(
-                    state, &constants, package, &id, &target, now,
+                    state, &constants, package, uid, &id, &target, now,
                 )?;
                 let faction = text(&gift, "type")?.to_owned();
                 sent.entry(target.clone()).or_default().insert(faction);

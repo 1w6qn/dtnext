@@ -59,16 +59,18 @@ pub(super) async fn building_visitor_profiles(
     visitors: &BTreeMap<String, i64>,
 ) -> Result<Vec<(BuildingCard, i64)>, PlayerResponse> {
     let visitors = building_visitor_records(visitors);
-    let profiles = social_profiles(state, now, visitors.iter().map(|(uid, _)| *uid)).await?;
-    profiles
-        .into_iter()
-        .zip(&visitors)
-        .map(|(profile, (_, ts))| {
-            dtnext_json::from_slice(&profile)
-                .map(|profile| (profile, *ts))
-                .map_err(|_| service_unavailable())
-        })
-        .collect()
+    let mut profiles = Vec::with_capacity(visitors.len());
+    for (uid, ts) in visitors {
+        let bytes = match social_profile(state, now, uid).await {
+            Ok(bytes) => bytes,
+            // 访客账号已删除时只略去该名片，不阻塞房主领取交流奖励。
+            Err(reply) if reply.status() == StatusCode::BAD_REQUEST => continue,
+            Err(reply) => return Err(reply),
+        };
+        let profile = dtnext_json::from_slice(&bytes).map_err(|_| service_unavailable())?;
+        profiles.push((profile, ts));
+    }
+    Ok(profiles)
 }
 
 fn recent_visitor_entry(profile: &BuildingCard, ts: i64) -> Value {

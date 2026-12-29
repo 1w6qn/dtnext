@@ -51,8 +51,9 @@ const BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE: u8 = 44;
 const BUILDING_ELAPSED_HIRE_TIRED_WORK: u8 = 45;
 const BUILDING_ELAPSED_MANUFACTURE_STAFFING: u8 = 46;
 const BUILDING_ELAPSED_PRODUCTION_IDLE: u8 = 47;
+const BUILDING_ELAPSED_MEETING_REMAINING: u8 = 48;
 
-pub const CURRENT_VERSION: u8 = BUILDING_ELAPSED_PRODUCTION_IDLE;
+pub const CURRENT_VERSION: u8 = BUILDING_ELAPSED_MEETING_REMAINING;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -117,7 +118,7 @@ macro_rules! step {
 }
 
 // 线索倾向必须先于作用域启用，不能按版本号重排。
-const MILESTONES: &[Milestone; 47] = &[
+const MILESTONES: &[Milestone; 48] = &[
     step!(0, BeforeAdvance, RefreshAtSameTime, crate::recycle::enabled => crate::recycle::enable),
     step!(BUILDING_ELAPSED_CLUE_GUARANTEE, BeforeAdvance, KeepScales, crate::clue::guarantee_enabled => crate::clue::enable_guarantee),
     step!(BUILDING_ELAPSED_FAVOR_BUBBLES, BeforeAdvance, KeepScales, crate::intimacy::favor_bubbles_enabled => crate::intimacy::enable_favor_bubbles),
@@ -203,6 +204,16 @@ const MILESTONES: &[Milestone; 47] = &[
     step!(BUILDING_ELAPSED_HIRE_TIRED_WORK, AfterAdvance, RefreshScales, crate::accrue::HIRE_TIRED_WORK),
     step!(BUILDING_ELAPSED_MANUFACTURE_STAFFING, AfterAdvance, RefreshScales, crate::manufacture::staffing_timeline_enabled => crate::manufacture::enable_staffing_timeline),
     step!(BUILDING_ELAPSED_PRODUCTION_IDLE, BeforeAdvance, RefreshScales, crate::trading::PRODUCTION_IDLE),
+    Milestone {
+        version: BUILDING_ELAPSED_MEETING_REMAINING,
+        phase: BeforeAdvance,
+        projection: RefreshScales,
+        enabled: |player| crate::clue::REMAINING_POINTS.enabled(player),
+        activate: |player, package, ts| {
+            crate::clue::enable_remaining_points(player, package, ts)?;
+            Ok(())
+        },
+    },
 ];
 
 const _: () = assert!(MILESTONES.len() <= u64::BITS as usize);

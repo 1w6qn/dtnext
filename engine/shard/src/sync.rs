@@ -126,6 +126,12 @@ impl PlayerRequest<'_> {
             };
             if matches!(kind, AccountSync::Data { .. }) {
                 dtnext_rules::story_review::ensure_initialized(state)?;
+                if let Some(package) = package {
+                    dtnext_rules::construction::sync_base(state, package, ts)?;
+                    if state.object_len(&["building", "roomSlots"]).is_some_and(|len| len > 0) {
+                        crate::building::initialize_current_building_skill_scope(state, resources, ts)?;
+                    }
+                }
                 dtnext_rules::settings::initialize_building_assist_slots(state)?;
                 dtnext_rules::initialize_friend_assist_slots(state, package)?;
                 player.sync_cache.refresh_recal_rune(state, &resources.recal_rune, ts)?;

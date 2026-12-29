@@ -130,6 +130,21 @@ pub fn refresh_events(
         for slot in player.object_keys(&["building", "rooms", &rtype]).unwrap_or_default() {
             let path = ["building", "rooms", &rtype, &slot, "completeWorkTime"];
             let projected = match rtype.as_str() {
+                "MEETING" => {
+                    if !crate::clue::ELAPSED_IDLE.enabled(player) {
+                        continue;
+                    }
+                    let Some(package) = package else { continue };
+                    let next = crate::clue::refresh_collection(player, package, &slot, ts)?;
+                    if let Some((_, complete)) = next.filter(|(_, complete)| *complete > ts) {
+                        target = target.min(complete);
+                    }
+                    let display = next.map_or(NO_COUNTDOWN, |(display, _)| display);
+                    if player.get_i64(&path) != Some(display) {
+                        updates.push((rtype.clone(), slot, display));
+                    }
+                    continue;
+                }
                 "RECYCLE" if crate::recycle::enabled(player) => {
                     if let Some(next) = player.get_i64(&path).filter(|next| *next > ts) {
                         target = target.min(next);
@@ -173,16 +188,6 @@ pub fn refresh_events(
 
     if let Some(next) = crate::accrue::next_skill_boundary(player, ts, package)? {
         target = target.min(next);
-    }
-    if crate::clue::ELAPSED_IDLE.enabled(player) {
-        if let Some(package) = package {
-            let constants = crate::clue::load_clue_constants(package)?;
-            if let Some(next) =
-                crate::clue::next_clue_completion(player, package, &constants, ts)?
-            {
-                target = target.min(next);
-            }
-        }
     }
     if player.get_i64(&["event", "building"]) != Some(target) {
         player.set_i64(&["event", "building"], target)?;
@@ -255,8 +260,7 @@ fn refreshed_cwt(player: &mut PlayerState, rtype: &str, slot_id: &str, ts: i64) 
             }
             ts.saturating_add(FALLBACK_REFRESH_SECONDS)
         }
-        // 会客室/招募：推进到下一个 04:00/16:00 重置边界（官方为分钟级事件，私服无精确阈值）。
-        "MEETING" | "HIRE" => next_daily_boundary(ts),
+        "HIRE" => next_daily_boundary(ts),
         _ => ts.saturating_add(FALLBACK_REFRESH_SECONDS),
     }
 }

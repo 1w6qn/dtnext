@@ -76,7 +76,7 @@ struct RoomEffects {
 impl DormRecovery<'_> {
     fn room_bonuses(&mut self, state: &mut PlayerState, room: &RoomSlot) -> RuleResult<DormInfo> {
         let mut effects = self.collect_effects(state, room);
-        let unfull: Vec<_> = effects.aps.iter()
+        let mut unfull: Vec<_> = effects.aps.iter()
             .filter(|(_, ap)| *ap < MAX_AP as f64)
             .map(|(inst, _)| *inst)
             .collect();
@@ -89,6 +89,8 @@ impl DormRecovery<'_> {
         let mut shared_per = 0.0;
         // 小酌怡情只有一人受益时与单体恢复比较，多人时与各自的群体恢复比较。
         if shared > 0.0 {
+            // 「自律」计入宿舍未满人数，但不能成为其他来源的恢复目标。
+            unfull.retain(|inst| !effects.exclude_other.contains(inst));
             match unfull.as_slice() {
                 [] => {}
                 [inst] => {

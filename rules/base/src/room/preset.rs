@@ -41,12 +41,53 @@ pub(super) fn positional_changes(before: &[i64], after: &[Value]) -> usize {
         .count()
 }
 
-fn preset_limit(package: &Package, room: &str) -> Option<usize> {
+pub(super) fn preset_limit(package: &Package, room: &str) -> Option<usize> {
     let config = package.record(BUILDING_TABLE, "SlotPrequeDatas", room)?;
     if config.bool("IsPreque") != Some(true) {
         return None;
     }
     usize::try_from(config.i64("PrequeNum")?).ok().filter(|n| *n > 0)
+}
+
+/// 锁床或调入锁定床位时，清空该干员在工作预设中的席位，保留其余座次。
+pub fn clear_locked_workers_from_presets(
+    state: &mut PlayerState,
+    locked_workers: &HashSet<i64>,
+) -> RuleResult {
+    if locked_workers.is_empty() {
+        return Ok(());
+    }
+    let Some(slots) = state.object_snapshot(&["building", "roomSlots"]) else {
+        return Ok(());
+    };
+    for (slot_id, slot) in slots.entries() {
+        let room_type = some_or!(slot.get_str("roomId"), continue);
+        let room_type = room_type.as_ref();
+        // V080 slotPrequeDatas 中的工作区；宿舍、训练室、加工站及活动室不在其内。
+        if !matches!(
+            room_type,
+            "CONTROL" | "MEETING" | "MANUFACTURE" | "TRADING" | "POWER" | "HIRE" | "RECYCLE"
+        ) {
+            continue;
+        }
+        let path = ["building", "rooms", room_type, slot_id, "presetQueue"];
+        let Some(Value::Array(mut groups)) = state.get(&path) else {
+            continue;
+        };
+        let mut changed = false;
+        for group in groups.iter_mut().filter_map(Value::as_array_mut) {
+            for seat in group {
+                if seat.as_i64().is_some_and(|id| locked_workers.contains(&id)) {
+                    *seat = Value::from(-1);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            state.set_value(&path, Value::Array(groups))?;
+        }
+    }
+    Ok(())
 }
 
 fn locked_dorm_members(state: &mut PlayerState, rooms: &[RoomSeats<'_>]) -> HashSet<i64> {
@@ -120,23 +161,11 @@ pub(super) fn pick_highest_ap_preset(
         if members.is_empty() || members == working || !members.is_disjoint(excluded) {
             continue;
         }
-        let mut sum = 0.0_f64;
-        let mut dispersed = false;
-        for inst_id in ids.iter().copied().filter(|id| *id > 0) {
-            match read_building_ap(state, &inst_id.to_string()) {
-                Some(ap) if ap > 0.0 => {
-                    sum += (ap / FULL_AP as f64).min(1.0);
-                }
-                Some(_) => {
-                    dispersed = true;
-                    break;
-                }
-                None => {}
-            }
-        }
-        if dispersed {
-            continue;
-        }
+        // 全员心情上限相同，先汇总原值，避免逐人折算比例时的舍入改变同分队列顺序。
+        let Some(sum) = ids.iter().copied().filter(|&id| id > 0).try_fold(0.0, |sum, id| {
+            let ap = read_building_ap(state, &id.to_string()).filter(|ap| *ap > 0.0)?;
+            Some(sum + ap.min(FULL_AP as f64))
+        }) else { continue };
         let ratio = sum / members.len() as f64;
         if ratio > best_ratio {
             best_ratio = ratio;

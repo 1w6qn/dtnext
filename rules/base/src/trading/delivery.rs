@@ -4,7 +4,7 @@ use super::*;
 pub struct DeliveredOrder {
     pub inst_id: Option<i64>,
     pub delivery: Vec<RewardBundle>,
-    pub gain: Option<RewardBundle>,
+    pub gain: RewardBundle,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,13 +24,11 @@ impl DeliveryOutcome {
             // 零交付的特殊订单也推进“任意订单”；指定货物任务按原生订单首项。
             let item = order.delivery.first().map_or("", |cost| cost.id.as_str());
             *by_item.entry(item).or_insert(0i64) += 1;
-            if let Some(gain) = &order.gain {
-                // 与实际货币入账采用同一物品类型；合成玉没有第二次折算。
-                if matches!(gain.item_type.as_str(), "GOLD" | "DIAMOND_SHD") && !gain.id.is_empty() {
-                    let (count, orders) = report_totals.entry(&gain.id).or_default();
-                    *count = count.saturating_add(gain.count.max(0));
-                    *orders = orders.saturating_add(1);
-                }
+            let gain = &order.gain;
+            if matches!(gain.item_type.as_str(), "GOLD" | "DIAMOND_SHD") {
+                let (count, orders) = report_totals.entry(&gain.id).or_default();
+                *count = count.saturating_add(gain.count);
+                *orders = orders.saturating_add(1);
             }
         }
         if let Some(package) = package {
@@ -77,30 +75,22 @@ fn settle_one(
     order: &Value,
     event: Option<(&Package, i64)>,
 ) -> RuleResult<Option<DeliveredOrder>> {
-    let Some(delivery) = order_costs(order) else {
-        return Ok(None);
-    };
+    let delivery = order_costs(order).or_internal("贸易订单缺少有效交付清单")?;
+    let gain = order.get("gain").or_internal("贸易订单缺少报酬")?;
+    let gain = RewardBundle::new(
+        gain.field_str("id").filter(|id| !id.is_empty()).or_internal("贸易订单缺少报酬物品")?,
+        gain.field_i64("count").filter(|&count| count > 0).or_internal("贸易订单报酬数量无效")?,
+        gain.field_str("type").filter(|ty| !ty.is_empty()).or_internal("贸易订单缺少报酬类型")?,
+    );
     let costs = delivery.iter().map(|cost| (order_resource(cost), cost.count));
-    let Some(totals) = crate::item::Resource::totals(costs) else {
-        return Ok(None);
-    };
+    let totals = crate::item::Resource::totals(costs).or_internal("贸易订单交付总量溢出")?;
     if totals.iter().any(|(resource, count)| resource.balance(state) < *count) {
         return Ok(None);
     }
     for (resource, count) in totals {
         resource.debit(state, event, "订单材料", count)?;
     }
-    let gain = order.get("gain").and_then(|gain| {
-        let id = gain.get("id")?.as_str()?.to_owned();
-        (!id.is_empty()).then(|| RewardBundle::new(
-            id,
-            gain.field_i64("count").unwrap_or_default(),
-            gain.field_str("type").unwrap_or("MATERIAL"),
-        ))
-    });
-    if let Some(bundle) = &gain {
-        order_resource(bundle).credit(state, bundle.count)?;
-    }
+    order_resource(&gain).credit(state, gain.count)?;
     Ok(Some(DeliveredOrder {
         inst_id: order.field_i64("instId"),
         delivery,

@@ -752,30 +752,10 @@ fn refresh_normal_tags_impl(
     now: i64,
     seed: u64,
 ) -> RuleResult<RefreshOutcome> {
-    let unchanged = RefreshOutcome { stock: None, recruit_only: None };
-    let rooms = some_or!(state.object_keys(&["building", "rooms", "HIRE"]), return Ok(unchanged));
-    let mut staffed_room = None;
-    let mut completed_room = None;
-    for room in rooms {
-        let slot = some_or!(state.object_row(&["building", "roomSlots", &room]), continue);
-        if crate::room::occupied_seats(slot).next().is_some() {
-            staffed_room = Some(room);
-            break;
-        }
-        if completed_room.is_none()
-            && slot.get_str("roomId").as_deref() == Some("HIRE")
-            && crate::construction::completed_level(slot).is_some_and(|level| level > 0)
-        {
-            completed_room = Some(room);
-        }
-    }
-    // 旧导入可能有多间 HIRE：原驻员房仍优先，空房只提供已赚库存的后备入口。
-    let room = some_or!(staffed_room.or(completed_room), return Ok(unchanged));
+    let Some((room, current)) = crate::accrue::available_hire_refresh(state, package)? else {
+        return Ok(RefreshOutcome { stock: None, recruit_only: None });
+    };
     let stock_path = ["building", "rooms", "HIRE", room.as_str(), "refreshCount"];
-    let current = state.get_i64_or_zero(&stock_path);
-    if current <= 0 {
-        return Ok(unchanged);
-    }
     let data = load(package)?;
     let mut rng = Rng::from_state(seed);
     let mut tags = refresh_tags(&data, &mut rng)?;

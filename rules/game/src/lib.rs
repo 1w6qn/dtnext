@@ -158,7 +158,7 @@ pub use clue::{
     CLUE_BASE_SECONDS, CLUE_TABLE, MEETING_PHASE_EFFICIENCY,
 };
 pub use construction::{
-    build_room, complete_upgrade_room, degrade_room, room_can_level_down, room_max_level,
+    build_room, degrade_room, room_can_level_down, room_max_level,
     room_phase, room_type_flag, upgrade_room, BuildCost, BuildCostItem, BuildReject,
     BuildRoomOutcome, CompleteOutcome, DegradeOutcome, DegradeReject, RoomPhase, UpgradeOutcome,
     UpgradeReject, ITEM_TYPE_GOLD, ROOM_TYPE_FUNCTIONAL,
@@ -175,11 +175,7 @@ pub use housing::{
     set_private_dorm_owner, DormReject,
     SetDormOwnerOutcome,
 };
-pub use intimacy::{
-    add_favor, confirm_private_dorm_intimacy, gain_all_intimacy, gain_assist_intimacy,
-    gain_intimacy, intimacy_gain, AllIntimacyOutcome, AssistIntimacyOutcome,
-    IntimacyOutcome, PrivateDormIntimacyOutcome,
-};
+pub use intimacy::{AllIntimacyOutcome, AssistIntimacyOutcome, IntimacyOutcome};
 pub use labor::{BuyLaborOutcome, BuyLaborReject};
 pub use manufacture::{
     accelerate_solution, accrue_manufacture, accrue_manufacture_with,

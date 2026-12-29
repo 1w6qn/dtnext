@@ -62,7 +62,7 @@ pub fn with_building_growth(
     crate::accrue::accrue_building_outputs_to(&mut prepared, Some(package), now)?;
     let outcome = grow(&mut prepared)?;
     if outcome.changed {
-        crate::mood::recompute_char_scales_at(&mut prepared, Some(package), now)?;
+        crate::accrue::refresh_staffing(&mut prepared, Some(package), now)?;
         *state = prepared;
     }
     Ok(outcome)

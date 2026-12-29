@@ -101,13 +101,22 @@ struct Pool {
 }
 
 fn pool(package: &Package, now: i64) -> RuleResult<Option<Pool>> {
+    Ok(pool_window(package, now)?.0)
+}
+
+fn pool_window(package: &Package, now: i64) -> RuleResult<(Option<Pool>, Option<i64>)> {
     let mut selected: Option<Pool> = None;
+    let mut next_start = None;
     let pools = package.record_entries(TABLE, POOLS).or_internal("回收站缺少奖池配置")?;
     for (id, record) in pools {
         let record = record.or_internal("回收站奖池记录无效")?;
         let start = record.require_i64("ItemPoolStartTime")?;
         let end = record.require_i64("ItemPoolEndTime")?;
-        if !(start..=end).contains(&now)
+        if start > now {
+            next_start = Some(next_start.map_or(start, |next: i64| next.min(start)));
+            continue;
+        }
+        if end < now
             || selected.as_ref().is_some_and(|pool| (start, id) < (pool.start, pool.id.as_str()))
         {
             continue;
@@ -120,7 +129,8 @@ fn pool(package: &Package, now: i64) -> RuleResult<Option<Pool>> {
             end,
         });
     }
-    Ok(selected)
+    let next_end = selected.as_ref().and_then(|pool| pool.end.checked_add(1));
+    Ok((selected, next_start.into_iter().chain(next_end).min()))
 }
 
 /// 账号轮询只刷新已启用回收站的奖池，不推进产出或消耗加速时间。
@@ -246,20 +256,11 @@ pub(crate) fn advance(state: &mut PlayerState, package: &Package, now: i64) -> R
         let last_path = room_path(&slot, "lastUpdateTime");
         state.set_i64(&last_path, now)?;
         let phase = some_or!(phase(state, package, &slot)?, continue);
-        let pool = match pool(package, last)? {
-            Some(pool) => pool,
-            None => some_or!(pool(package, now)?, continue),
-        };
         let mut products = stock(state, &slot);
         let before = products.len();
-        let start = last.max(pool.start);
-        let end = now.min(pool.end.saturating_add(1));
-        // 新口径在区间内计算小数秒，避免把它反复加到较大的 Unix 时间戳。
-        let (mut cursor, end) = if fixed {
-            (0.0, end.saturating_sub(start) as f64)
-        } else {
-            (start as f64, end as f64)
-        };
+        if before >= phase.capacity {
+            continue;
+        }
         let mut progress = state
             .get_f64(&room_path(&slot, "curPoint"))
             .unwrap_or(0.0)
@@ -268,25 +269,36 @@ pub(crate) fn advance(state: &mut PlayerState, package: &Package, now: i64) -> R
         let bonus = state
             .get_f64(&["building", "rooms", ROOM, &slot, "buff", "speed"])
             .unwrap_or(0.0);
-        while cursor < end && products.len() < phase.capacity {
-            let boosted = boost > 0.0;
-            let rate = speed(phase, bonus, boosted).max(0.01);
-            let remaining = (phase.work - progress).max(0.0) / rate;
-            let span = (end - cursor).min(if boosted { boost } else { f64::INFINITY });
-            if remaining > span && !same_completion_time(remaining, span, fixed) {
-                progress += span * rate;
-                cursor += span;
+        // 导入档和首次直接领取可能跨过多个奖池。空档只移动时间基线，不消耗提效。
+        let mut start = last;
+        while start < now && products.len() < phase.capacity {
+            let (active, boundary) = pool_window(package, start)?;
+            let until = boundary.unwrap_or(now).min(now);
+            // 新口径在区间内计算小数秒，避免把它反复加到较大的 Unix 时间戳。
+            let (mut cursor, end) = if fixed {
+                (0.0, until.saturating_sub(start) as f64)
+            } else {
+                (start as f64, until as f64)
+            };
+            start = until;
+            let Some(pool) = active else { continue };
+            while cursor < end && products.len() < phase.capacity {
+                let boosted = boost > 0.0;
+                let rate = speed(phase, bonus, boosted).max(0.01);
+                let remaining = (phase.work - progress).max(0.0) / rate;
+                let span = (end - cursor).min(if boosted { boost } else { f64::INFINITY });
+                let consumed = if remaining > span && !same_completion_time(remaining, span, fixed) {
+                    progress += span * rate;
+                    span
+                } else {
+                    products.push(draw(state, package, &slot, &pool)?);
+                    progress = 0.0;
+                    remaining.min(span)
+                };
+                cursor += consumed;
                 if boosted {
-                    boost = (boost - span).max(0.0);
+                    boost = (boost - consumed).max(0.0);
                 }
-                continue;
-            }
-            products.push(draw(state, package, &slot, &pool)?);
-            progress = 0.0;
-            let consumed = remaining.min(span);
-            cursor += consumed;
-            if boosted {
-                boost = (boost - consumed).max(0.0);
             }
         }
         if products.len() != before {
@@ -314,10 +326,8 @@ pub(crate) fn next_boundary(state: &mut PlayerState, package: &Package, now: i64
             next = Some(next.map_or(at, |prev: i64| prev.min(at)));
         }
     };
-    for (_, record) in package.record_entries(TABLE, POOLS).or_internal("回收站缺少奖池配置")? {
-        let record = record.or_internal("回收站奖池记录无效")?;
-        include(record.require_i64("ItemPoolStartTime")?);
-        include(record.require_i64("ItemPoolEndTime")?.saturating_add(1));
+    if let Some(boundary) = pool_window(package, now)?.1 {
+        include(boundary);
     }
     for slot in slots {
         if let Some(at) = state.get_i64(&room_path(&slot, "completeWorkTime")) {
@@ -460,7 +470,7 @@ pub fn settle_with(
         if products.is_empty() {
             continue;
         }
-        let Some(bundles) = products
+        let bundles = products
             .iter()
             .map(|product| {
                 let id = product["id"].as_str()?;
@@ -469,9 +479,7 @@ pub fn settle_with(
                 Some(RewardBundle::new(id, count, ty))
             })
             .collect::<Option<Vec<_>>>()
-        else {
-            continue;
-        };
+            .or_internal("回收站库存产物缺失或无效")?;
         rewards.extend(bundles);
         candidate.set_value(&room_path(&slot, "productList"), json!([]))?;
     }

@@ -39,8 +39,7 @@ pub fn apply(
                 .is_some_and(|end| end > now)
             {
                 let constants = crate::clue::load_clue_constants(package)?;
-                state.set_value(&["status", "uid"], json!(uid))?;
-                crate::clue::accept_clue_gift(state, &constants, payload, now)?;
+                crate::clue::accept_clue_gift(state, &constants, uid, payload, now)?;
             }
         }
         "boardEmoji" => {

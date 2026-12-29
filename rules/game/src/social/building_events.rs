@@ -11,7 +11,7 @@ pub fn apply(
     args: &Value,
 ) -> RuleResult<Option<Value>> {
     match action {
-        "buildingVisitors" => Ok(Some(crate::meeting_board::building_visitors(state, now))),
+        "buildingVisitors" => Ok(Some(crate::meeting_board::building_visitors(state, package, now)?)),
         "startShare" => {
             crate::credit_shop::settle_daily_carryover(state, package, now)?;
             crate::social_credit::refresh_daily(state, package, now)?;

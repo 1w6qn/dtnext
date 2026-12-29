@@ -20,11 +20,18 @@ impl RoomFootprint {
         Self::read(package.building_room(room_id)?)
     }
 
-    pub(in super::super) fn accepts(&self, room: &Self) -> bool {
+    fn accepts(&self, room: &Self) -> bool {
         matches!(self.category, 1 | 2 | 4 | 64)
             && self.category == room.category
             && (1..=self.rows).contains(&room.rows)
             && (1..=self.cols).contains(&room.cols)
+    }
+
+    pub(in super::super) fn allows(
+        &self, slot: &str, room: &Self, kind: &str, meeting: &str,
+    ) -> bool {
+        // 会客室和其他功能房共用分类，但其专用大槽位不可挪作他用。
+        (slot == meeting) == (kind == "MEETING") && self.accepts(room)
     }
 }
 
@@ -45,8 +52,8 @@ pub(crate) fn maxed_dorm_capacity(package: &Package, layout: &str) -> Option<usi
 }
 
 pub(super) fn layout_id(state: &mut PlayerState, package: &Package) -> Option<String> {
-    if let Some(id) = state.get_str(&["building", "layout"]) {
-        return (!id.is_empty()).then_some(id);
+    if let Some(id) = state.get_str(&["building", "layout"]).filter(|id| !id.is_empty()) {
+        return Some(id);
     }
     let mut ids = package.keys(BUILDING_TABLE, "Layouts")?.into_iter();
     let id = ids.next()?;
@@ -56,9 +63,10 @@ pub(super) fn layout_id(state: &mut PlayerState, package: &Package) -> Option<St
 pub(super) fn blueprint_allows(state: &mut PlayerState, package: &Package, slot_id: &str, room_id: &str) -> bool {
     let layout_id = some_or!(layout_id(state, package), return false);
     let layout = some_or!(package.building_layout(&layout_id), return false);
+    let meeting = some_or!(package.root(BUILDING_TABLE).and_then(|root| root.nonempty_str("MeetingSlotId")), return false);
     let slot = layout.dict_record("Slots", slot_id).and_then(RoomFootprint::read);
     slot.zip(RoomFootprint::for_room(package, room_id))
-        .is_some_and(|(slot, room)| slot.accepts(&room))
+        .is_some_and(|(slot, room)| slot.allows(slot_id, &room, room_id, meeting))
 }
 
 #[derive(Clone, Copy)]

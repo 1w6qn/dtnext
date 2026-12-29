@@ -54,6 +54,9 @@ pub(super) fn on_stage_clear(
     now: i64,
 ) -> RuleResult<Vec<String>> {
     advance_main_stage_progress(state, package, now, stage_id)?;
+    if stage_id == crate::construction::UNLOCK_STAGE {
+        crate::construction::sync_base(state, package, now)?;
+    }
     scan_unlock_chain(state, package, stage_id, rank, now)
 }
 

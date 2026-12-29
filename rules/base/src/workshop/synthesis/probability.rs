@@ -142,16 +142,17 @@ impl WorkshopProbContext {
     }
 }
 
-pub fn workshop_prob_context(
-    state: &mut PlayerState,
-    names: &CharNameIndex,
-    package: Option<&Package>,
-) -> RuleResult<WorkshopProbContext> {
+pub(super) fn dorm_context(state: &mut PlayerState, names: &CharNameIndex) -> WorkshopProbContext {
     let mut ctx = WorkshopProbContext {
         dorm_mood_threshold_inclusive: workshop_dorm_threshold_fix_enabled(state),
         ..WorkshopProbContext::default()
     };
     for slot in crate::room::slot_ids(state, crate::room::DORMITORY_ROOM) {
+        if crate::construction::completed_room_level(state, &slot, crate::room::DORMITORY_ROOM)
+            .is_none_or(|level| level <= 0)
+        {
+            continue;
+        }
         for inst in crate::room::room_members(state, &slot) {
             let key = inst.to_string();
             ctx.dorm_aps.push(read_building_ap(state, &key).unwrap_or(MAX_AP as f64));
@@ -162,6 +163,15 @@ pub fn workshop_prob_context(
             }
         }
     }
+    ctx
+}
+
+pub fn workshop_prob_context(
+    state: &mut PlayerState,
+    names: &CharNameIndex,
+    package: Option<&Package>,
+) -> RuleResult<WorkshopProbContext> {
+    let mut ctx = dorm_context(state, names);
     // 资源点：优先用技能产出汇总（生产端 + 转化）；没有内容包时回退到官方存档存量。
     if let Some(package) = package {
         ctx.resource_points = crate::resource_points::resource_pool_from_state(state, package)?;
@@ -215,6 +225,18 @@ fn conditional_prob_extras(desc: &str, ctx: &WorkshopProbContext) -> f64 {
     extra
 }
 
+pub(crate) fn probability_factor(desc: &str, ctx: &WorkshopProbContext) -> Option<f64> {
+    let (_, tail) = desc.split_once("副产品的产出概率")?;
+    let clause = tail.split(['，', ',', '；', ';', '。']).next()?;
+    let percent = crate::skill_text::percentages(clause).next()?;
+    let extra = if desc.contains("宿舍内每有") {
+        percent * ctx.dorm_low_mood(dorm_mood_threshold(desc)) as f64
+    } else {
+        percent + conditional_prob_extras(desc, ctx)
+    };
+    (extra > 0.0).then_some(1.0 + extra)
+}
+
 /// 副产物倍率在同一技能组内取最高值，不同组之间相乘。
 pub fn extra_outcome_multiplier(
     buffs: &[ActiveBuff],
@@ -233,10 +255,9 @@ pub(super) fn extra_outcome_multiplier_with_fix(
     let formula_type = formula_type(formula);
     let mut best: BTreeMap<String, f64> = BTreeMap::new();
     for buff in buffs {
-        if !skill_matches_item(buff, formula, fixed) || (fixed && !cost_targets_match(buff, formula)) {
+        if !skill_matches_item(buff, formula) || (fixed && !cost_targets_match(buff, formula)) {
             continue;
         }
-        let anchor = some_or!(buff.description.find("副产品的产出概率"), continue);
         if !targets_match(buff, &formula_type) {
             continue;
         }
@@ -247,24 +268,7 @@ pub(super) fn extra_outcome_multiplier_with_fix(
                 continue;
             }
         }
-        let clause = &desc[anchor..];
-        let clause = match clause.find(|c: char| "，,；;。".contains(c)) {
-            Some(end) => &clause[..end],
-            None => clause,
-        };
-        let percent = some_or!(parse_percent_values(clause).first().copied(), continue);
-        let factor = if desc.contains("宿舍内每有") {
-            let low = ctx.dorm_low_mood(dorm_mood_threshold(desc));
-            if low <= 0 {
-                continue;
-            }
-            1.0 + percent * low as f64
-        } else {
-            1.0 + percent + conditional_prob_extras(desc, ctx)
-        };
-        if factor <= 1.0 {
-            continue;
-        }
+        let factor = some_or!(probability_factor(desc, ctx), continue);
         let key = buff_group_key(&buff.buff_id).to_string();
         let entry = best.entry(key).or_insert(0.0);
         if factor > *entry {
@@ -276,7 +280,8 @@ pub(super) fn extra_outcome_multiplier_with_fix(
 
 pub fn forced_drop_item(item_id: &str, forced: Option<&ForcedDrop>, items: &ItemCatalog) -> String {
     let forced = some_or!(forced, return item_id.to_string());
-    if items.rarity(item_id) != Some(forced.tier) {
+    // item_table 的 Rarity 从零开始，技能文本的 T3 对应 2。
+    if items.rarity(item_id).map(|rarity| rarity + 1) != Some(forced.tier) {
         return item_id.to_string();
     }
     match items.id_by_name(&forced.item_name) {

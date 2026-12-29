@@ -137,7 +137,7 @@ pub fn assist_report_record_favor(
     before: &[(i64, f64)],
     after: &[(i64, f64)],
 ) -> RuleResult {
-    assist_report_advance(state, now, None)?;
+    assist_report_advance(state, now, Some(before))?;
     assist_report_write_favor(state, before, after)
 }
 

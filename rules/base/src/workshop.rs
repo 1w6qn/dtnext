@@ -1,4 +1,4 @@
-//! 加工站 buff 只供显示，条件技能在合成时求值。客户端以 raw AP 比较成本门槛，投影时每点换算为 360000。
+//! 客户端以 raw AP 比较成本门槛，投影时每点换算为 360000。
 //! 官服存档的 rate 为倍率，activeBonus 只提供配置。PC 未使用 fFix，保留其中性形状。
 
 pub mod synthesis;
@@ -7,13 +7,12 @@ use crate::timeline::ActivationFlag;
 use dtnext_rules_core::prelude::*;
 use crate::skills::{buff_group_key, Operator};
 use synthesis::{
-    charge_skill, crystal_workshop_skill, effective_ap_cost, extra_outcome_multiplier,
-    fixed_workshop_ap_cost_enabled, fixed_workshop_charge_enabled, iron_group_workshop_skill,
-    parse_cost_rule, ws_bonus_threshold, CostRule, CostRuleKind, WorkshopCatalog, WorkshopProbContext,
-    WORKSHOP_ROOM,
+    buff_context, charge_skill, effective_ap_cost, extra_outcome_multiplier,
+    fixed_workshop_ap_cost_enabled, fixed_workshop_charge_enabled, parse_cost_rule,
+    probability_factor, scoped_outputs, skill_matches_item, ws_bonus_threshold, CostRule,
+    CostRuleKind, WorkshopCatalog, WorkshopProbContext, WORKSHOP_ROOM,
 };
 use crate::ActiveBuff;
-use crate::skill_text::skill_values;
 
 pub const FORMULA_WIRE: ActivationFlag = ActivationFlag(&["building", "workshopFormulaWireSince"]);
 
@@ -44,17 +43,6 @@ pub(crate) fn to_buff_type(target: &str) -> String {
 
 fn buff_types(buff: &ActiveBuff) -> Vec<String> {
     buff.targets.iter().map(|t| to_buff_type(t)).collect()
-}
-
-fn clause_after<'a>(description: &'a str, anchor: &str) -> Option<&'a str> {
-    let start = description.find(anchor)? + anchor.len();
-    let rest = &description[start..];
-    let end = rest
-        .char_indices()
-        .find(|(_, c)| matches!(c, '，' | ',' | '；' | ';' | '。' | '\n'))
-        .map(|(i, _)| i)
-        .unwrap_or(rest.len());
-    Some(&rest[..end])
 }
 
 fn first_tag_number(text: &str, tag: &str) -> Option<f64> {
@@ -91,28 +79,27 @@ fn parse_number(raw: &str) -> Option<f64> {
     cleaned.parse::<f64>().ok()
 }
 
-fn first_percent(text: &str) -> Option<f64> {
-    let tag = skill_values(text, 0).find(|tag| tag.raw.ends_with('%'))?;
-    let value = parse_number(tag.raw)?;
-    Some(if tag.kind.contains("vdown") { -value } else { value } / 100.0)
-}
-
-fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
+fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool, ctx: &WorkshopProbContext) {
     let description = buff.description.as_str();
     let types = buff_types(buff);
-    let first_type = types.first().cloned().unwrap_or_default();
-    if let Some(clause) = clause_after(description, "副产品的产出概率") {
-        if !clause.contains('每') && !(fixed_ap_cost && crystal_workshop_skill(&buff.buff_id)) {
-            if let Some(percent) = first_percent(clause) {
-                for target in &types {
-                    let path = ["rate", target.as_str()];
-                    let current = out
-                        .pointer(&format!("/rate/{target}"))
-                        .and_then(Value::as_f64)
-                        .unwrap_or(1.0);
-                    let next = (current * (1.0 + percent) * 100.0).round() / 100.0;
-                    out[path[0]][path[1]] = json_number(next);
+    let applies_to_all = all_materials(buff);
+    let scope = if applies_to_all { "all" } else { types.first().map_or("", String::as_str) };
+    if let Some(factor) = probability_factor(description, ctx) {
+        if let Some((_, tail)) = description.split_once("原始心情消耗为") {
+            if let Some(cost) = first_tag_number(tail, "<@cc.kw>") {
+                let key = (ap_raw(cost) as i64).to_string();
+                if applies_to_all {
+                    out["apRate"]["all"][&key] = json_number(factor);
+                } else {
+                    for target in &types {
+                        out["apRate"][target][&key] = json_number(factor);
+                    }
                 }
+            }
+        } else {
+            for target in &types {
+                let current = out["rate"][target].as_f64().unwrap_or(1.0);
+                out["rate"][target] = json_number((current * factor * 100.0).round() / 100.0);
             }
         }
     }
@@ -125,41 +112,37 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
         if let Some(pace) = tag_number_before(description, "次加工没有产出副产品", "<@cc.vup>")
         {
             out["recovery"] =
-                json!({"type": first_type, "pace": pace.round() as i64, "recover": 0});
+                json!({"type": scope, "pace": pace.round() as i64, "recover": 0});
         }
         return;
     }
-    let rule = if fixed_ap_cost && !description.contains("宿舍内每有") {
-        // 配方专属成本不能用单一配方类型表达。
-        if crystal_workshop_skill(&buff.buff_id) {
-            return;
-        }
-        parse_cost_rule(description, &buff.buff_id, true)
+    let rule = if fixed_ap_cost {
+        parse_cost_rule(description, &buff.buff_id, true, ctx)
     } else {
         legacy_display_cost(description)
     };
     let Some(rule) = rule else { return };
     match rule.kind {
         CostRuleKind::Absolute => {
-            out["costForce"] = json!({"type": first_type, "cost": json_number(ap_raw(rule.amount))});
+            out["costForce"] = json!({"type": scope, "cost": json_number(ap_raw(rule.amount))});
         }
         CostRuleKind::Divide => {
             out["costDevide"] = json!({
-                "type": first_type,
+                "type": scope,
                 "limit": ap_raw(rule.need).round() as i64,
                 "denominator": json_number(rule.amount),
             });
         }
         CostRuleKind::Delta if rule.threshold => {
             out["costRe"] = json!({
-                "type": first_type,
+                "type": scope,
                 "from": ap_raw(rule.need).round() as i64,
                 "change": json_number(ap_raw(rule.amount)),
             });
         }
         CostRuleKind::Delta => {
             out["cost"] = json!({
-                "type": first_type,
+                "type": scope,
                 "limit": ap_raw(rule.need).round() as i64,
                 "reduction": json_number(ap_raw(rule.amount.abs())),
             });
@@ -167,7 +150,7 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
     }
 }
 
-// 旧展示和宿舍投影按指定标签读取数值，保留与合成规则不同的匹配范围。
+// 旧展示按指定标签读取数值。
 fn legacy_display_cost(description: &str) -> Option<CostRule> {
     if let Some((_, rest)) = description.split_once("心情消耗恒定为") {
         return Some(CostRule {
@@ -197,6 +180,7 @@ fn legacy_display_cost(description: &str) -> Option<CostRule> {
 }
 
 pub(crate) fn workshop_operator(state: &mut PlayerState, slot: &str) -> Option<(i64, Operator, f64)> {
+    crate::construction::completed_room_level(state, slot, WORKSHOP_ROOM).filter(|level| *level > 0)?;
     let inst = crate::room::room_members(state, slot).next()?;
     let key = inst.to_string();
     let operator = Operator::read(state, &key)?;
@@ -210,17 +194,18 @@ fn workshop_buff_for(
     fixed_ap_cost: bool,
     formula_wire: bool,
     active_bonus: Value,
+    ctx: &WorkshopProbContext,
 ) -> Value {
     let mut out = neutral_workshop_buff();
     let mut scoped = Vec::new();
     for buff in buffs {
-        if formula_wire && (crystal_workshop_skill(&buff.buff_id) || iron_group_workshop_skill(&buff.buff_id)) {
+        if scoped_outputs(&buff.buff_id).is_some() {
             scoped.push(buff);
         } else {
-            project_buff(&mut out, &buff, fixed_ap_cost);
+            project_buff(&mut out, &buff, fixed_ap_cost, ctx);
         }
     }
-    if !scoped.is_empty() {
+    if formula_wire && !scoped.is_empty() {
         project_formula_buffs(&mut out, package, &scoped);
     }
     out["activeBonus"] = active_bonus;
@@ -230,7 +215,7 @@ fn workshop_buff_for(
 fn project_formula_buffs(out: &mut Value, package: &Package, buffs: &[ActiveBuff]) {
     let catalog = WorkshopCatalog::load(package);
     let mut formulas: Vec<_> = catalog.formulas.values()
-        .filter(|formula| matches!(formula.item_id.as_str(), "31033" | "31034" | "30145" | "30043"))
+        .filter(|formula| buffs.iter().any(|buff| skill_matches_item(buff, formula)))
         .collect();
     formulas.sort_by(|a, b| a.formula_id.cmp(&b.formula_id));
     let mut costs = Vec::new();
@@ -257,6 +242,12 @@ fn project_formula_buffs(out: &mut Value, package: &Package, buffs: &[ActiveBuff
     out["frate"] = Value::Array(rates);
 }
 
+fn all_materials(buff: &ActiveBuff) -> bool {
+    ["F_BUILDING", "F_EVOLVE", "F_ASC", "F_SKILL"].iter().all(|target| {
+        buff.targets.iter().any(|actual| actual.eq_ignore_ascii_case(target))
+    })
+}
+
 fn active_bonus_projection(
     package: &Package,
     char_id: &str,
@@ -270,14 +261,7 @@ fn active_bonus_projection(
     for bonus_id in bonus_ids {
         let Some(skill) = charge_skill(bonus_id) else { continue };
         let active = buffs.iter().any(|buff| {
-            buff_group_key(&buff.buff_id) == skill.group
-                && ["F_BUILDING", "F_EVOLVE", "F_ASC", "F_SKILL"]
-                    .iter()
-                    .all(|target| {
-                        buff.targets
-                            .iter()
-                            .any(|actual| actual.eq_ignore_ascii_case(target))
-                    })
+            buff_group_key(&buff.buff_id) == skill.group && all_materials(buff)
         });
         if !active {
             continue;
@@ -304,15 +288,18 @@ pub fn apply_workshop_projection(state: &mut PlayerState, package: &Package) -> 
     let mut any_charge_skill = false;
     let mut changed = 0_usize;
     for slot_id in slot_keys {
-        let projection = if let Some((_, operator, ap)) = workshop_operator(state, &slot_id) {
+        let projection = if let Some((_, operator, _)) = workshop_operator(state, &slot_id)
+            .filter(|(_, _, ap)| *ap > 0.0)
+        {
             let buffs = operator.buffs(package, WORKSHOP_ROOM, false);
-            let active_bonus = if charge_projection && (!decode_bonus || ap > 0.0) {
+            let ctx = buff_context(state, package, &buffs)?;
+            let active_bonus = if charge_projection {
                 active_bonus_projection(package, &operator.id, &buffs)
             } else {
                 json!({})
             };
             any_charge_skill |= active_bonus.as_object().is_some_and(|value| !value.is_empty());
-            workshop_buff_for(package, buffs, fixed_ap_cost, formula_wire, active_bonus)
+            workshop_buff_for(package, buffs, fixed_ap_cost, formula_wire, active_bonus, &ctx)
         } else {
             neutral_workshop_buff()
         };

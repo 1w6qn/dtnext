@@ -14,6 +14,7 @@ pub(super) fn write_plan(
     set_field(state, slot_id, "outputSolutionCnt", 0)?;
     if !keep_progress {
         set_process_point(state, slot_id, 0.0)?;
+        work_time::clear(state, slot_id)?;
     }
     Ok(())
 }
@@ -148,6 +149,7 @@ pub fn accelerate_solution(
     let output = state.get_i64_or_zero(&path(slot_id, "outputSolutionCnt"))
         .checked_add(produced).or_internal("制造产出数量溢出")?;
     out.labor_left = charge.spend(state)?;
+    work_time::advance(state, slot_id, &formula, produced, 0.0, 0.0)?;
     let accrual = store_progress(state, slot_id, next, produced, work.remain, output)?;
     set_field(state, slot_id, "lastUpdateTime", ts)?;
     out.applied = true;

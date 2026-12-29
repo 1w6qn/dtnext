@@ -30,6 +30,26 @@ pub(crate) fn hire_stock_full(state: &mut PlayerState, package: &Package, slot: 
     Ok(contact(state, package, slot)?.is_some_and(|contact| contact.stock >= contact.cap))
 }
 
+/// 旧导入档可能保留多个办公室。优先消耗进驻房间的库存，空房已完成的联络仍可使用。
+pub fn available_hire_refresh(
+    state: &mut PlayerState,
+    package: &Package,
+) -> RuleResult<Option<(String, i64)>> {
+    let mut slots = state.object_keys(&["building", "rooms", ROOM]).unwrap_or_default();
+    slots.sort_unstable();
+    let mut fallback = None;
+    for slot in slots {
+        let Some(contact) = contact(state, package, &slot)?.filter(|contact| contact.stock > 0) else {
+            continue;
+        };
+        if contact.staffed {
+            return Ok(Some((slot, contact.stock)));
+        }
+        fallback.get_or_insert((slot, contact.stock));
+    }
+    Ok(fallback)
+}
+
 pub(super) fn next_hire_full(
     state: &mut PlayerState,
     package: &Package,
@@ -168,6 +188,7 @@ pub fn refresh_hire_timeline(state: &mut PlayerState, package: &Package, now: i6
             state.set_i64(&last, now)?;
         }
         state.set_i64(&["building", "rooms", ROOM, &slot, "state"], i64::from(contact.staffed))?;
+        state.set_i64(&["building", "rooms", ROOM, &slot, "refreshCount"], contact.stock)?;
         state.set_f64(
             &["building", "rooms", ROOM, &slot, "processPoint"],
             contact.remaining,

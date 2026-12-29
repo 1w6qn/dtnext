@@ -85,51 +85,6 @@ fn construction_due(slot: ObjectRow<'_>, now: i64) -> bool {
         && slot.get_i64("completeConstructTime").is_some_and(|finish| finish <= now)
 }
 
-fn finish_rooms<'a>(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    rooms: impl IntoIterator<Item = (&'a str, ObjectRow<'a>)>,
-    targeted: bool,
-) -> RuleResult<CompleteOutcome> {
-    let mut completed = Vec::new();
-    for (id, slot) in rooms {
-        state.set_i64(&["building", "roomSlots", id, "state"], 2)?;
-        completed.push(id.to_owned());
-        let room = some_or!(slot.get_str("roomId"), continue);
-        let room = room.as_ref();
-        let level = slot.get_i64("level").unwrap_or(1);
-        if targeted {
-            touch_max_level(state, room, level)?;
-        }
-        if let Some(package) = package {
-            write_manufacture_capacity(state, package, room, id, level)?;
-        }
-    }
-    let event_building = crate::reset::next_daily_boundary(now);
-    state.set_i64(&["event", "building"], event_building)?;
-    Ok(CompleteOutcome { completed, event_building })
-}
-
-// 仅供不带目标槽位的历史记录使用。正常请求须指定房间和等级。
-pub fn complete_upgrade_room(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-) -> RuleResult<CompleteOutcome> {
-    let slots = room_slots(state);
-    let mut due: Vec<_> = slots.entries()
-        .filter(|(_, slot)| construction_due(*slot, now))
-        .collect();
-    due.sort_unstable_by_key(|&(id, _)| id);
-    let outcome = finish_rooms(state, package, now, due, false)?;
-    tracing::info!(
-        completed = outcome.completed.len(), event_building = outcome.event_building,
-        "completeUpgradeRoom: done"
-    );
-    Ok(outcome)
-}
-
 // PC 2.7.91 可能将施工等级加一后回传，实际等级以槽位的已付费记录为准。
 pub fn complete_upgrade_room_targeted(
     state: &mut PlayerState,
@@ -149,10 +104,19 @@ pub fn complete_upgrade_room_targeted(
     if (target_level != level && Some(target_level) != level.checked_add(1)) || !construction_due(slot, now) {
         return Ok(unchanged);
     }
-    let outcome = finish_rooms(state, package, now, [(room_slot_id, slot)], true)?;
+    state.set_i64(&["building", "roomSlots", room_slot_id, "state"], 2)?;
+    touch_max_level(state, &room_id, level)?;
+    if let Some(package) = package {
+        write_manufacture_capacity(state, package, &room_id, room_slot_id, level)?;
+        if room_id == "MEETING" && level == 1 {
+            crate::clue::initialize_collection(state, package, room_slot_id, now)?;
+        }
+    }
+    let event_building = crate::reset::next_daily_boundary(now);
+    state.set_i64(&["event", "building"], event_building)?;
     tracing::info!(
         slot = room_slot_id, room = %room_id, target_level,
-        event_building = outcome.event_building, "completeUpgradeRoom: completed target"
+        event_building, "completeUpgradeRoom: completed target"
     );
-    Ok(outcome)
+    Ok(CompleteOutcome { completed: vec![room_slot_id.to_owned()], event_building })
 }

@@ -161,7 +161,7 @@ impl<'a> MoodRates<'a> {
         if roster.elapsed_clock_active {
             roster.apply_trade_relief(&mut rooms, &resources);
         }
-        let extra_recruit_slots = crate::resource_points::extra_recruit_slots(&roster.slots);
+        let extra_recruit_slots = crate::resource_points::extra_recruit_slots(state, &roster.slots);
         let dorms = dorm_bonuses(state, package, now, census, &resources, extra_recruit_slots)?;
         let building = package.root(BUILDING_TABLE);
         let control = roster.project_control(
@@ -206,6 +206,7 @@ impl<'a> MoodRates<'a> {
             Some(self.package),
             &roster.char_ids,
             control,
+            self.now,
         )?;
         if roster.elapsed_clock_active {
             crate::trading::prepare_fixed_orders(state, self.package, self.now)?;

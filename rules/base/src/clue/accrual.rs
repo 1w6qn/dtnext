@@ -10,28 +10,80 @@ pub struct MeetingAccrual {
     pub changed: bool,
 }
 
+#[derive(Serialize, Deserialize)]
+struct CollectionSource {
+    completed_at: i64,
+    draw: (i64, u64),
+    producers: Vec<Value>,
+}
+
 fn completion_delay(remaining: i64, speed: i64) -> i64 {
     remaining / speed + i64::from(remaining % speed != 0)
+}
+
+pub(crate) const REMAINING_POINTS: ActivationFlag = ActivationFlag(&["clue", "remainingPointsSince"]);
+
+pub fn initialize_collection(
+    state: &mut PlayerState, package: &Package, slot: &str, now: i64,
+) -> RuleResult {
+    let limit = load_clue_constants(package)?.clue_point_limit;
+    for (field, value) in [("state", 0), ("speed", 0), ("processPoint", limit), ("lastUpdateTime", now)] {
+        state.set_i64(&["building", "rooms", "MEETING", slot, field], value)?;
+    }
+    REMAINING_POINTS.activate(state, now)
+}
+
+pub(crate) fn enable_remaining_points(
+    state: &mut PlayerState, package: &Package, now: i64,
+) -> RuleResult {
+    // 仅已由本服按累计点结算过的存档需要反向换算。原生导入值本来就是剩余点。
+    if let Some((slot, room)) = load_meeting(state) {
+        let constants = load_clue_constants(package)?;
+        let limit = constants.clue_point_limit;
+        let points = room.field_i64("processPoint");
+        let remaining = match points {
+            Some(progress) if ELAPSED_IDLE.enabled(state) => limit - progress.clamp(0, limit),
+            Some(0) if room.field_array("ownStock").is_some_and(|stock| stock.len() as i64 >= constants.inventory_limit) => 0,
+            Some(remaining) if remaining > 0 => remaining,
+            _ => limit,
+        };
+        state.set_i64(&["building", "rooms", "MEETING", &slot, "processPoint"], remaining)?;
+    }
+    REMAINING_POINTS.activate(state, now)
 }
 
 /// 自有库满后还能搜集一份，完成并滞留时才停止消耗心情。
 pub(crate) fn collection_blocked(state: &mut PlayerState, package: &Package, slot: &str) -> RuleResult<bool> {
     let constants = load_clue_constants(package)?;
-    Ok(state.get_i64_or_zero(&["building", "rooms", "MEETING", slot, "processPoint"]) >= constants.clue_point_limit
+    Ok(state.get_i64(&["building", "rooms", "MEETING", slot, "processPoint"]) == Some(0)
         && state.array_len(&["building", "rooms", "MEETING", slot, "ownStock"])
             .is_some_and(|len| len as i64 >= constants.inventory_limit))
 }
 
-/// 当前速率下下一个完成秒。满库时只推进到首条滞留；已有滞留则等空位。
-pub fn next_clue_completion(
+pub(crate) fn refresh_collection(
     state: &mut PlayerState,
     package: &Package,
-    constants: &ClueConstants,
-    cursor: i64,
-) -> RuleResult<Option<i64>> {
-    next_clue_completion_at(state, package, constants, cursor, None)
+    slot: &str,
+    now: i64,
+) -> RuleResult<Option<(i64, i64)>> {
+    let room = state.get(&["building", "rooms", "MEETING", slot]).or_internal("会客室不存在")?;
+    let remaining = room.field_i64("processPoint")
+        .unwrap_or(load_clue_constants(package)?.clue_point_limit);
+    let speed = if remaining > 0 {
+        meeting_speed_at(state, package, slot, &room, now)?.unwrap_or(0)
+    } else {
+        0
+    };
+    state.set_i64(&["building", "rooms", "MEETING", slot, "speed"], speed)?;
+    state.set_i64(&["building", "rooms", "MEETING", slot, "state"], i64::from(speed > 0))?;
+    // 实测 completeWorkTime 使用整秒商。实际出产仍需消耗最后不足一秒的剩余点。
+    Ok((speed > 0).then(|| {
+        let last = room.field_i64("lastUpdateTime").unwrap_or(now);
+        (last.saturating_add(remaining / speed), last.saturating_add(completion_delay(remaining, speed)))
+    }))
 }
 
+/// 当前速率下下一个完成秒。满库时只推进到首条滞留；已有滞留则等空位。
 pub(crate) fn next_clue_completion_at(
     state: &mut PlayerState,
     package: &Package,
@@ -50,7 +102,7 @@ pub(crate) fn next_clue_completion_at(
     for slot in slots {
         let room = some_or!(state.get(&["building", "rooms", "MEETING", &slot]), continue);
         let last = room["lastUpdateTime"].as_i64().unwrap_or(cursor);
-        let remaining = threshold.saturating_sub(room["processPoint"].i64_or_zero());
+        let remaining = room.field_i64("processPoint").unwrap_or(threshold);
         let at = if remaining <= 0 {
             let own_count = room["ownStock"].as_array().map_or(0, Vec::len) as i64;
             if own_count >= constants.inventory_limit {
@@ -59,7 +111,8 @@ pub(crate) fn next_clue_completion_at(
             last
         } else {
             let Some(speed) =
-                meeting_speed_at(state, package, &slot, &room, fixed_calendar)?.filter(|speed| *speed > 0)
+                meeting_speed_at(state, package, &slot, &room, fixed_calendar.unwrap_or(cursor))?
+                    .filter(|speed| *speed > 0)
             else {
                 continue;
             };
@@ -69,6 +122,19 @@ pub(crate) fn next_clue_completion_at(
         next = Some(next.map_or(at, |old: i64| old.min(at)));
     }
     Ok(next)
+}
+
+pub(super) fn resume_collection(
+    state: &mut PlayerState, package: &Package, constants: &ClueConstants, now: i64,
+) -> RuleResult {
+    let now = now.max(crate::accrue::building_clock(state).unwrap_or(now));
+    let Some((_, room)) = load_meeting(state) else { return Ok(()) };
+    if room.field_i64("processPoint") == Some(0)
+        && room.field_array("ownStock").is_some_and(|stock| (stock.len() as i64) < constants.inventory_limit)
+    {
+        accrue_meeting(state, Some(package), constants, now)?;
+    }
+    crate::accrue::refresh_production(state, Some(package), &[], now)
 }
 
 /// 快进跨请求沿用账号的完成序号，满库滞留时保留该次抽取。
@@ -113,7 +179,7 @@ pub(crate) fn accrue_meeting_interval(
     let package = some_or!(package, return Ok(outcome));
     let slot_keys = some_or!(state.object_keys(&["building", "rooms", "MEETING"]).filter(|rooms| !rooms.is_empty()), return Ok(outcome));
     let threshold = constants.clue_point_limit;
-    let enabled_at = ext_get_i64(state, GUARANTEE_ENABLED_AT).filter(|&at| at < now);
+    let enabled_at = ext_get_i64(state, GUARANTEE_ENABLED_AT).filter(|&at| at <= now);
     let use_tendency = tendency_enabled(state);
     let earliest_work = ELAPSED_IDLE.enabled_at(state).map(|since| {
         crate::accrue::building_clock(state).unwrap_or(since).max(since)
@@ -128,14 +194,16 @@ pub(crate) fn accrue_meeting_interval(
         let last = room.field_i64("lastUpdateTime")
             .unwrap_or(now);
         let last = last.max(earliest_work.unwrap_or(last));
-        let initial = room["processPoint"].i64_or_zero();
-        let held = enabled_at.is_some() && initial >= threshold;
-        let speed = meeting_speed_at(state, package, &slot_id, &room, fixed_calendar)?;
+        let initial = room.field_i64("processPoint").unwrap_or(threshold).clamp(0, threshold);
+        let held = initial == 0;
+        let speed = meeting_speed_at(state, package, &slot_id, &room, fixed_calendar.unwrap_or(last))?;
         if speed.is_none() && !held {
             // 无干员不搜集，先前完成的滞留线索除外。
             if earliest_work.is_some() && now >= last {
                 room["lastUpdateTime"] = json!(now);
             }
+            room["state"] = json!(0);
+            room["speed"] = json!(0);
             if let Some(at) = enabled_at {
                 let mut guarantee = GuaranteeAccrual::load(state, package, &slot_id, at)?;
                 guarantee.accrue_to(now);
@@ -143,11 +211,11 @@ pub(crate) fn accrue_meeting_interval(
             }
             if room != old {
                 commit_room(state, &slot_id, &old, &room)?;
+                outcome.changed = true;
             }
             continue;
         }
         let rate = speed.unwrap_or(0);
-        outcome.speed = rate;
         if now < last && crate::accrue::building_clock(state).is_some() {
             commit_room(state, &slot_id, &old, &room)?;
             continue;
@@ -155,21 +223,22 @@ pub(crate) fn accrue_meeting_interval(
         let mut guarantee = enabled_at
             .map(|at| GuaranteeAccrual::load(state, package, &slot_id, at))
             .transpose()?;
-        let mut process = if held {
+        let mut remaining = if held {
             // 空位出现的精确时刻不在 room 里；兑现时不补算停工期间的搜集进度。
-            threshold
+            0
         } else {
-            initial.saturating_add(now.saturating_sub(last).max(0).saturating_mul(rate))
+            initial.saturating_sub(now.saturating_sub(last).max(0).saturating_mul(rate))
         };
         let mut own = take_stock(&mut room, "ownStock");
         let mut produced = 0usize;
-        let mut remaining = threshold.saturating_sub(initial);
-        while process >= threshold {
+        let mut required = initial;
+        let source_path = ["clue", "heldSource", slot_id.as_str()];
+        while remaining <= 0 {
             let full = own.len() as i64 >= constants.inventory_limit;
             let completed_at = if held || rate <= 0 {
                 now
             } else {
-                last.saturating_add(completion_delay(remaining, rate)).min(now)
+                last.saturating_add(completion_delay(required, rate)).min(now)
             };
             let faction = guarantee.as_mut().and_then(|guarantee| {
                 // 与 elapsed 的完成边界共用业务秒向上取整，不能用整个 tick 的 AP 给较早的产物。
@@ -183,38 +252,62 @@ pub(crate) fn accrue_meeting_interval(
             } else {
                 None
             };
-            let draw = stable_serial.map_or((completed_at, salt), |serial| (0, (serial as u64) ^ 0xB17D_0000_517E_0000));
+            let mut draw = stable_serial.map_or((completed_at, salt), |serial| (0, (serial as u64) ^ 0xB17D_0000_517E_0000));
+            let recorded_at = fixed_calendar.unwrap_or(completed_at);
+            let source = if held && !full {
+                let saved = ext_read::<CollectionSource>(state, &source_path)?;
+                ext_remove(state, &source_path)?;
+                if let Some(saved) = &saved {
+                    draw = saved.draw;
+                }
+                saved
+            } else {
+                None
+            };
             let weighted = if use_tendency {
                 tendency::complete(
                     state, package, constants, &slot_id, &room,
-                    (completed_at, fixed_calendar.unwrap_or(completed_at)), draw, faction.as_deref(), (held, full),
+                    (completed_at, recorded_at), draw, faction.as_deref(), (held, full),
                 )?
             } else {
                 None
             };
             if full {
-                process = threshold;
+                if !held {
+                    let source = CollectionSource {
+                        completed_at: recorded_at, draw, producers: clue_producers(state, &slot_id)?,
+                    };
+                    ext_write(state, &source_path, &source)?;
+                }
+                remaining = 0;
                 break;
             }
-            process -= threshold;
             remaining = remaining.saturating_add(threshold);
-            let (seed_time, salt) = if stable_serial.is_some() { draw } else { (now, salt) };
-            let (clue, _, _) = make_clue(
-                state, constants, calendar, (seed_time, [salt, salt ^ 0xF0, salt ^ 0x0F]),
-                stable_serial, weighted.as_deref().or(faction.as_deref()),
+            required = required.saturating_add(threshold);
+            let (created, producers) = match source {
+                Some(saved) => (saved.completed_at, saved.producers),
+                // 导入档没有生产干员快照，不能把腾位时的新班次记作生产者。
+                None if held => (recorded_at, Vec::new()),
+                None => (recorded_at, clue_producers(state, &slot_id)?),
+            };
+            let (seed_time, salt) = draw;
+            let clue = make_clue(
+                state, constants, created, (seed_time, [salt, salt ^ 0xF0, salt ^ 0x0F]),
+                stable_serial, weighted.as_deref().or(faction.as_deref()), producers,
             )?;
             own.push(clue);
             produced += 1;
         }
         room["ownStock"] = Value::Array(own);
-        room["processPoint"] = json!(process);
+        room["processPoint"] = json!(remaining);
         room["lastUpdateTime"] = json!(now);
-        if speed.is_some() {
-            room["speed"] = json!(rate);
-        }
+        outcome.speed = if remaining > 0 { rate } else { 0 };
+        room["speed"] = json!(outcome.speed);
+        room["state"] = json!(i64::from(outcome.speed > 0));
         if produced > 0 {
             let credit = constants.output_operators_bonus.saturating_mul(produced as i64);
-            let pending = room["socialReward"]["search"].i64_or_zero().saturating_add(credit);
+            let pending = pending_credit(&room["socialReward"]["search"], constants.output_operators_bonus)
+                .saturating_add(credit);
             room["socialReward"]["search"] = json!(pending);
             outcome.social_point = outcome.social_point.saturating_add(credit);
             outcome.clues += produced;

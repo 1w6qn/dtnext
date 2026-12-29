@@ -2,6 +2,7 @@ mod blueprint;
 mod clearing;
 mod downgrade;
 mod layout;
+mod opening;
 mod upgrade;
 
 pub(crate) use blueprint::{build_new_maxed_base, seed_maxed_slots};
@@ -15,8 +16,10 @@ use layout::{
 };
 pub(crate) use layout::maxed_dorm_capacity;
 pub(super) use layout::RoomFootprint;
+pub use opening::sync_base;
+pub(crate) use opening::{UNLOCK_STAGE, add_operator, sync_operators};
 pub use upgrade::{
-    complete_upgrade_room, complete_upgrade_room_targeted, CompleteOutcome, room_can_level_down,
+    complete_upgrade_room_targeted, CompleteOutcome, room_can_level_down,
     room_max_level, upgrade_room,
 };
 
@@ -252,7 +255,7 @@ pub fn build_room(
     now: i64,
 ) -> RuleResult<BuildRoomOutcome> {
     let slots = room_slots(state);
-    RuleError::reject_if(slots.is_empty(), "当前原包缺少新手基建首次解锁触发资料")?;
+    RuleError::reject_if(slots.is_empty(), "基建尚未解锁")?;
     let room_count_before = occupied_count(&slots);
     let rejected = |reason| BuildRoomOutcome::new(room_count_before, Some(reason));
     let Some(slot) = slots.get(room_slot_id).filter(ObjectRow::is_object) else {

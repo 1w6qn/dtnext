@@ -13,7 +13,7 @@ pub use batch::{batch_change_work_char, BatchOutcome};
 use dorm::{apply_dorm_entries, count_dorm_entries};
 pub use dorm::{batch_rest_char, RestOutcome};
 pub use preset::{
-    add_preset_queue, delete_preset_queue, edit_preset_queue, PresetQueueOutcome,
+    add_preset_queue, clear_locked_workers_from_presets, delete_preset_queue, edit_preset_queue, PresetQueueOutcome,
     use_one_preset_queue, use_one_preset_queue_at, UsePresetOutcome,
 };
 pub(crate) use preset::exact_seats;

@@ -7,8 +7,6 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::BUILDING_TABLE;
 use crate::ext::{ext_get_i64, ext_set_i64};
 
-const FAVOR_PER_GAIN_DIVISOR: f64 = 60.0;
-
 const BUBBLES: &[&str] = &["building", "favorBubblesSince"];
 /// 活动室唯一未封顶样本为氛围 3000 对应 93 点，普通和副手共用除数 32 仍属推断。
 const FAVOR_BUBBLE_DIVISOR: i64 = 32;
@@ -26,19 +24,14 @@ pub fn enable_favor_bubbles(state: &mut PlayerState, now: i64) -> RuleResult {
     ext_set_i64(state, BUBBLES, now.saturating_sub(1)).map(|_| ())
 }
 
-pub fn intimacy_gain(basic_favor_per_day: i64) -> i64 {
-    let value = (basic_favor_per_day.max(0) as f64 / FAVOR_PER_GAIN_DIVISOR).round() as i64;
-    value.max(1)
-}
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct IntimacyOutcome {
-    /// 新入口表示已消费气泡（含 add=0 或满信赖）；旧入口表示已固定发点。
+    /// 零点和满信赖也会消费气泡。
     pub applied: bool,
     pub char_inst_id: i64,
     pub char_id: Option<String>,
     pub favor: f64,
-    /// 本次增加的整数点数（新入口封顶后的不足 1 点部分不计，实际写入保留小数）。
+    /// 封顶后不足 1 点的部分不计入任务，实际写入保留小数。
     pub gain: i64,
     assist_reached_cap: bool,
 }
@@ -57,70 +50,6 @@ pub struct AssistIntimacyOutcome {
     pub reached_cap: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct PrivateDormIntimacyOutcome {
-    pub applied: bool,
-    pub char_inst_id: i64,
-    pub char_id: Option<String>,
-    pub favor: i64,
-}
-
-pub fn add_favor(
-    state: &mut PlayerState,
-    char_inst_id: i64,
-    gain: i64,
-) -> Result<Option<IntimacyOutcome>> {
-    if char_inst_id <= 0 || gain <= 0 {
-        return Ok(None);
-    }
-    let key = char_inst_id.to_string();
-    let char_id = some_or!(state.get_str(&["troop", "chars", key.as_str(), "charId"]), return Ok(None));
-    let path = ["troop", "chars", &key, "favorPoint"];
-    let next = state.get_f64(&path).unwrap_or(0.0) + gain as f64;
-    state.set_value(&path, number_value(next))?;
-    if !char_id.is_empty() {
-        let path = ["troop", "charGroup", &char_id, "favorPoint"];
-        if let Some(group) = state.get_f64(&path) {
-            state.set_value(&path, number_value(group + gain as f64))?;
-        }
-    }
-    Ok(Some(IntimacyOutcome {
-        applied: true,
-        char_inst_id,
-        char_id: Some(char_id),
-        favor: next,
-        gain,
-        assist_reached_cap: false,
-    }))
-}
-
-pub fn gain_intimacy(
-    state: &mut PlayerState,
-    basic_favor_per_day: i64,
-    char_inst_id: i64,
-) -> Result<IntimacyOutcome> {
-    let gain = intimacy_gain(basic_favor_per_day);
-    Ok(add_favor(state, char_inst_id, gain)?.unwrap_or(IntimacyOutcome {
-        char_inst_id,
-        gain,
-        ..IntimacyOutcome::default()
-    }))
-}
-
-fn staffed_inst_ids(state: &mut PlayerState) -> Vec<i64> {
-    let Some(Value::Object(slots)) = state.get(&["building", "roomSlots"]) else {
-        return Vec::new();
-    };
-    let mut seen = HashSet::new();
-    slots
-        .values()
-        .filter_map(|slot| slot["charInstIds"].as_array())
-        .flatten()
-        .filter_map(Value::as_i64)
-        .filter(|id| *id > 0 && seen.insert(*id))
-        .collect()
-}
-
 /// 槽 0 为中枢副手，1 起对应地下各层，空槽 -1 不改变后续槽位。
 pub(crate) fn assist_slots(state: &mut PlayerState) -> impl Iterator<Item = (usize, i64)> {
     crate::room::occupied_ids(state.get(&["building", "assist"]))
@@ -129,62 +58,6 @@ pub(crate) fn assist_slots(state: &mut PlayerState) -> impl Iterator<Item = (usi
 fn unique_assist_slots(state: &mut PlayerState) -> impl Iterator<Item = (usize, i64)> {
     let mut seen = HashSet::new();
     assist_slots(state).filter(move |&(_, inst)| seen.insert(inst))
-}
-
-pub fn gain_all_intimacy(
-    state: &mut PlayerState,
-    basic_favor_per_day: i64,
-) -> Result<AllIntimacyOutcome> {
-    let gain = intimacy_gain(basic_favor_per_day);
-    let mut out = AllIntimacyOutcome::default();
-    for inst in staffed_inst_ids(state) {
-        if add_favor(state, inst, gain)?.is_some() {
-            out.normal += 1;
-        }
-    }
-    out.assist = gain_assist_intimacy(state, basic_favor_per_day)?.assist;
-    Ok(out)
-}
-
-pub fn gain_assist_intimacy(
-    state: &mut PlayerState,
-    basic_favor_per_day: i64,
-) -> Result<AssistIntimacyOutcome> {
-    let gain = intimacy_gain(basic_favor_per_day);
-    let mut out = AssistIntimacyOutcome::default();
-    for (_, inst) in unique_assist_slots(state) {
-        if add_favor(state, inst, gain)?.is_some() {
-            out.assist += 1;
-        }
-    }
-    Ok(out)
-}
-
-pub fn confirm_private_dorm_intimacy(
-    state: &mut PlayerState,
-    char_inst_id: i64,
-    max_favor: i64,
-) -> Result<PrivateDormIntimacyOutcome> {
-    let mut out = PrivateDormIntimacyOutcome {
-        char_inst_id,
-        ..PrivateDormIntimacyOutcome::default()
-    };
-    if char_inst_id <= 0 || max_favor <= 0 {
-        return Ok(out);
-    }
-    let key = char_inst_id.to_string();
-    let char_id = some_or!(state.get_str(&["troop", "chars", key.as_str(), "charId"]), return Ok(out));
-    state.set_i64(&["troop", "chars", key.as_str(), "favorPoint"], max_favor)?;
-    if !char_id.is_empty() && state.contains(&["troop", "charGroup", &char_id]) {
-        state.set_i64(
-            &["troop", "charGroup", char_id.as_str(), "favorPoint"],
-            max_favor,
-        )?;
-    }
-    out.applied = true;
-    out.char_id = Some(char_id);
-    out.favor = max_favor;
-    Ok(out)
 }
 
 pub fn consume_intimacy(
@@ -526,13 +399,4 @@ fn consume_bubble(
             && next >= max_favor as f64
             && assist_slots(state).any(|(_, id)| id == char_inst_id),
     })
-}
-
-/// 整数值写成 JSON 整数（避免 delta 里出现 `25570.0`），非整数保留浮点。
-fn number_value(value: f64) -> Value {
-    if value.fract() == 0.0 && value.abs() <= i64::MAX as f64 {
-        Value::from(value as i64)
-    } else {
-        Value::from(value)
-    }
 }

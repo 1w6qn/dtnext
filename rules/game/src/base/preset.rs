@@ -81,7 +81,7 @@ pub fn edit_lock_queue(
             )?;
             out.updated += 1;
         }
-        clear_locked_workers_from_presets(state, &locked_workers)?;
+        crate::room::clear_locked_workers_from_presets(state, &locked_workers)?;
         out.applied = out.updated > 0;
         return Ok(out);
     }
@@ -93,47 +93,6 @@ pub fn edit_lock_queue(
     out.applied = true;
     out.updated = 1;
     Ok(out)
-}
-
-/// 宿舍确认上锁后，工作区预设中的同一干员让出其原格，用常规空位 -1 表示。
-fn clear_locked_workers_from_presets(
-    state: &mut PlayerState,
-    locked_workers: &HashSet<i64>,
-) -> Result<()> {
-    if locked_workers.is_empty() {
-        return Ok(());
-    }
-    let Some(slots) = state.object_snapshot(&["building", "roomSlots"]) else {
-        return Ok(());
-    };
-    for (slot_id, slot) in slots.entries() {
-        let room_type = some_or!(slot.get_str("roomId"), continue);
-        let room_type = room_type.as_ref();
-        // V080 slotPrequeDatas 中的工作区；宿舍、训练室、加工站及活动室不在其内。
-        if !matches!(
-            room_type,
-            "CONTROL" | "MEETING" | "MANUFACTURE" | "TRADING" | "POWER" | "HIRE" | "RECYCLE"
-        ) {
-            continue;
-        }
-        let path = ["building", "rooms", room_type, slot_id, "presetQueue"];
-        let Some(Value::Array(mut groups)) = state.get(&path) else {
-            continue;
-        };
-        let mut changed = false;
-        for group in groups.iter_mut().filter_map(Value::as_array_mut) {
-            for seat in group {
-                if seat.as_i64().is_some_and(|id| locked_workers.contains(&id)) {
-                    *seat = Value::from(-1);
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            state.set_value(&path, Value::Array(groups))?;
-        }
-    }
-    Ok(())
 }
 
 // 状态层会把 JSON 对象存为 Raw 叶子，预设元数据必须整体读写。

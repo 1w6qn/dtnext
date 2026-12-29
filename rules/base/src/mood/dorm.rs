@@ -62,7 +62,7 @@ pub enum DormConditionKind {
         cap: Option<i64>,
     },
     RoomCount { room: &'static str, per: f64 },
-    /// 每个额外招募位提供 `per` 点/时（不含初始位，数量 = 办公室等级）。
+    /// 每个额外招募位提供 `per` 点/时，不含初始位。
     RecruitSlots { per: f64 },
     PerLevel { per: f64 },
     PerUnfull { per: f64 },

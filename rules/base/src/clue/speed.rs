@@ -167,7 +167,6 @@ fn skill_speed_bonus(
             (None, None) => continue,
         };
         if per_slot {
-            // 不含初始招募位；办公室等级就是额外招募位数。
             value *= extra_recruit_slots.max(0) as f64;
         }
         if let Some((_, name, extra)) = named {
@@ -309,7 +308,7 @@ pub(super) fn meeting_speed_at(
     package: &Package,
     slot_id: &str,
     room: &Value,
-    fixed_calendar: Option<i64>,
+    calendar: i64,
 ) -> RuleResult<Option<i64>> {
     let Some(level) = crate::construction::completed_room_level(state, slot_id, "MEETING")
         .filter(|level| *level > 0) else { return Ok(None) };
@@ -323,13 +322,7 @@ pub(super) fn meeting_speed_at(
     let clock = crate::accrue::building_clock(state);
     let elapsed_clock_active = clock.is_some();
     let mut names = None;
-    let in_exchange = match fixed_calendar.or(clock) {
-        Some(cursor) => room["infoShare"]["ts"]
-            .as_i64()
-            .is_some_and(|deadline| deadline > cursor),
-        None => room.field_object("board")
-            .is_some_and(|board| !board.is_empty()),
-    };
+    let in_exchange = room["infoShare"]["ts"].as_i64().is_some_and(|deadline| deadline > calendar);
     let mut staff_bonus = 0.0;
     let mut skill_bonus = 0.0;
     let extra_recruit_slots = crate::resource_points::extra_recruit_slots_from_state(state);

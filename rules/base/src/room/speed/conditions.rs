@@ -233,7 +233,7 @@ pub(super) fn conditional_speed_value(
     }
     if description.contains("会客室每级") {
         let cap = percentages.get(2).copied().unwrap_or(f64::INFINITY);
-        return Some(first + (extra * context.meeting_level_sum as f64).min(cap));
+        return Some((first + extra * context.meeting_level_sum as f64).min(cap));
     }
     if description.contains("制造站每有") && description.contains("配方") {
         return Some(first + extra * context.formula_type_count as f64);

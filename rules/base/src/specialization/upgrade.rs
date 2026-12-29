@@ -1,5 +1,5 @@
 use super::room::{
-    effective_training_speed, find_room, first_training_room, reset_training_room_waiting,
+    effective_training_speed, find_room, reset_training_room_waiting, room_chars,
     resolve_target, skill_level_limit, trainee_skill, write_training_start, TrainingRoom, SEAT_COMPLETE,
 };
 use super::{
@@ -21,7 +21,7 @@ pub fn upgrade_specialization(
     let event_time = now;
     let mut out = SpecUpgradeOutcome::default();
     let target_skill = request.skill_index.filter(|value| *value >= 0);
-    // 自动推导只匹配等待工位，推进基建时间不会改变这些工位的学员。
+    // 两个开训入口均从训练位推导学员，不能用显式干员编号替换工位。
     let trainee = request.char_inst_id.or_else(|| {
         let rooms = training_rooms(state)?;
         find_room(&rooms, None, target_skill, true).map(|room| trainee_inst(room.data))
@@ -141,8 +141,9 @@ fn prepare_upgrade<'a>(
     instant: bool,
     out: &mut SpecUpgradeOutcome,
 ) -> Result<(TrainingTarget<'a>, UpgradePlan), SpecReject> {
-    let derived = find_room(rooms, request.char_inst_id, target_skill, true);
-    let (inst, skill_index) = resolve_target(derived, request.char_inst_id, target_skill)?;
+    let room = find_room(rooms, request.char_inst_id, target_skill, true)
+        .ok_or(SpecReject::NoTrainee)?;
+    let (inst, skill_index) = resolve_target(room, target_skill)?;
     out.char_inst_id = inst;
     out.target_skill = skill_index;
 
@@ -175,12 +176,8 @@ fn prepare_upgrade<'a>(
 
     let skill_state = skill.field_i64("state").unwrap_or(0);
     let complete_at = skill.field_i64("completeUpgradeTime").unwrap_or(-1);
-    let room = derived
-        .or_else(|| first_training_room(rooms))
-        .ok_or(SpecReject::NoTrainee)?;
     let room_state = trainee_state(room.data);
-    let matching_plan = derived.is_some()
-        && trainee_skill(room.data) == Some(skill_index)
+    let matching_plan = trainee_skill(room.data) == Some(skill_index)
         && matches!(room_state, SEAT_TRAINING | SEAT_COMPLETE);
     // 等待模式切换到即时模式时，匹配的旧计划已扣费。
     if instant && matching_plan && skill_state == 1 && complete_at > 0 {
@@ -193,13 +190,15 @@ fn prepare_upgrade<'a>(
     if matches!(room_state, SEAT_TRAINING | SEAT_COMPLETE) || skill_state != 0 || complete_at > 0 {
         return Err(SpecReject::TrainerBusy);
     }
-
     let condition = spec_cond(package, profile.id(), skill_index, target_level)
         .ok_or(SpecReject::NoCondition)?;
     if grade < condition.required_grade {
         return Err(SpecReject::NeedPhase);
     }
     let char_id = profile.id().to_owned();
+    if room_chars(state, room.slot).get(1) != Some(&inst) {
+        return Err(SpecReject::NoTrainee);
+    }
     let level = crate::construction::completed_room_level(state, room.slot, super::TRAINING_ROOM_TYPE)
         .filter(|level| *level > 0)
         .ok_or(SpecReject::RoomLevelTooLow)?;

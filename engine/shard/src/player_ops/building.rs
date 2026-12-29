@@ -93,7 +93,7 @@ player_commands! {
             Ok(player.delta_reply(response::building_change_sale_solution_body)));
         DeliveryOrder { slot_id: String, order_id: Option<i64> } =>
             request(persist::OP_DELIVERY_ORDER).commit_timed_building(|player, resources| {
-                let delivered = player.deliver_trade(resources.trading()?, now, &[&slot_id], |state, package|
+                let delivered = player.deliver_trade(resources.trading()?, now, |state, package|
                     dtnext_rules::delivery_order(state, package, now, &slot_id, order_id))?;
                 operation_info!("player::building::trading",
                     slot = slot_id.as_str(), order_id, delivered = delivered.count() > 0, "deliveryOrder");
@@ -101,7 +101,7 @@ player_commands! {
             });
         DeliveryBatchOrder { slot_list: Vec<String> } =>
             request(persist::OP_DELIVERY_BATCH_ORDER).commit_timed_building(|player, resources| {
-                let delivered = player.deliver_trade(resources.trading()?, now, &slot_list, |state, package|
+                let delivered = player.deliver_trade(resources.trading()?, now, |state, package|
                     dtnext_rules::delivery_batch(state, package, now, &slot_list))?;
                 player.delivery_batch_reply(delivered, slot_list.len())
             });
@@ -120,7 +120,6 @@ player_commands! {
                         tracing::warn!(target: "dtnext_shard::player::building::trading",
                             slot = slot_id.as_str(), "accelerateOrder missing orderId; empty delta");
                     }
-                    rules::refresh_trading_timeline(&mut player.player, trading, &[slot_id.as_str()], now)?;
                 }
                 // 客户端 result 恒为 0，实际变化由 delta 表达。
                 Ok(player.delta_reply(response::building_accelerate_order_body))
@@ -141,7 +140,6 @@ player_commands! {
                 let outcome = player.edit_order(trading, now,
                     |state, _| rules::delete_order(state, &slot_id, order_id), |o| o.removed,
                 )?;
-                rules::refresh_trading_timeline(&mut player.player, trading, &[slot_id.as_str()], now)?;
                 operation_info!("player::building::trading", slot = slot_id.as_str(), order = order_id,
                     removed = outcome.removed, remaining = outcome.remaining, "deleteOrder");
                 Ok(player.delta_reply(response::building_delete_order_body))
@@ -167,7 +165,7 @@ player_commands! {
 }
 
 player_rules! { |now, player|
-    SetPrivateDormOwner { slot_id: String, char_inst_id: Option<i64> } [commit_action OP_SET_PRIVATE_DORM_OWNER]
+    SetPrivateDormOwner { slot_id: String, char_inst_id: Option<i64> } [commit_timed_building OP_SET_PRIVATE_DORM_OWNER]
         |_| outcome = rules::set_private_dorm_owner(&slot_id, char_inst_id)
         log("player::building::construction", slot = slot_id.as_str(), char_inst_id, changed = outcome.changed,
             reject = ?outcome.reject, "setPrivateDormOwner") => building_set_private_dorm_owner_body;
@@ -180,7 +178,7 @@ player_rules! { |now, player|
         log("player::building", applied = outcome.applied, reject = ?outcome.reject, ap_spent = outcome.ap_spent,
             labor_gained = outcome.labor_gained, labor_value = outcome.labor_value,
             "buyLabor") => building_buy_labor_body;
-    UpgradeDiyLevel(_req: BuildingUpgradeDiyLevelRequest) [commit_action OP_UPGRADE_DIY_LEVEL]
+    UpgradeDiyLevel(_req: BuildingUpgradeDiyLevelRequest) [commit_timed_building OP_UPGRADE_DIY_LEVEL]
         |_| outcome = rules::upgrade_diy_level(now) map_err(anyhow_to_shard)
         log("player::building::workshop", changed = outcome.changed, event_building = outcome.event_building,
             "upgradeDiyLevel") => building_upgrade_diy_level_body;
@@ -195,13 +193,6 @@ player_rules! { |now, player|
         ) map_err(anyhow_to_shard)
         log("player::building::workshop", slot = outcome.slot_id, applied = outcome.applied,
             comfort = outcome.comfort, "changeDiySolution") => building_change_diy_solution_body;
-    ConfirmPrivateDormIntimacy(req: BuildingPayloadConfirmPrivateDormIntimacyRequest)
-        [commit_building OP_CONFIRM_PRIVATE_DORM_INTIMACY]
-        |resources| outcome = rules::intimacy::consume_private_dorm_intimacy(
-            player.package.as_deref(), req.char_inst_id, resources.max_favor()?,
-        ) map_err(anyhow_to_shard)
-        log("player::building::social", applied = outcome.applied, char = req.char_inst_id,
-            favor = outcome.favor, "confirmPrivateDormIntimacy") => building_confirm_private_dorm_intimacy_body;
     /// 官服报告只展示已结束的游戏日，当日结算只累计到 cur。
     GetAssistReport(_req: BuildingGetAssistReportRequest) [commit_building OP_GET_ASSIST_REPORT]
         |resources| reports = rules::building_report::assist_report_read(now, resources.max_favor)
@@ -254,12 +245,23 @@ player_operation! { |uid, now|
             let clue = resources.clue.as_deref().ok_or_else(|| crate::ShardError::unavailable("内容包没有提供有效线索规则"))?;
             op.apply(player, clue, now)
         });
+    ConfirmPrivateDormIntimacy(req: BuildingPayloadConfirmPrivateDormIntimacyRequest) [Ordinary] =>
+        request(persist::OP_CONFIRM_PRIVATE_DORM_INTIMACY).commit_building(|player, resources| {
+            let maximum = resources.max_favor()?;
+            let outcome = claim_favor(player, now,
+                |state, package| intimacy::consume_private_dorm_intimacy(state, package, req.char_inst_id, maximum),
+                |o| i64::from(o.applied),
+            )?;
+            operation_info!("player::building::social", applied = outcome.applied, char = req.char_inst_id,
+                favor = outcome.favor, "confirmPrivateDormIntimacy");
+            Ok(player.delta_reply(response::building_confirm_private_dorm_intimacy_body))
+        });
     GainIntimacy { char_inst_id: i64 } [Ordinary] =>
         request(persist::OP_GAIN_INTIMACY).commit_building(|player, resources| {
             let maximum = resources.max_favor()?;
             let outcome = claim_favor(player, now,
                 |state, package| intimacy::consume_intimacy(state, package, char_inst_id, maximum),
-                |o| o.applied, |o| o.applied.then_some(1),
+                |o| i64::from(o.applied),
             )?;
             operation_info!("player::building::social", applied = outcome.applied, char = char_inst_id,
                 favor = outcome.favor, gain = outcome.gain, "gainIntimacy");
@@ -270,8 +272,7 @@ player_operation! { |uid, now|
             let maximum = resources.max_favor()?;
             let outcome = claim_favor(player, now,
                 |state, package| intimacy::consume_all_intimacy(state, package, maximum),
-                |o| o.normal > 0 || o.assist > 0 || o.private_related > 0,
-                |o| Some(o.normal.saturating_add(o.assist).saturating_add(o.private_related)),
+                |o| o.normal + o.assist + o.private_related,
             )?;
             operation_info!("player::building::social", normal = outcome.normal, assist = outcome.assist, "gainAllIntimacy");
             let push = crate::building::assist_favor_push(outcome.full_favor_assists);
@@ -284,7 +285,7 @@ player_operation! { |uid, now|
             let maximum = resources.max_favor()?;
             let outcome = claim_favor(player, now,
                 |state, package| intimacy::consume_assist_intimacy_for(state, package, char_inst_id, maximum),
-                |o| o.assist > 0, |o| Some(o.assist),
+                |o| o.assist,
             )?;
             operation_info!("player::building::social", char = char_inst_id, assist = outcome.assist, "gainAssistIntimacy");
             let push = crate::building::assist_favor_push(outcome.reached_cap.then_some(char_inst_id));
@@ -316,15 +317,20 @@ fn claim_favor<T>(
     player: &mut crate::PlayerWorker,
     now: i64,
     consume: impl FnOnce(&mut crate::PlayerState, Option<&crate::Package>) -> anyhow::Result<T>,
-    applied: impl FnOnce(&T) -> bool,
-    mission_count: impl FnOnce(&T) -> Option<i64>,
+    claimed: impl Fn(&T) -> i64,
 ) -> ShardResult<T> {
     let package = player.package.as_deref();
+    let before = rules::building_report::assist_report_favor_snapshot(&mut player.player);
     let outcome = intimacy::with_favor_claim_window(
-        &mut player.player, package, now, |state| consume(state, package), applied,
+        &mut player.player, package, now, |state| consume(state, package), |outcome| claimed(outcome) > 0,
     ).map_err(anyhow_to_shard)?;
-    if let (Some(package), Some(count)) = (package, mission_count(&outcome)) {
-        rules::mission_on_gain_intimacy(&mut player.player, package, now, count)?;
+    let count = claimed(&outcome);
+    if count > 0 {
+        let after = rules::building_report::assist_report_favor_snapshot(&mut player.player);
+        rules::building_report::assist_report_record_favor(&mut player.player, now, &before, &after)?;
+        if let Some(package) = package {
+            rules::mission_on_gain_intimacy(&mut player.player, package, now, count)?;
+        }
     }
     Ok(outcome)
 }

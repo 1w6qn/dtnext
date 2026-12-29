@@ -158,7 +158,7 @@ pub fn clean_room_slot(
 ) -> RuleResult<Option<CleanRoomReject>> {
     let package = some_or!(package, return Ok(Some(CleanRoomReject::MissingLayoutData)));
     let existing = room_slots(state);
-    RuleError::reject_if(existing.is_empty(), "当前原包缺少新手基建首次解锁触发资料")?;
+    RuleError::reject_if(existing.is_empty(), "基建尚未解锁")?;
     let (cost, provided, passage) = match clean_room_plan(state, package, room_slot_id, &existing) {
         Ok(plan) => plan,
         Err(reject) => return Ok(Some(reject)),
@@ -176,6 +176,7 @@ pub fn clean_room_slot(
         let previous = staged.get_i64(&path).unwrap_or(0);
         staged.set_i64(&path, previous.saturating_add(provided))?;
     }
+    crate::accrue::refresh_staffing(&mut staged, Some(package), now)?;
     *state = staged;
     Ok(None)
 }

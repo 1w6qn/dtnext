@@ -50,12 +50,12 @@ fn complete_upgrade_specialization_prepared(
         out.reject = Some(SpecReject::NoTrainee);
         return Ok(out);
     };
-    let derived = find_room(&rooms, char_inst_id, None, false);
+    let target_skill = target_skill.filter(|index| *index >= 0);
+    let derived = find_room(&rooms, char_inst_id, target_skill, false);
     let (target, settled_level) = match completed_target(
         state,
         package,
         derived,
-        char_inst_id,
         target_skill,
         &mut out,
     ) {
@@ -77,21 +77,13 @@ fn completed_target<'a>(
     state: &mut PlayerState,
     package: &Package,
     derived: Option<TrainingRoom<'a>>,
-    char_inst_id: Option<i64>,
     target_skill: Option<i64>,
     out: &mut SpecCompleteOutcome,
 ) -> Result<(TrainingTarget<'a>, i64), SpecReject> {
-    let (inst, skill_index) = resolve_target(derived, char_inst_id, target_skill)?;
+    let room = derived.ok_or(SpecReject::NoTrainee)?;
+    let (inst, skill_index) = resolve_target(room, target_skill)?;
     out.char_inst_id = inst;
     out.target_skill = skill_index;
-    let room = derived.ok_or(SpecReject::NoTrainee)?;
-    // 官服导入档没有私有训练上限，须以本室待领计划和技能下标为准。
-    if trainee_state(room.data) != SEAT_COMPLETE {
-        return Err(SpecReject::NoTrainee);
-    }
-    if trainee_skill(room.data) != Some(skill_index) {
-        return Err(SpecReject::NoSkill);
-    }
     let operator = char_row(state, inst).ok_or(SpecReject::NoChar)?;
     if operator
         .get_str("charId")

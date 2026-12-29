@@ -39,7 +39,7 @@ pub(super) fn assist_favor_push(ids: impl IntoIterator<Item = i64>) -> Option<Ve
     (!messages.is_empty()).then(|| serde_json::Value::Array(messages).to_string().into_bytes())
 }
 
-fn initialize_current_building_skill_scope(
+pub(super) fn initialize_current_building_skill_scope(
     player: &mut PlayerState,
     resources: &ShardResources,
     now: i64,

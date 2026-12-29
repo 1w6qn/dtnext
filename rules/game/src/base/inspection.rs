@@ -26,6 +26,8 @@ pub fn project(building: &Value, package: Option<&Package>) -> Value {
     let room_types = ROOM_TYPES.iter().filter_map(|id| {
         Some((*id, rules::RoomFootprint::for_room(package?, id)?))
     }).collect::<Vec<_>>();
+    let meeting = package.and_then(|pkg| pkg.root(rules::BUILDING_TABLE))
+        .and_then(|row| row.nonempty_str("MeetingSlotId"));
     let ids = blueprint.keys().chain(slots.into_iter().flatten().map(|(id, _)| id))
         .collect::<BTreeSet<_>>();
     let mut rows = Vec::new();
@@ -40,9 +42,9 @@ pub fn project(building: &Value, package: Option<&Package>) -> Value {
             .filter_map(Value::as_i64).filter(|id| *id > 0).take(16).collect::<Vec<_>>();
         let completion = slot.and_then(|s| s["completeConstructTime"].as_i64()).filter(|time| *time > 0);
         let choices = if state == 0 {
-            meta.copied().and_then(rules::RoomFootprint::read).map(|slot| {
+            meta.copied().and_then(rules::RoomFootprint::read).zip(meeting).map(|(slot, meeting)| {
                 room_types.iter()
-                    .filter_map(|(id, room)| slot.accepts(room).then_some(*id))
+                    .filter_map(|(kind, room)| slot.allows(id, room, kind, meeting).then_some(*kind))
                     .collect::<Vec<_>>()
             }).unwrap_or_default()
         } else { Vec::new() };

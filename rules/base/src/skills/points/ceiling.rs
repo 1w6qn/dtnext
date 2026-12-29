@@ -84,7 +84,7 @@ pub(crate) fn production_ceiling<'a>(
             dorm.occupants = dorm.occupants.max(seats);
         }
     }
-    let mut ctx = ctx_from_slots(slots, true);
+    let mut ctx = ctx_from_slots(state, slots, true);
     ctx.dorm_occupants = dorm_seats;
 
     let mut roster = Vec::new();
