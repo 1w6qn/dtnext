@@ -1,4 +1,4 @@
--- Ordinary single-player battle adapter. Every command uses the native player
+-- Single-player battle adapter. Every command uses the native player
 -- operation queue; acceptance is followed by state confirmation, never retries.
 local B=DTNEXT_BATTLE
 local N={supported={Deploy=true,Skill=true,Retreat=true,SpeedUp=true,SkillUsage=true,
@@ -143,8 +143,22 @@ local function modeSafe(c,paradox)
   local mode=get(c,'gameMode')
   -- Inspect the existing instance. Importing GameModeFactory recursively
   -- initializes unrelated nested AutoChess classes on this client.
-  if typeName(mode)~='Torappu.Battle.GameMode.GameModeFactory+DefaultGameMode'
-    or number(get(mode,'gameModeType'))~=0 or get(mode,'isOnline')~=false then fail('当前不是已适配的普通单人战斗模式') end
+  local name,kind=typeName(mode),number(get(mode,'gameModeType'))
+  if get(mode,'isOnline')~=false then fail('仅支持离线单人战斗') end
+  if not paradox and name=='Torappu.Battle.GameMode.GameModeFactory+RoguelikeGameMode' and kind==1 then
+    local service=DTNEXT_CONTEXT.plugin('local-service')
+    if not service or not service.enabled or not service.synced or service.remote then fail('集成战略仅支持本机测试服') end
+    local io=get(CS.Torappu.Battle.BattleInOut,'instance')
+    local input=get(io,'input')
+    local stage=get(input,'stageInfo')
+    local id,level=text(get(stage,'stageId')),levelKey(get(stage,'levelId'))
+    if get(mode,'isInCommonGameStage')~=true or get(io,'hasInput')~=true or get(input,'isAutoBattle')~=false
+      or not id or not level or level~=levelKey(get(c,'levelId')) or not text(get(input,'battleId')) then
+      fail('集成战略战斗与当前原生关卡不匹配')
+    end
+    return {aliases={id,get(stage,'levelId')},ambiguous=false,battleId=get(input,'battleId'),roguelike=true}
+  end
+  if name~='Torappu.Battle.GameMode.GameModeFactory+DefaultGameMode' or kind~=0 then fail('当前不是已适配的单人战斗模式') end
   if paradox then
     local io=get(CS.Torappu.Battle.BattleInOut,'instance')
     local input=get(io,'input');local stage=get(input,'stageInfo')
@@ -160,7 +174,7 @@ function A:_snapshot()
   local c,ui=B.context()
   if not c or not ui then return nil,'等待普通战斗场景' end
   if c~=self.lastController then self.stageLevel,self.stageInfo,self.lastController=nil,nil,c end
-  prepare(); local paradoxInfo=modeSafe(c,self.paradox)
+  prepare(); local modeInfo=modeSafe(c,self.paradox)
   local side=get(c,'playerSide')
   if side==nil then fail('无法读取本玩家阵营') end
   local playing,finished,paused=get(c,'isPlaying'),get(c,'isFinished'),get(ui,'isPaused')
@@ -170,7 +184,7 @@ function A:_snapshot()
   if not width or not height then fail('无法读取地图尺寸') end
   local levelId=text(get(c,'levelId'))
   if not levelId then fail('无法读取当前关卡 levelId') end
-  local info=paradoxInfo or self:stage(levelId,c)
+  local info=modeInfo or self:stage(levelId,c)
   local time,frame=B.time(c)
   local now=B.clock()
   if self.clockController~=c then self.activeClock=0
@@ -180,7 +194,8 @@ function A:_snapshot()
   self.clockController,self.lastPaused,self.lastClock=c,paused,now
   local ctx={token=c,controller=c,ui=ui,map=map,levelId=levelId,clock=now,activeClock=self.activeClock,time=time,frame=frame,
     playing=playing,finished=finished,paused=paused,width=width,height=height,side=side,
-    stageAliases=info.aliases,difficulty=info.difficulty,stageAmbiguous=info.ambiguous,battleId=info.battleId,cards={},units={}}
+    stageAliases=info.aliases,difficulty=info.difficulty,stageAmbiguous=info.ambiguous,battleId=info.battleId,
+    roguelike=info.roguelike,cards={},units={}}
   if finished then return ctx end
   if not playing then return nil,'战斗尚未开始' end
   ctx.cost=number(c:GetCost(side)); ctx.kills=integer(get(get(c,'scheduler'),'killedEnemiesCnt'),0,2147483647)
@@ -417,6 +432,10 @@ function A:ready(action,bindings,ctx)
     local card=findCard(action,bindings,ctx)
     if not card then return false,'等待当前编队卡牌' end
     if type(card.ready)~='boolean' then return nil,'无法核实原生可部署状态' end
+    if ctx.roguelike and card.ready then
+      local tile=self:_tile(action.location,ctx)
+      if not card.card:CheckBuildable(tile,true,true,false) then return false,'集成战略目标格当前不可部署' end
+    end
     return card.ready,card.ready and nil or '等待费用／再部署冷却／部署条件'
   end)
   if not ok then return nil,tostring(result) end
@@ -600,6 +619,8 @@ function A:_perform(action,bindings,ctx,ticket)
   if kind=='Skill' then
     local skill=get(entry.unit,'skill')
     if not skill then return 'wait','目标没有可手动释放的技能' end
+    -- 弹药技能生效时也能手动触发，此时再次按下会提前结束技能。
+    if ticket.auto and get(skill,'isAffecting')==true then return 'wait','等待当前技能结束' end
     local ready=skill:IsOpTriggerable(ctx.side)
     if type(ready)~='boolean' then fail('无法核实技能原生就绪状态') end
     if not ready then return 'wait','等待技能就绪' end

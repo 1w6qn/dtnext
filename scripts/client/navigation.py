@@ -10,6 +10,7 @@ def resolve_click(params, find, deadline, record):
     options = params.copy()
     alternatives = options.pop("fallback_paths", [])
     stable = options.pop("ready_ms", 0) / 1000
+    hit_test = options.pop("hit_test", False)
     if set(options) != {"path"} or stable < 0:
         raise ValueError("备用路径和稳定等待仅支持明确路径的点击")
     primary = options["path"]
@@ -17,7 +18,10 @@ def resolve_click(params, find, deadline, record):
     while True:
         candidates = []
         for path in dict.fromkeys([primary, *alternatives]):
-            result = find({"path": path, "limit": 2})
+            query = {"path": path, "limit": 2}
+            if hit_test:
+                query["hit_test"] = True
+            result = find(query)
             if result["truncated"] or result.get("depthTruncated") or result["count"] > 1:
                 record["matchCount"] = result["count"]
                 raise ValueError(f"UI selector 扫描不完整或匹配多个控件 {path}")
@@ -31,12 +35,18 @@ def resolve_click(params, find, deadline, record):
             raise ValueError("UI selector 多个备用路径匹配，停止点击")
         if candidates:
             path, item = candidates[0]
-            if item["activeInHierarchy"] and item.get("interactable", True):
+            if hit_test:
+                record["hit"] = item["hit"]
+            if (item["activeInHierarchy"] and item.get("interactable", True)
+                    and (not hit_test or item["hit"].get("hittable") is True)):
+                selector = {"path": path}
+                if hit_test:
+                    selector["instance_id"] = item["instanceId"]
                 now = time.monotonic()
-                if previous != path:
-                    since, previous = now, path
+                if previous != selector:
+                    since, previous = now, selector
                 if now - since >= stable:
-                    return {"path": path}
+                    return {"selector": selector, "hit_test": True} if hit_test else selector
             else:
                 previous = None
         else:
@@ -69,7 +79,8 @@ class Navigation:
                 raise ValueError(f"无效恢复路线 {source} → {target}")
             for step in steps:
                 (op, params), = step.items()
-                if not (op in ("ui_check", "ui_wait") or op == "ui_click" and set(params) == {"path"}):
+                if not (op in ("ui_check", "ui_wait") or op == "ui_click"
+                        and set(params) in ({"path"}, {"path", "hit_test"})):
                     raise ValueError("恢复路线只允许明确路径的导航点击和界面检查")
             self.recoveries.setdefault(target, {})[source] = steps
 

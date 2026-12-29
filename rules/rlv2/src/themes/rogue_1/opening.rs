@@ -10,6 +10,7 @@ const LAST_SUPPORT: &[&str] = &["rlv2", "progress", THEME, "lastSupport"];
 const PLAYED: &[&str] = &["rlv2", "progress", THEME, "playedNormal"];
 const INITIAL_TEAM: &[&str] = &["rlv2", "run", "phantomInitialTeam"];
 const RANDOM_GROUP: &str = "recruit_group_random";
+const INITIAL_NORMAL_MAX: i64 = 3;
 
 fn out_of_order() -> RuleError {
     RuleError::bad_request("请先完成当前古堡开局步骤")
@@ -55,7 +56,7 @@ pub(crate) fn check_entry(
     match mode {
         "EASY" if id.is_empty() && grade == 0 => Ok(()),
         "NORMAL" if id.is_empty() => {
-            let enabled = grade <= 3 || common::normal_available(&outer, grade, highest_clear(state, &outer));
+            let enabled = grade <= INITIAL_NORMAL_MAX || common::normal_available(&outer, grade, highest_clear(state, &outer));
             RuleError::reject_if(!enabled, "请先通关相应难度的正式调查")
         }
         "MONTH_TEAM" if grade == 0 && played_normal(state, &outer) => {
@@ -90,6 +91,40 @@ pub(crate) fn record_normal_exploration(
     )?;
     outer["collect"]["mode"]["MONTH_TEAM"]["state"] = json!(1);
     outer["collect"]["recruitSet"][RANDOM_GROUP]["state"] = json!(1);
+    Ok(())
+}
+
+pub(crate) fn sync_initial_access(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
+    if state.object_len(OUTER).is_some_and(|len| len > 0)
+        || !common::topic_open(state, pkg, THEME, now)
+        || dtnext_rules_core::gamedata::feature_flag(pkg, "IsRoguelikeTopicFuncEnabled") == Some(false)
+    {
+        return Ok(());
+    }
+    let Some(detail) = pkg.rogue_detail(THEME) else { return Ok(()) };
+    let Some(init) = find_init_row(&detail, "NORMAL", 0, None) else { return Ok(()) };
+    if !common::difficulty_open(&detail, "NORMAL", 0, now) {
+        return Ok(());
+    }
+    ensure_outer_theme(state, pkg, THEME, &detail, &init)?;
+    let mut outer = state.get(OUTER).or_internal("古堡主题初始化失败")?;
+    for (mode, highest) in [("EASY", 0), ("NORMAL", INITIAL_NORMAL_MAX)] {
+        for (grade, row) in common::mode_grades(&detail, mode) {
+            if !common::enrollment_open(&detail, row.str("EnrollId"), now)
+                || find_init_row(&detail, mode, grade, None).is_none()
+            {
+                continue;
+            }
+            outer["collect"]["mode"][mode] = json!({"state":1,"progress":null});
+            common::sync_grade(&mut outer, mode, grade, i64::from(grade <= highest));
+        }
+    }
+    for group in recruit_groups(&init, false) {
+        outer["collect"]["recruitSet"][group] = json!({"state":1,"progress":null});
+    }
+    common::sync_random_group(&mut outer, false);
+    sync_modes(state, pkg, &mut outer, now);
+    state.set_value(OUTER, outer)?;
     Ok(())
 }
 

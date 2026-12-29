@@ -319,7 +319,7 @@ function Runner:start(context)
   self.bindings=bindings; self.token=context.token; self.map=context.map; self.levelId=context.levelId
   self.startedAt=context.clock; self.lastClock=context.clock; self.pauseShift=0
   self.ms=0; self.waitClock=0; self.lastGamePaused=context.paused
-  self.index=1; self.phase='conditions'; self.status='running'; self.logs={}
+  self.index=1; self.phase='conditions'; self.status='running'; self.logs={}; self.skipped=false
   self.lastFrame=context.frame; self.stopwatch=nil; self.daemon=false; self.bulletHold=false
   self.step={baseCost=context.cost,started=0,waitStart=0,ticket={}}; self.usages={}; self.autoCursor=0
   for _,oper in ipairs(bindings.operators or {}) do
@@ -514,10 +514,12 @@ function Runner:tickInner(context)
   elseif status=='wait' then
     self.message=message or '等待动作就绪'
     if action.type=='Skill' and action.skip_if_not_ready then
+      self.skipped=true
       self:log('技能尚未就绪，按 skip_if_not_ready 跳过步骤 '..self.index)
       step.postUntil=self.ms+action.post_delay; self.phase='post_delay'
       if action.post_delay==0 then self:advance(context) end
     elseif action.timeout>=0 and action.timeout<2147483647 and self.ms-step.executeAt>=action.timeout then
+      self.skipped=true
       self:log('显式 timeout 到达，跳过步骤 '..self.index)
       step.postUntil=self.ms+action.post_delay; self.phase='post_delay'
       if action.post_delay==0 then self:advance(context) end

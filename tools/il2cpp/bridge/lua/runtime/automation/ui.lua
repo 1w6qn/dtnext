@@ -5,7 +5,11 @@ local function options(p,extra)
   local allowed={}; for key in pairs(uiFields) do allowed[key]=true end; for key in pairs(extra or {}) do allowed[key]=true end
   fields(p,allowed)
   local selector=p.selector or {path=p.path,name=p.name,text=p.text,exact=p.exact}
-  fields(selector,{path=true,name=true,text=true,exact=true})
+  fields(selector,{path=true,name=true,text=true,exact=true,instance_id=true})
+  if selector.instance_id~=nil then
+    integer(selector.instance_id,-2147483648,2147483647,'instance_id')
+    if not selector.path then fail('instance_id requires an exact path') end
+  end
   for _,key in ipairs({'path','name','text'}) do if selector[key]~=nil then stringValue(selector[key],key,4096) end end
   bool(selector.exact,'exact',true)
   return {selector=selector,includeInactive=bool(p.include_inactive,'include_inactive',false),
@@ -25,6 +29,7 @@ local function pathOf(transform)
 end
 local function uiKind(name)
   local ok,value=pcall(function()
+    if name=='IPointerClickHandler' then return CS.UnityEngine.EventSystems.IPointerClickHandler end
     if name=='TMP_Text' then return CS.TMPro.TMP_Text end
     return CS.UnityEngine.UI[name]
   end)
@@ -51,6 +56,10 @@ local function matches(text,wanted,exact)
   if wanted==nil then return true end
   if type(text)~='string' then return false end
   return exact~=false and text==wanted or exact==false and text:find(wanted,1,true)~=nil
+end
+local function matchesObject(go,path,selector)
+  return matches(path,selector.path,true) and matches(get(go,'name'),selector.name,selector.exact)
+    and (selector.instance_id==nil or go:GetInstanceID()==selector.instance_id)
 end
 -- Resolve explicit paths from scene roots, including the persistent UI scene.
 -- Unrelated Transform counts must not make a small addressed panel unwritable.
@@ -143,7 +152,7 @@ local function scopedScan(opts,onlyText,shared,inventory)
     if not path or rootPath and path~=rootPath and path:sub(1,#rootPath+1)~=rootPath..'/' then return end
     local text
     if selector.text~=nil or onlyText then text=textOf(go) end
-    if matches(path,selector.path,true) and matches(get(go,'name'),selector.name,selector.exact)
+    if matchesObject(go,path,selector)
       and matches(text,selector.text,selector.exact) and (not onlyText or type(text)=='string' and text~='') then
       result.nodes[#result.nodes+1]={go=go,transform=transform,path=path,text=text,depth=depth,active=active}
     end
@@ -201,7 +210,7 @@ local function scan(opts,onlyText,shared)
           else
             local selector=opts.selector; local text
             if selector.text~=nil or onlyText then text=textOf(go) end
-            if matches(path,selector.path,true) and matches(get(go,'name'),selector.name,selector.exact)
+            if matchesObject(go,path,selector)
               and matches(text,selector.text,selector.exact) and (not onlyText or type(text)=='string' and text~='') then
               result.nodes[#result.nodes+1]={go=go,transform=transform,path=path,text=text,depth=depth,active=active}
             end
@@ -212,8 +221,46 @@ local function scan(opts,onlyText,shared)
   end
   return result
 end
-local function describe(node)
-  local result={path=node.path,name=get(node.go,'name'),activeInHierarchy=node.active,activeSelf=get(node.go,'activeSelf'),depth=node.depth}
+local function centerHit(node,expectedReceiver)
+  if not node.active then return {hittable=false,reason='inactive'} end
+  local u=CS.UnityEngine
+  local events=u.EventSystems
+  local system=events.EventSystem.current
+  if not alive(system) or not system.isActiveAndEnabled then return {reason='no_event_system'} end
+  local rect=node.go:GetComponent(typeof(u.RectTransform))
+  if not alive(rect) then return {reason='no_rect_transform'} end
+  local raycaster=rect:GetComponentInParent(typeof(u.UI.GraphicRaycaster))
+  if not alive(raycaster) then return {reason='no_graphic_raycaster'} end
+  local center=rect.rect.center
+  local world=rect:TransformPoint(u.Vector3(center.x,center.y,0))
+  local pos=u.RectTransformUtility.WorldToScreenPoint(raycaster.eventCamera,world)
+  if pos.x<0 or pos.x>=u.Screen.width or pos.y<0 or pos.y>=u.Screen.height then
+    return {hittable=false,reason='off_screen'}
+  end
+  local pointer=events.PointerEventData(system)
+  pointer.position=pos
+  local hits=CS.System.Collections.Generic.List(events.RaycastResult)()
+  system:RaycastAll(pointer,hits)
+  local top=hits.Count>0 and hits[0].gameObject or nil
+  if not alive(top) then return {hittable=false,reason='no_hit'} end
+  local clickType=typeof(events.IPointerClickHandler)
+  local receiver=top:GetComponentInParent(clickType)
+  local expected=expectedReceiver or node.go:GetComponentInParent(clickType)
+  local result={path=pathOf(top.transform)}
+  if alive(receiver) then
+    result.receiver=pathOf(receiver.transform)
+    result.receiverId=receiver.gameObject:GetInstanceID()
+  end
+  if alive(expected) then
+    result.hittable=result.receiverId==expected.gameObject:GetInstanceID()
+  else
+    result.hittable=top.transform:IsChildOf(rect)
+  end
+  if not result.hittable then result.reason='occluded' end
+  return result,pointer
+end
+local function describe(node,hitTest)
+  local result={path=node.path,instanceId=node.go:GetInstanceID(),name=get(node.go,'name'),activeInHierarchy=node.active,activeSelf=get(node.go,'activeSelf'),depth=node.depth}
   local text=node.text or textOf(node.go)
   if text then result.text=text:sub(1,4096); if #text>4096 then result.textTruncated=true end end
   for _,kind in ipairs({'Button','Toggle','InputField','ScrollRect','Slider','Text','TMP_Text'}) do
@@ -228,11 +275,13 @@ local function describe(node)
     end
   end
   result.type=result.type or 'Transform'
+  if hitTest then result.hit=safeCall('UI center hit test',centerHit,node) end
   return result
 end
 local function scanResult(p,onlyText,key)
-  local opts=options(p); local found=scan(opts,onlyText); local rows=array()
-  for index=1,math.min(#found.nodes,opts.limit) do rows[#rows+1]=describe(found.nodes[index]) end
+  local opts=options(p,{hit_test=true}); local hitTest=bool(p.hit_test,'hit_test',false)
+  local found=scan(opts,onlyText); local rows=array()
+  for index=1,math.min(#found.nodes,opts.limit) do rows[#rows+1]=describe(found.nodes[index],hitTest) end
   local out={count=#found.nodes,scanned=found.scanned,truncated=found.truncated or #found.nodes>opts.limit,depthTruncated=found.depthTruncated}
   out[key]=rows; return out
 end
@@ -244,13 +293,17 @@ handlers.ui_find_text=function(p)
 end
 handlers.ui_texts=function(p) return scanResult(p,true,'items') end
 handlers.ui_tree=function(p) return scanResult(p,false,'items') end
-local function target(p,extra,kinds)
+local function uniqueNode(p,extra)
   local opts=options(p,extra); local selector=opts.selector
   if selector.path==nil and selector.name==nil and selector.text==nil then fail('an explicit UI selector is required') end
   local found=scan(opts,false)
   if found.truncated then fail('UI scan was truncated; narrow root or increase bounded scan budget before writing') end
   if #found.nodes~=1 then fail('UI selector must match exactly one object; matched '..#found.nodes) end
   local node=found.nodes[1]; if not node.active then fail('UI target is inactive') end
+  return node
+end
+local function target(p,extra,kinds)
+  local node=uniqueNode(p,extra)
   local go=node.go
   local overlay=DTNEXT_OVERLAY
   if overlay and ((overlay.visible and (overlay.selected=='task-queue' or overlay.selected=='local-panels'))
@@ -273,11 +326,28 @@ local function target(p,extra,kinds)
   fail('UI target has no supported native control')
 end
 handlers.ui_click=function(p)
-  local item,kind,go,node=target(p,nil,{'Button','Toggle'})
-  safeCall('native UI click',function()
-    if kind=='Button' then item.onClick:Invoke() else item.isOn=not item.isOn end
-  end)
+  local hitTest=bool(p.hit_test,'hit_test',false)
+  if p.hit_from~=nil and (not hitTest or type(p.hit_from)~='table') then
+    fail('hit_from requires a selector and hit_test=true')
+  end
+  local kinds={'Button','Toggle'}
+  if hitTest then kinds[3]='IPointerClickHandler' end
+  local item,kind,go,node=target(p,{hit_test=true,hit_from=true},kinds)
+  local pointer
+  if hitTest then
+    local point=p.hit_from and uniqueNode({selector=p.hit_from,root=p.root,max_nodes=p.max_nodes,max_depth=p.max_depth}) or node
+    local hit
+    hit,pointer=safeCall('UI center hit test',centerHit,point,item)
+    if not hit.hittable or hit.receiverId~=go:GetInstanceID() then
+      fail('UI center click rejected: '..(hit.reason or 'different_receiver')..' '..(hit.receiver or hit.path or ''))
+    end
+  end
   local result={clicked=true,type=kind,path=pathOf(go.transform),selectedPath=node.path}
+  safeCall('native UI click',function()
+    if kind=='Button' then item.onClick:Invoke()
+    elseif kind=='Toggle' then item.isOn=not item.isOn
+    else item:OnPointerClick(pointer) end
+  end)
   if kind=='Toggle' then result.value=get(item,'isOn') end
   return result
 end
@@ -324,11 +394,11 @@ handlers.ui_check=function(p)
   local found=not pathBased and scan(opts,false,shared) or nil
   out.scanned=found and found.scanned or 0; out.truncated=found and found.truncated or false
   for _,check in ipairs(p.items) do
-    fields(check,{selector=true,exists=true,active=true,text=true,text_contains=true,interactable=true,value=true})
+    fields(check,{selector=true,exists=true,active=true,text=true,text_contains=true,interactable=true,hittable=true,value=true})
     if type(check.selector)~='table' then fail('each check requires a selector') end
     local selector=options({selector=check.selector}).selector
     if selector.path==nil and selector.name==nil and selector.text==nil then fail('each check requires an explicit selector') end
-    bool(check.exists,'exists'); bool(check.active,'active'); bool(check.interactable,'interactable')
+    bool(check.exists,'exists'); bool(check.active,'active'); bool(check.interactable,'interactable'); bool(check.hittable,'hittable')
     stringValue(check.text,'text',4096,true); stringValue(check.text_contains,'text_contains',4096,true)
     local nodes={}; local truncated=found and found.truncated
     if pathBased then
@@ -338,7 +408,7 @@ handlers.ui_check=function(p)
     else
       for _,node in ipairs(found.nodes) do
         local text=(selector.text~=nil) and (node.text or textOf(node.go)) or nil
-        if matches(node.path,selector.path,true) and matches(get(node.go,'name'),selector.name,selector.exact) and matches(text,selector.text,selector.exact) then nodes[#nodes+1]=node end
+        if matchesObject(node.go,node.path,selector) and matches(text,selector.text,selector.exact) then nodes[#nodes+1]=node end
       end
     end
     local row={pass=true,count=#nodes,selector=selector}
@@ -347,14 +417,15 @@ handlers.ui_check=function(p)
     elseif #nodes>1 then reject('ambiguous_selector')
     elseif #nodes==0 then
       if check.exists~=false then reject('not_found') end
-      if check.active~=nil or check.text~=nil or check.text_contains~=nil or check.interactable~=nil or check.value~=nil then reject('not_found') end
+      if check.active~=nil or check.text~=nil or check.text_contains~=nil or check.interactable~=nil or check.hittable~=nil or check.value~=nil then reject('not_found') end
     elseif check.exists==false then reject('still_exists')
     else
-      row.actual=describe(nodes[1])
+      row.actual=describe(nodes[1],check.hittable~=nil)
       if check.active~=nil and row.actual.activeInHierarchy~=check.active then reject('active_mismatch')
       elseif check.text~=nil and row.actual.text~=check.text then reject('text_mismatch')
       elseif check.text_contains~=nil and (type(row.actual.text)~='string' or not row.actual.text:find(check.text_contains,1,true)) then reject('text_mismatch')
       elseif check.interactable~=nil and row.actual.interactable~=check.interactable then reject('interactable_mismatch')
+      elseif check.hittable~=nil and row.actual.hit.hittable~=check.hittable then reject(row.actual.hit.reason or 'hittable_mismatch')
       elseif check.value~=nil and row.actual.value~=check.value then reject('value_mismatch') end
     end
     if not row.pass then out.pass=false end

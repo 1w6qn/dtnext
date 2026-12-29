@@ -153,6 +153,7 @@ fn selector() -> Value {
     object(
         vec![
             ("path", string(2048)),
+            ("instance_id", integer(i32::MIN.into(), i32::MAX.into())),
             ("name", string(256)),
             ("text", text(4096)),
             ("exact", boolean()),
@@ -174,12 +175,17 @@ fn ui_fields() -> Vec<(&'static str, Value)> {
         ("root", string(2048)),
     ]
 }
+fn hit_test_fields() -> Vec<(&'static str, Value)> {
+    let mut fields = ui_fields();
+    fields.push(("hit_test", json!({"type":"boolean","description":"Raycast the selected rectangle center. Reads report hit.path, hit.receiver and hit.hittable. Clicks require a matching receiver."})));
+    fields
+}
 fn check_fields() -> Vec<(&'static str, Value)> {
     vec![
         (
             "items",
             json!({"type":"array","minItems":1,"maxItems":50,"items":object(vec![
-        ("selector",selector()),("exists",boolean()),("active",boolean()),("text",text(4096)),("text_contains",text(4096)),("interactable",boolean()),("value",json!({}))
+        ("selector",selector()),("exists",boolean()),("active",boolean()),("text",text(4096)),("text_contains",text(4096)),("interactable",boolean()),("hittable",boolean()),("value",json!({}))
     ], &["selector"])}),
         ),
         ("max_nodes", integer(1, 5000)),
@@ -258,11 +264,13 @@ pub(super) fn specs() -> Vec<Tool> {
     }
     for (name, description) in [
         ("ui_texts","Read bounded visible native UI text and exact object paths."),
-        ("ui_find","Find native UI objects by path, name or text, including inactive objects when requested."),
+        ("ui_find","Find native UI objects by path, name or text, including inactive objects when requested. Pair a result's instanceId with its path as selector.instance_id and selector.path to target that instance."),
         ("ui_find_text","Find native UI objects by text and return structured component state."),
         ("ui_tree","Read a bounded native UI hierarchy with paths, depth and component state."),
-    ] { out.push(Tool::new(name,description,object(ui_fields(),&[]),Route::Automation(name),true,false,true)); }
-    out.push(Tool::new("ui_click","Invoke the unique native Button/Toggle matching a selector. Ambiguous or disabled targets are rejected.",object(ui_fields(),&[]),Route::Automation("ui_click"),false,true,false));
+    ] { out.push(Tool::new(name,description,object(hit_test_fields(),&[]),Route::Automation(name),true,false,true)); }
+    let mut click_fields = hit_test_fields();
+    click_fields.push(("hit_from", selector()));
+    out.push(Tool::new("ui_click","Invoke a native Button or Toggle. With hit_test enabled, also support IPointerClickHandler and require the raycast to reach the selected receiver. Optionally set hit_from to a unique selector whose center is used instead of the target center. Ambiguous or disabled targets are rejected.",object(click_fields,&[]),Route::Automation("ui_click"),false,true,false));
     let mut fields = ui_fields();
     fields.push(("value", text(524288)));
     out.push(Tool::new(

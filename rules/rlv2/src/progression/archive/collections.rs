@@ -175,6 +175,7 @@ impl Catalogues {
 }
 
 pub fn sync_collections(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
+    crate::rogue_1_opening::sync_initial_access(state, pkg, now)?;
     for theme in state.object_keys(&["rlv2", "outer"]).unwrap_or_default() {
         if pkg.rogue_topic(&theme).and_then(|row| row.i64("StartTime")).is_some_and(|ts| ts <= now) {
             sync_theme(state, pkg, &theme, now)?;

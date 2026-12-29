@@ -230,17 +230,18 @@ def run_step(client, admin, op, params, deadline, report):
             time.sleep(max(0, min(0.4, remaining)))
     elif op in ("ui_click", "ui_scroll", "ui_set_text"):
         record = report["steps"][-1]
-        record.update(path=params.get("path", params.get("selector", {}).get("path")), attempted=False)
+        record.update(path=params.get("selector", params).get("path"), attempted=False)
         repair = None
         if op == "ui_click" and ("fallback_paths" in params or "ready_ms" in params):
             mark = time.monotonic()
             params = resolve_click(params, lambda query: client.call("ui_find", query, deadline),
                                    deadline, record)
-            if params["path"] != record["path"]:
+            path = params.get("selector", params)["path"]
+            if path != record["path"]:
                 repair = {"code": "alternate_path", "step": len(report["steps"]),
-                          "from": record["path"], "to": params["path"], "ms": elapsed(mark)}
+                          "from": record["path"], "to": path, "ms": elapsed(mark)}
                 record["originalPath"] = record["path"]
-                record["path"] = params["path"]
+                record["path"] = path
         client.local(deadline)
         record["attempted"] = True
         result = client.call(op, params, deadline)
@@ -562,8 +563,8 @@ def main():
         epilog="""计划为非空场景数组。before/after 是分区字段、client 或 inbox.邮件ID 的点路径期望值，
 delta 是数值增量。UI 步骤使用客户端桥的参数，ui_wait 轮询 ui_check。
 示例 [{"name":"领取","before":{"status.gold":100},"steps":[
-{"ui_wait":{"items":[{"selector":{"path":"页面/领取"},"active":true}]}},
-{"ui_click":{"path":"页面/领取"}},
+{"ui_wait":{"items":[{"selector":{"path":"页面/领取"},"active":true,"hittable":true}]}},
+{"ui_click":{"path":"页面/领取","hit_test":true}},
 {"request":{"path":"/mail/receiveAllMail","nonempty":["items"]}}],
 "delta":{"status.gold":123}}]
 request 可用 body、response 指定请求和响应的字段期望值。
@@ -595,8 +596,15 @@ setup.mailFor 可列出需要发信的场景名称，仅这些场景所在实例
 实例可用 restoreStart 覆盖默认起点名，用 client 覆盖 setup.client 中对应的同步条件。
 --history-dir 记录真实通过的实例批次。--reuse 仅整组复用匹配的起点、构建、工作区和计划，
 仍会只读核对管理面的账号和内容包。历史命中不执行 UI、不恢复存档、不发信。
-ui_click 可用 {"path":"$旧按钮","fallback_paths":["$新按钮"],"ready_ms":300}。
+ui_click 可用 {"path":"$旧按钮","fallback_paths":["$新按钮"],"ready_ms":300,"hit_test":true}。
+hit_test 在点击前用 Unity 检查所选矩形中心的命中控件。ui_check 和 ui_wait 用 hittable
+断言该点能否命中，actual.hit 报告首个命中对象、接收点击的控件或未命中原因。
 主路径不存在时才查备选，仅在唯一活动目标稳定可点击后发送一次。命中多个目标时终止。
+启用 hit_test 时，备用路径和稳定等待会锁定所选实例。同路径控件更换后重新计时。
+直接点击可在 selector 中同时指定 path 和 instance_id，后者取自 ui_find 返回的 instanceId。
+按钮中心被局部遮挡时可用 {"name":"继续按钮","hit_test":true,"hit_from":{"text":"点击继续"}}。
+hit_from 只改变检测位置，文字中心必须实际命中指定按钮。仅支持直接点击。
+fallback_paths 和 ready_ms 仅支持顶层 path。
 navigation.recoveries 可列出与 routes 同格式的恢复路线。导航偏离时仅按已声明的
 意外前景到预期场景的路线纠正一次，只写安全的导航点击和检查，不要放领取或提交操作。
 报告中 diagnosis 包含失败阶段、步骤、契约与写入风险，repairs 保留实际恢复动作。

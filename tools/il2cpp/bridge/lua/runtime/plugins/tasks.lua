@@ -67,6 +67,18 @@ local function owner()
     if job then return job,stop,label end
   end
 end
+local function finishedCopilot(row)
+  local job=row.job
+  if row.spec.id~='maa.maaStart' or not job or job.status~='completed' or job.cleanupPending then return false end
+  local actions=job.plan and job.plan.actions
+  return actions and job.index==#actions+1 and job.skipped==false
+end
+local function importReady()
+  local maa=manager:Instance('maa')
+  if not maa or not maa.enabled then return false end
+  local ok,view=pcall(maa.view,maa)
+  return ok and view and view.status=='ready' and view.loaded and not view.busy
+end
 local function sync()
   local now=os.time()
   for _,r in ipairs(T.rows) do
@@ -81,6 +93,9 @@ local function sync()
     local status=r.job and r.job.status
     if status=='error' or status=='failed' then change(r,'failed','客户端报告失败，未重试')
     elseif status=='stopped' or status=='cancelled' then change(r,'cancelled','已停下后续操作，已提交部分未撤销')
+    elseif r.spec.id=='maa.maaImportText' and status=='ready' and r.job.plan and not r.job.importing then
+      change(r,'confirmed','作业已解析并载入，尚未开战')
+    elseif finishedCopilot(r) then change(r,'confirmed','本场作业步骤均已执行，胜负以关卡结算为准')
     elseif r.spec.id=='shift' and status=='completed' and not r.job.sent and
       type(r.job.steps)=='table' and r.job.completed==#r.job.steps then change(r,'confirmed','换班回执与预览房间全部一致')
     else change(r,'awaiting','任务已离开执行队列，请核对客户端结果') end
@@ -220,6 +235,12 @@ local function run(row,fn)
   change(row,'executing',job and '客户端任务执行中' or '客户端入口已响应')
   row.context=nil
   if job then row.job=job;T.active=row
+  elseif row.spec.id=='maa.maaImportText' and importReady() then
+    change(row,'confirmed','作业已解析并载入，尚未开战')
+  elseif row.spec.id=='battle_action' and result.state and result.state.inBattle
+      and ((result.action=='speed3' and result.state.timeScale==3)
+        or (result.action=='speed16' and result.state.timeScale==16)) then
+    change(row,'confirmed','当前战斗倍速读回一致')
   elseif row.spec.kind=='setting' then
     local saved=manager:Get('battle-stats')
     if saved and saved.enabled==(row.spec.id=='stats_on') and not manager:RuntimeState('battle').error then
