@@ -1,13 +1,3 @@
-macro_rules! tr_format {
-    ($zh:literal, $en:literal $($args:tt)*) => {
-        if $crate::window::i18n::is_english() {
-            format!($en $($args)*)
-        } else {
-            format!($zh $($args)*)
-        }
-    };
-}
-
 mod appearance;
 mod art;
 mod client;
@@ -49,7 +39,8 @@ use appearance::{Appearance, CustomColors, Palette};
 use client::{BridgeFiles, Client, Inspection, Plugins};
 use controls::*;
 use dialogs::{Dialog, DialogSlot};
-pub(crate) use i18n::tr;
+pub(crate) use i18n::{apply as apply_locale, error_text, is_english, tr};
+use i18n::diagnostic;
 use jobs::{Jobs, TaskWindow};
 
 fn resource_date(version: &str) -> String {
@@ -385,14 +376,26 @@ impl Render for Desktop {
     }
 }
 
-pub(crate) fn open(repo: PathBuf) -> Result<()> {
-    let theme = appearance::load(&repo).context("请检查 run/native-gpui/appearance.json")?;
+fn preferences(repo: &Path) -> Result<Preferences> {
     let path = repo.join("run/native-gpui/desktop.json");
-    let prefs = if path.try_exists()? {
-        serde_json::from_value(backend::read_json(&path, 4096)?).context("桌面偏好设置无效")?
+    if path.try_exists()? {
+        serde_json::from_value(backend::read_json(&path, 4096)?).context("桌面偏好设置无效")
     } else {
-        Preferences::default()
-    };
+        Ok(Preferences::default())
+    }
+}
+
+pub(crate) fn load_locale(repo: &Path) {
+    // 后台任务和独立更新器没有窗口，偏好文件损坏时仍须能执行修复。
+    if let Ok(prefs) = preferences(repo) {
+        i18n::apply(prefs.locale);
+    }
+}
+
+pub(crate) fn open(repo: PathBuf) -> Result<()> {
+    let prefs = preferences(&repo)?;
+    i18n::apply(prefs.locale);
+    let theme = appearance::load(&repo).context("请检查 run/native-gpui/appearance.json")?;
     let art = art::Artwork::load()?;
     let failure = Arc::new(Mutex::new(None));
     let startup = Arc::clone(&failure);
@@ -400,7 +403,6 @@ pub(crate) fn open(repo: PathBuf) -> Result<()> {
         .with_assets(art::Assets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
-            i18n::apply(prefs.locale);
             theme.apply(cx);
             let preferred = size(px(1096.), px(736.));
             let initial = cx.primary_display().map_or(preferred, |display| {

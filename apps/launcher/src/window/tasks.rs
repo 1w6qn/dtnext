@@ -20,7 +20,7 @@ impl TaskWindow for Desktop {
     }
 
     fn task_error(&mut self, error: anyhow::Error, _: &mut Window, cx: &mut Context<Self>) {
-        self.notice(tr(&format!("{error:#}")), true, cx);
+        self.notice(error_text(&error), true, cx);
     }
 }
 
@@ -79,11 +79,11 @@ impl Desktop {
         self.backups = BackupView::Slots;
         match state.library {
             Ok(library) => self.library = library,
-            Err(e) => self.notice(tr_format!("读取资源和存档失败 · {e:#}", "Could not load resources and saves · {e:#}"), true, cx),
+            Err(e) => self.notice(tr_format!("读取资源和存档失败 · {}", "Could not load resources and saves · {}", error_text(&e)), true, cx),
         }
         match state.services {
             Ok(list) => self.set_services(list),
-            Err(e) => self.notice(tr_format!("发现服务失败 · {e:#}", "Server discovery failed · {e:#}"), true, cx),
+            Err(e) => self.notice(tr_format!("发现服务失败 · {}", "Server discovery failed · {}", error_text(&e)), true, cx),
         }
         match state.client {
             Ok(client) => {
@@ -92,7 +92,7 @@ impl Desktop {
                 self.client = client;
             }
             Err(e) => {
-                let message = tr_format!("客户端检测失败 · {e:#}", "Client check failed · {e:#}");
+                let message = tr_format!("客户端检测失败 · {}", "Client check failed · {}", error_text(&e));
                 if !self.client.found {
                     self.client.message = Some(message.clone());
                 }
@@ -130,7 +130,7 @@ impl Desktop {
                 app.service_refresh = None;
                 match result {
                     Ok(v) => app.set_services(v),
-                    Err(e) => app.notice(tr_format!("服务检测失败 · {e:#}", "Server check failed · {e:#}"), true, cx),
+                    Err(e) => app.notice(tr_format!("服务检测失败 · {}", "Server check failed · {}", error_text(&e)), true, cx),
                 }
                 cx.notify();
             });
@@ -150,7 +150,7 @@ impl Desktop {
                 self.notice(message, false, cx);
             }
             Err(e) => self.notice(
-                tr_format!("{message} · 本地库刷新失败，请在启动台刷新，无需重复提交 · {e:#}", "{message} · Library refresh failed. Refresh on Home without resubmitting · {e:#}"),
+                tr_format!("{message} · 本地库刷新失败，请在启动台刷新，无需重复提交 · {}", "{message} · Library refresh failed. Refresh on Home without resubmitting · {}", error_text(&e)),
                 true,
                 cx,
             ),
@@ -238,7 +238,7 @@ impl Desktop {
                 }
                 let path = match result {
                     Ok(Some(mut paths)) if !paths.is_empty() => paths.remove(0),
-                    Err(e) => return app.notice(e.to_string(), true, cx),
+                    Err(e) => return app.notice(error_text(&e), true, cx),
                     _ => return,
                 };
                 let text = path_text(&path);
@@ -355,7 +355,7 @@ impl Desktop {
                 if let Some((running, result)) = instance {
                     app.service_changed(Some(running), cx);
                     if let Err(e) = result {
-                        return app.notice(tr_format!("服务已启动，游戏未启动 · {e:#}", "Server started but the game failed to launch · {e:#}"), true, cx);
+                        return app.notice(tr_format!("服务已启动，游戏未启动 · {}", "Server started but the game failed to launch · {}", error_text(&e)), true, cx);
                     }
                 }
                 app.notice(
@@ -420,7 +420,7 @@ impl Desktop {
                             app.backups = BackupView::Slots;
                         }
                         if loading || create {
-                            app.notice(format!("{e:#}"), true, cx);
+                            app.notice(error_text(&e), true, cx);
                         }
                     }
                 }

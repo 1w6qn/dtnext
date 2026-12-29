@@ -170,7 +170,7 @@ impl Players {
                     match session.get(&format!("{base}/partitions/{}", encode(key))) {
                         Ok(data) => data,
                         Err(e) if Session::unauthorized(&e) || !session.ready() => return Err(e),
-                        Err(e) => json!({"error":format!("{e:#}")}),
+                        Err(e) => json!({"error":error_text(&e)}),
                     }
                 }
             }

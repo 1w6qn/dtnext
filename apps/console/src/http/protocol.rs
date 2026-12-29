@@ -178,11 +178,15 @@ impl ApiError {
         )
     }
 
-    pub(super) fn into_response(self, rid: &str) -> Response<Full<Bytes>> {
+    pub(super) fn into_response(self, rid: &str, locale: dtnext_i18n::Locale) -> Response<Full<Bytes>> {
+        let message = match locale {
+            dtnext_i18n::Locale::ZhCn => self.msg,
+            dtnext_i18n::Locale::EnUs => dtnext_i18n::admin::english(&self.msg).unwrap_or(self.msg),
+        };
         let body = json!({
             "ok": false,
             "requestId": rid,
-            "error": { "code": self.code, "msg": self.msg },
+            "error": { "code": self.code, "msg": message },
         });
         json_response(self.status, body.to_string().into_bytes())
     }

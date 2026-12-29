@@ -32,12 +32,15 @@ pub(super) fn no_links(path: &Path) -> Result<()> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e.into()),
             Ok(_) => {
-                ensure!(plain(parent), "路径经过重解析点：{}", path.display());
+                ensure!(
+                    plain(parent),
+                    tr_format!("路径经过重解析点：{}", "Path crosses a reparse point: {}", path.display())
+                );
                 return Ok(());
             }
         }
     }
-    anyhow::bail!("找不到本机目录：{}", path.display())
+    anyhow::bail!(tr_format!("找不到本机目录：{}", "Local directory not found: {}", path.display()))
 }
 
 pub(crate) fn processes(name: &str) -> Vec<u32> {

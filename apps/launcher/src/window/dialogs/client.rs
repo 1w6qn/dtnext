@@ -3,8 +3,10 @@ use super::*;
 impl Desktop {
     pub(super) fn client_details(&self) -> Div {
         let mut body = dialog_body();
+        if let Some(message) = self.client.bridge_compatibility() {
+            body = body.child(message);
+        }
         for text in [
-            &self.client.bridge_compatibility,
             &self.client.version_message,
             &self.client.resource_version_message,
             &self.client.plugin_message,

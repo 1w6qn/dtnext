@@ -68,9 +68,11 @@ pub(crate) fn import_new_slot(
     if let Err(err) = result {
         return match discard_import_slot(&dir, &parent, &slot.id) {
             Ok(()) => Err(err),
-            Err(cleanup) => Err(err.context(format!(
-                "未登记新档；独立候选 {} 未清理：{cleanup}",
-                slot.id
+            Err(cleanup) => Err(err.context(tr_format!(
+                "未登记新档；独立候选 {} 未清理：{}",
+                "New save not registered. Could not remove temporary save {}: {}",
+                slot.id,
+                crate::window::error_text(&cleanup)
             ))),
         };
     }

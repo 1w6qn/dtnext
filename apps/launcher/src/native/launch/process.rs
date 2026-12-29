@@ -97,8 +97,11 @@ fn elevated(game: &Path) -> Result<GameProcess> {
     };
     ensure!(
         hr >= 0,
-        "无法初始化 Windows 游戏启动服务（0x{:08X}）。",
-        hr as u32
+        tr_format!(
+            "无法初始化 Windows 游戏启动服务（0x{:08X}）。",
+            "Could not initialize the Windows game launch service (0x{:08X}).",
+            hr as u32
+        )
     );
     let _apartment = ComApartment;
 

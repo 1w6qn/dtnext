@@ -19,7 +19,7 @@ impl Console {
             let _ = this.update_in(cx, |app, w, cx| {
                 let path = match result {
                     Ok(Some(mut paths)) if !paths.is_empty() => paths.remove(0),
-                    Err(e) => return app.notice(e.to_string(), true, cx),
+                    Err(e) => return app.notice(error_text(&e), true, cx),
                     _ => return,
                 };
                 let route = format!("players/{}/import-save?mode=", encode(&uid));

@@ -77,7 +77,7 @@ impl Console {
             let _ = this.update_in(cx, |app, w, cx| {
                 let paths = match result {
                     Ok(Some(paths)) if !paths.is_empty() => paths,
-                    Err(e) => return app.notice(e.to_string(), true, cx),
+                    Err(e) => return app.notice(error_text(&e), true, cx),
                     _ => return,
                 };
                 app.catalog.snapshots = None;

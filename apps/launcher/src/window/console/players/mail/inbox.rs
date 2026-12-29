@@ -49,7 +49,7 @@ impl Console {
                 meta.push_str(&tr_format!("　领取截止 {}", "  Claim by {}", date(&claim["deadline"])));
             }
             if let Some(error) = claim["error"].as_str() {
-                meta.push_str(&format!("　{}", tr(error)));
+                meta.push_str(&format!("　{}", diagnostic(error)));
             }
             line = line.child(label(meta, 13., p.muted)).child(code_block(
                 tr_format!(

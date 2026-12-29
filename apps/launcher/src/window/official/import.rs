@@ -90,7 +90,7 @@ impl Desktop {
         let credentials = match official::prompt(w) {
             Ok(Some(value)) => value,
             Ok(None) => return,
-            Err(e) => return self.notice(e.to_string(), true, cx),
+            Err(e) => return self.notice(error_text(&e), true, cx),
         };
         let release_id = release.id.clone();
         self.dialog.close();
@@ -140,7 +140,7 @@ impl Desktop {
         };
         let name = match eligible(&self.library, &service, &draft.snapshot, &draft.release_id) {
             Ok(name) => name,
-            Err(e) => return self.notice(e.to_string(), true, cx),
+            Err(e) => return self.notice(error_text(&e), true, cx),
         };
         self.official_preview(Destination::Existing { service, name }, w, cx)
     }
@@ -387,7 +387,7 @@ impl Desktop {
                                 Self::official_preview_existing,
                             ))
                     }
-                    Err(e) => body = body.child(label(e.to_string(), 13., p.muted).whitespace_normal()),
+                    Err(e) => body = body.child(label(error_text(&e), 13., p.muted).whitespace_normal()),
                 }
             } else {
                 body = body.child(label(

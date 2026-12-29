@@ -1,5 +1,15 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+macro_rules! tr_format {
+    ($zh:literal, $en:literal $($args:tt)*) => {
+        if $crate::window::is_english() {
+            format!($en $($args)*)
+        } else {
+            format!($zh $($args)*)
+        }
+    };
+}
+
 mod backend;
 mod library;
 mod native;
@@ -17,6 +27,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, ensure};
 
 fn main() -> Result<()> {
+    window::apply_locale(dtnext_i18n::Locale::default());
     let result = match std::env::args_os().nth(1) {
         Some(arg) if arg == native::JOB => std::process::exit(native::entry()),
         Some(_) => Err(anyhow::anyhow!("桌面窗口不接受启动参数")),
@@ -24,7 +35,11 @@ fn main() -> Result<()> {
     };
     #[cfg(windows)]
     if let Err(error) = &result {
-        show_startup_dialog("DoctorateNext · Dock 启动失败", &format!("{error:#}"), 0x10);
+        show_startup_dialog(
+            window::tr("DoctorateNext · Dock 启动失败"),
+            &window::error_text(error),
+            0x10,
+        );
     }
     result
 }

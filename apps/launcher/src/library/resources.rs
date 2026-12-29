@@ -1,3 +1,5 @@
+mod diagnostics;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -333,7 +335,11 @@ pub fn acquire(
             .rev()
             .find(|line| !line.is_empty() && !line.starts_with("DTNEXT-PHASE "))
             .unwrap_or("请核对游戏文件和表结构版本");
-        anyhow::bail!("获取资源包失败 · {reason}");
+        anyhow::bail!(tr_format!(
+            "获取资源包失败 · {}",
+            "Could not obtain the resource pack · {}",
+            diagnostics::package_error(reason)
+        ));
     }
     let report: serde_json::Value =
         dtnext_json::from_slice(&output.stdout).context("无法读取打包结果")?;
@@ -379,20 +385,20 @@ pub fn import(repo: &Path, path: &Path) -> Result<()> {
             let from = source.join(name);
             ensure!(
                 from.canonicalize()? == from && from.is_file(),
-                "发布文件路径异常：{name}"
+                tr_format!("发布文件路径异常：{name}", "Invalid release file path: {name}")
             );
             let file = fs::File::open(&from)?;
             let size = file.metadata()?.len();
             ensure!(
                 size <= budget.min(512 * 1024 * 1024),
-                "发布文件超过导入限制：{name}"
+                tr_format!("发布文件超过导入限制：{name}", "Release file exceeds the import limit: {name}")
             );
             let dest = stage.path().join(name);
             fs::create_dir_all(dest.parent().context("发布文件目录无效")?)?;
             let mut out = fs::File::create_new(dest)?;
             ensure!(
                 io::copy(&mut file.take(size + 1), &mut out)? == size,
-                "发布文件已变化：{name}"
+                tr_format!("发布文件已变化：{name}", "Release file has changed: {name}")
             );
             budget -= size;
         }

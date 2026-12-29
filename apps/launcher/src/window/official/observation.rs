@@ -28,7 +28,7 @@ impl Observation {
         self.message = self
             .block
             .map(|b| b.message().to_owned())
-            .unwrap_or_else(|| error.to_string());
+            .unwrap_or_else(|| error_text(&error));
     }
 
     fn page(&mut self, page: SafePage) {

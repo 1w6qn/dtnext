@@ -205,7 +205,7 @@ impl Console {
         };
         let value = match e.candidate(cx) {
             Ok(value) => value,
-            Err(err) => return self.notice(format!("{err:#}"), true, cx),
+            Err(err) => return self.notice(error_text(&err), true, cx),
         };
         if e.json.is_some() && e.key == "rlv2" {
             let mut previous = e.rogue.take().expect(tr("集成战略表单"));
@@ -253,7 +253,7 @@ impl Console {
                 return self.notice(tr("没有需要保存的修改"), false, cx);
             }
             Ok(value) => value,
-            Err(err) => return self.notice(format!("{err:#}"), true, cx),
+            Err(err) => return self.notice(error_text(&err), true, cx),
         };
         let uid = e.uid.clone();
         let key = e.key.clone();
@@ -365,7 +365,7 @@ impl Console {
                                         a.players.data =
                                             json!({"error":"存档已保存，请刷新后查看"});
                                         a.notice(
-                                            tr_format!("存档已保存，重新读取失败 · {err:#}", "Save updated. Could not reload · {err:#}"),
+                                            tr_format!("存档已保存，重新读取失败 · {}", "Save updated. Could not reload · {}", error_text(&err)),
                                             true,
                                             c,
                                         );

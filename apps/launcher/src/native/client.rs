@@ -185,6 +185,28 @@ fn matches_game(pid: u32, dir: &Path) -> bool {
     os::process_path(pid).is_some_and(|p| same_path(&p, &dir.join("Arknights.exe")))
 }
 
+impl BridgeStatus {
+    pub(crate) fn compatibility(self, current: Option<&str>, recorded: Option<&str>) -> String {
+        use crate::window::tr;
+        match (self, current, recorded) {
+            (Self::Unverified, _, _) => {
+                tr("组件或记录不匹配，暂停使用。先修复原客户端，再重新核验。").into()
+            }
+            (Self::Clean, _, _) => tr("当前为原版，已核对客户端签名和桥文件状态。").into(),
+            (_, None, _) => tr("尚未读到游戏版本，不能判断适用性。").into(),
+            (_, Some(current), Some(recorded)) if current != recorded => tr_format!(
+                "版本不匹配：记录为 PC {recorded}，当前为 PC {current}。请勿沿用旧版。",
+                "Version mismatch. Recorded PC version: {recorded}. Current PC version: {current}. Do not use the old bridge."
+            ),
+            (_, Some(current), Some(_)) => tr_format!(
+                "已装文件与 PC {current} 的安装记录匹配；仍须核对本次启动结果。",
+                "Installed files match the PC {current} installation record. Verify the result of this launch."
+            ),
+            (_, Some(_), None) => tr("已安装的桥文件与安装记录一致。").into(),
+        }
+    }
+}
+
 fn inspect(args: &Args) -> Value {
     let doc = bridge::record(&install_path(args));
     let (paths, source) = candidates(args, Some(&doc));
@@ -212,37 +234,14 @@ fn inspect(args: &Args) -> Value {
         .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound);
     let status = bridge::status(dir, &doc);
     let bridge_artifact = bridge::artifact(args.repo(), status, &doc);
-    let (compatibility, mismatch) =
-        match (status, pc.as_deref().ok(), doc["clientVersion"].as_str()) {
-            (BridgeStatus::Unverified, _, _) => (
-                "组件或记录不匹配，暂停使用。先修复原客户端，再重新核验。".to_string(),
-                false,
-            ),
-            (BridgeStatus::Clean, _, _) => {
-                ("当前为原版，已核对客户端签名和桥文件状态。".into(), false)
-            }
-            (_, None, _) => ("尚未读到游戏版本，不能判断适用性。".into(), false),
-            (_, Some(current), Some(recorded))
-                if regex::Regex::new(r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}$")
-                    .unwrap()
-                    .is_match(recorded) =>
-            {
-                if current == recorded {
-                    (
-                        format!("已装文件与 PC {current} 的安装记录匹配；仍须核对本次启动结果。"),
-                        false,
-                    )
-                } else {
-                    (
-                        format!(
-                            "版本不匹配：记录为 PC {recorded}，当前为 PC {current}。请勿沿用旧版。"
-                        ),
-                        true,
-                    )
-                }
-            }
-            (_, Some(_), _) => ("已安装的桥文件与安装记录一致。".into(), false),
-        };
+    let recorded = doc["clientVersion"].as_str().filter(|version| {
+        status == BridgeStatus::Registered
+            && regex::Regex::new(r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}$")
+                .unwrap()
+                .is_match(version)
+    });
+    let current = pc.as_deref().ok();
+    let mismatch = current.zip(recorded).is_some_and(|(a, b)| a != b);
     let plugins = plugins::summary(dir);
     let plugin_tool = Tool::plugins(args.repo());
     let processes: Vec<_> = os::processes("Arknights")
@@ -260,9 +259,10 @@ fn inspect(args: &Args) -> Value {
         "resourceVersion":res.as_ref().ok(), "resourceVersionMessage":res.as_ref().err().map(ToString::to_string),
         "resourceToolsMissing":missing, "sampledAtMs":chrono::Utc::now().timestamp_millis(),
         "bridgeStatus":status,
-        "pluginToolIssue":plugin_tool.err().map(|error|format!("{error:#}")),
+        "pluginToolIssue":plugin_tool.as_ref().err().map(crate::window::error_text),
         "canBuildBridge":args.repo().join("tools/il2cpp/bridge/Cargo.toml").is_file(),
-        "bridgeArtifact":bridge_artifact, "bridgeCompatibility":compatibility, "bridgeVersionMismatch":mismatch,
+        "bridgeArtifact":bridge_artifact, "bridgeRecordedVersion":recorded, "bridgeVersionMismatch":mismatch,
+        "bridgeCompatibility":status.compatibility(current, recorded),
         "running":!processes.is_empty(),"pid":pid, "configuredPlugins":plugins.as_ref().ok(),
         "pluginMessage":plugins.as_ref().err().map(ToString::to_string)
     })

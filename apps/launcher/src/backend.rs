@@ -58,7 +58,8 @@ pub(crate) fn read_limit(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 pub fn read_json(path: &Path, limit: u64) -> Result<Value> {
-    let bytes = read_limit(path, limit).with_context(|| format!("无法读取 {}", path.display()))?;
+    let bytes = read_limit(path, limit)
+        .with_context(|| tr_format!("无法读取 {}", "Could not read {}", path.display()))?;
     Ok(
         dtnext_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
             .context("JSON 文件无效")?,

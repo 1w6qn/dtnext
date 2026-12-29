@@ -20,6 +20,14 @@ macro_rules! script {
     };
 }
 
+pub(super) fn locale(headers: &HeaderMap) -> Locale {
+    let cookie = headers
+        .get(COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    Locale::from_cookie(cookie)
+}
+
 pub(super) fn console<B: Backend>(
     ctx: &ManageContext<B>,
     method: &Method,
@@ -33,11 +41,7 @@ pub(super) fn console<B: Backend>(
     let mut response = Response::builder().status(StatusCode::OK);
     let (body, content_type) = match path {
         "/console" | "/console/" => {
-            let cookie = headers
-                .get(COOKIE)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default();
-            let locale = Locale::from_cookie(cookie);
+            let locale = locale(headers);
             response = response.header(CONTENT_LANGUAGE, locale.tag());
             let html = locale.render(
                 include_str!("../../templates/console.html"),

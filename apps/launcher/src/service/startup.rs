@@ -180,7 +180,10 @@ impl Launch<'_> {
     fn start(self, repo: &Path, library: &Library) -> Result<Service> {
         let slot = self.validate(repo, library)?;
         let exe = backend::tool_binary(repo, "server")?;
-        ensure!(exe.is_file(), "请先构建服务端 {}", path_text(&exe));
+        ensure!(
+            exe.is_file(),
+            tr_format!("请先构建服务端 {}", "Build the server first: {}", path_text(&exe))
+        );
         let work = backend::subdirs(
             repo,
             &["run", "native-gpui", "service", "shared", self.slot],
@@ -307,7 +310,7 @@ impl Launch<'_> {
     fn create_run(&self, reports: &Path, server: &mut Command) -> Result<PathBuf> {
         for port in [self.game, self.manage] {
             TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-                .with_context(|| format!("本机端口 {port} 不可用"))?;
+                .with_context(|| tr_format!("本机端口 {port} 不可用", "Local port {port} is unavailable"))?;
         }
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let run = reports.join(format!("service-{stamp}-{}", std::process::id()));
@@ -381,10 +384,11 @@ token_file = "state/admin-token"
         let started = Instant::now();
         loop {
             if let Some(status) = child.try_wait()? {
-                bail!(
+                bail!(tr_format!(
                     "服务启动失败（{status}），请查看 {}",
+                    "Server failed to start ({status}). See {}",
                     path_text(&service.log)
-                );
+                ));
             }
             if os::listening(self.game, service.pid) && os::listening(self.manage, service.pid) {
                 if let Err(error) = service.receipt() {
@@ -401,10 +405,11 @@ token_file = "state/admin-token"
                 service
                     .stop()
                     .context("启动超时，未能确认停服，请查看服务日志")?;
-                bail!(
+                bail!(tr_format!(
                     "启动超时，服务已正常停止，请查看 {}",
+                    "Startup timed out. The server shut down cleanly. See {}",
                     path_text(&service.log)
-                );
+                ));
             }
             sleep(Duration::from_millis(250));
         }

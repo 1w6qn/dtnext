@@ -176,13 +176,14 @@ pub(crate) fn fetch(repo: &Path, release: &Release, credentials: Credentials) ->
     if data["ok"] != true {
         match data["code"].as_str() {
             Some("input") => bail!("手机号或密码格式无效"),
-            Some("version-mismatch") => bail!(
+            Some("version-mismatch") => bail!(tr_format!(
                 "官服 Windows 资源为 {} / {}，本机选择为 {} / {}。未提交密码；请先更新并选择匹配资源。",
+                "Official Windows versions: {} / {}. Local selection: {} / {}. No password was submitted. Update and select matching resources first.",
                 version_field(&data, "clientVersion", b'.'),
                 version_field(&data, "resVersion", b'-'),
                 release.client,
                 release.version
-            ),
+            )),
             Some("version" | "connection") => bail!("无法读取官方版本，请检查网络后重试"),
             Some("authentication") => bail!(
                 "官服登录未完成。请检查密码；如需验证码、设备或身份验证，请使用官方客户端完成，之后再手动重试。不会自动绕过验证。"

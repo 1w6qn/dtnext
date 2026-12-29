@@ -362,7 +362,7 @@ impl RoundEditor {
 
     fn shop(&self, shop: &Value, p: Palette, cx: &Context<Console>) -> Div {
         if let Some(error) = shop["error"].as_str() {
-            return note(error.to_owned(), p);
+            return note(diagnostic(error), p);
         }
         if shop["locked"] == true {
             return note(tr("请先完成临时调度，再修改常规商店。"), p);

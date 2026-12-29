@@ -6,6 +6,7 @@ use std::{
     env,
     ffi::{OsStr, c_void},
     fs,
+    io::Read,
     os::windows::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{self, Command},
@@ -13,7 +14,25 @@ use std::{
 };
 
 const GUI: &str = env!("DTNEXT_GUI_PATH");
-const VC_HELP: &str = "https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist";
+
+fn prefers_english(root: &Path) -> bool {
+    let Ok(file) = fs::File::open(root.join("run/native-gpui/desktop.json")) else {
+        return false;
+    };
+    // Only read the top-level locale line written by serde_json::to_vec_pretty.
+    let mut prefs = String::new();
+    file.metadata().is_ok_and(|meta| meta.len() <= 4096)
+        && file.take(4096).read_to_string(&mut prefs).is_ok()
+        && prefs
+            .lines()
+            .any(|line| line.trim_end_matches(',') == r#"  "locale": "en-US""#)
+}
+
+macro_rules! tr_format {
+    ($english:expr, $zh:literal, $en:literal $(,)?) => {
+        if $english { format!($en) } else { format!($zh) }
+    };
+}
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -62,7 +81,7 @@ fn system_dir() -> Option<PathBuf> {
     (len > 0 && len < buf.len()).then(|| std::ffi::OsString::from_wide(&buf[..len]).into())
 }
 
-fn update_command(root: &Path, worker: bool) -> Result<Command, String> {
+fn update_command(root: &Path, worker: bool, english: bool) -> Result<Command, String> {
     let exe = root.join(if worker {
         ".desktop-update/worker.exe"
     } else {
@@ -73,7 +92,11 @@ fn update_command(root: &Path, worker: bool) -> Result<Command, String> {
             .canonicalize()
             .is_ok_and(|p| root.canonicalize().is_ok_and(|r| p.starts_with(r)))
     {
-        return Err("升级工具缺失或目录指向外部，已停止操作。请保留原目录。".into());
+        return Err(tr_format!(
+            english,
+            "升级工具缺失或目录指向外部，已停止操作。请保留原目录。",
+            "The update tool is missing or points outside the installation folder. The update stopped. Keep the original folder."
+        ));
     }
     let scratch = root.join("tmp/gpui-build");
     fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
@@ -89,36 +112,48 @@ fn update_command(root: &Path, worker: bool) -> Result<Command, String> {
     Ok(cmd)
 }
 
-fn begin_switch(root: &Path) -> Result<bool, String> {
+fn begin_switch(root: &Path, english: bool) -> Result<bool, String> {
     let vault = root.join(".desktop-update");
     if !vault.join("pending.json").is_file() && !vault.join("switching.json").is_file() {
         // VK_SHIFT is sampled only at this user-initiated launch.
         if !vault.join("previous.json").is_file()
             || unsafe { GetAsyncKeyState(0x10) } >= 0
             || !message(
-                "退回上一个已核验的桌面程序？存档、插件配置和快捷键留在原位置。",
+                &tr_format!(
+                    english,
+                    "退回上一个已核验的桌面程序？存档、插件配置和快捷键留在原位置。",
+                    "Restore the last verified launcher? Saves, plugin settings and shortcuts will stay in place."
+                ),
                 true,
             )
         {
             return Ok(false);
         }
-        let output = update_command(root, false)?
+        let output = update_command(root, false, english)?
             .arg("recover")
             .output()
             .map_err(|e| e.to_string())?;
         if !output.status.success() {
-            return Err(format!(
-                "未能准备回退：{}",
-                String::from_utf8_lossy(&output.stderr)
+            let reason = String::from_utf8_lossy(&output.stderr);
+            return Err(tr_format!(
+                english,
+                "未能准备回退：{reason}",
+                "Could not prepare the rollback: {reason}"
             ));
         }
     }
-    update_command(root, true)?
+    update_command(root, true, english)?
         .arg("apply")
         .arg("-LauncherPid")
         .arg(process::id().to_string())
         .spawn()
-        .map_err(|e| format!("无法启动切换工具，未改动版本：{e}"))?;
+        .map_err(|e| {
+            tr_format!(
+                english,
+                "无法启动切换工具，未改动版本：{e}",
+                "Could not start the updater. The installed version is unchanged: {e}"
+            )
+        })?;
     Ok(true)
 }
 
@@ -132,31 +167,47 @@ fn start(check: bool) -> Result<(), String> {
     ) {
         return Err("请将整包解压到本机可写磁盘，不要从网络共享或压缩包内启动。".into());
     }
-    if !check && begin_switch(root)? {
+    let english = !check && prefers_english(root);
+    if !check && begin_switch(root, english)? {
         return Ok(());
     }
-    for file in env!("DTNEXT_SERVICE_PATHS")
-        .split('|')
-        .chain([GUI, "build-manifest.json", "SHA256SUMS.txt"])
-    {
+    for file in env!("DTNEXT_SERVICE_PATHS").split('|').chain([
+        GUI,
+        "build-manifest.json",
+        "SHA256SUMS.txt",
+    ]) {
         if !root.join(file).is_file() {
-            return Err(format!(
-                "桌面包缺少 {file}。\n请重新解压整个桌面包，保留原目录结构。"
+            return Err(tr_format!(
+                english,
+                "桌面包缺少 {file}。\n请重新解压整个桌面包，保留原目录结构。",
+                "The desktop package is missing {file}.\nExtract the entire package again, keeping the original folder structure."
             ));
         }
     }
-    let system = system_dir().ok_or("未找到 Windows 系统目录。")?;
+    let system = system_dir().ok_or_else(|| {
+        tr_format!(
+            english,
+            "未找到 Windows 系统目录。",
+            "Windows system folder not found."
+        )
+    })?;
     for file in ["vcruntime140.dll", "msvcp140.dll"] {
         if !system.join(file).is_file() {
             if !check
                 && message(
-                    &format!(
-                        "缺少 {file}。请安装 Microsoft Visual C++ x64 运行库后重试。\n打开微软官方下载页？"
+                    &tr_format!(
+                        english,
+                        "缺少 {file}。请安装 Microsoft Visual C++ x64 运行库后重试。\n打开微软官方下载页？",
+                        "{file} is missing. Install the Microsoft Visual C++ x64 Redistributable and try again.\nOpen the official Microsoft download page?"
                     ),
                     true,
                 )
             {
-                let url = wide(OsStr::new(VC_HELP));
+                let url = wide(OsStr::new(if english {
+                    "https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist"
+                } else {
+                    "https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist"
+                }));
                 unsafe {
                     ShellExecuteW(
                         ptr::null_mut(),
@@ -175,15 +226,25 @@ fn start(check: bool) -> Result<(), String> {
         return Ok(());
     }
     let scratch = root.join("tmp/gpui-build");
-    fs::create_dir_all(&scratch).map_err(|e| format!("无法写入桌面目录，请选择可写位置。\n{e}"))?;
+    fs::create_dir_all(&scratch).map_err(|e| {
+        tr_format!(
+            english,
+            "无法写入桌面目录，请选择可写位置。\n{e}",
+            "Cannot write to the launcher folder. Choose a writable location.\n{e}"
+        )
+    })?;
     let mut child = Command::new(root.join(GUI));
     child.current_dir(root).creation_flags(0x0800_0000);
     for key in ["TMP", "TEMP", "TMPDIR"] {
         child.env(key, &scratch);
     }
-    child
-        .spawn()
-        .map_err(|e| format!("桌面启动失败。请检查系统图形组件与 Visual C++ x64 运行库。\n{e}"))?;
+    child.spawn().map_err(|e| {
+        tr_format!(
+            english,
+            "桌面启动失败。请检查系统图形组件与 Visual C++ x64 运行库。\n{e}",
+            "The launcher could not start. Check the system graphics components and the Visual C++ x64 Redistributable.\n{e}"
+        )
+    })?;
     Ok(())
 }
 

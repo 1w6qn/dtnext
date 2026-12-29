@@ -1,15 +1,33 @@
 use super::{console, diagnostics};
 use dtnext_i18n::Locale;
 
-pub(super) fn apply(locale: Locale) {
+pub(crate) fn apply(locale: Locale) {
     gpui_component::set_locale(match locale {
         Locale::ZhCn => "zh-CN",
         Locale::EnUs => "en",
     });
 }
 
-pub(super) fn is_english() -> bool {
+pub(crate) fn is_english() -> bool {
     &*gpui_component::locale() == "en"
+}
+
+pub(super) fn diagnostic(message: &str) -> String {
+    if is_english() && let Some(text) = dtnext_i18n::admin::english(message) {
+        return text;
+    }
+    tr(message).to_owned()
+}
+
+pub(crate) fn error_text(error: &anyhow::Error) -> String {
+    if !is_english() {
+        return format!("{error:#}");
+    }
+    error
+        .chain()
+        .map(|cause| diagnostic(&cause.to_string()))
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 pub(crate) fn tr(zh: &str) -> &str {

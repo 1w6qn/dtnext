@@ -145,7 +145,7 @@ impl Console {
         let path = path.unwrap_or_else(|| json.location.read(cx).value().to_string());
         let value = match editor.candidate(cx) {
             Ok(value) => value,
-            Err(err) => return self.notice(format!("{err:#}"), true, cx),
+            Err(err) => return self.notice(error_text(&err), true, cx),
         };
         let Some(node) = value.pointer(&path) else {
             return self.notice(tr("找不到该路径。请从分区根目录开始，例如 /chars/1"), true, cx);

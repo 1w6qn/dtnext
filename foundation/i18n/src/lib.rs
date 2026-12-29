@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub mod admin;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Locale {
     #[default]

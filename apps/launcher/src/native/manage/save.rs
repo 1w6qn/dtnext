@@ -72,10 +72,16 @@ fn rescue_backup(session: &Session, uid: &str) -> Result<String> {
             );
             Ok(())
         })
-        .with_context(|| format!("未覆盖。请刷新核对覆盖前备份 {id}"))?;
+        .with_context(|| tr_format!(
+            "未覆盖。请刷新核对覆盖前备份 {id}",
+            "No overwrite performed. Refresh and verify pre-overwrite backup {id}."
+        ))?;
     ensure!(
         session.ready(),
-        "已创建备份 {id}，但服务状态已变化，未覆盖。"
+        tr_format!(
+            "已创建备份 {id}，但服务状态已变化，未覆盖。",
+            "Backup {id} created. The server state changed, so the save was not overwritten."
+        )
     );
     Ok(id)
 }
@@ -102,7 +108,10 @@ fn import(session: &Session, args: &Args, uid: &str, mode: &str) -> Result<Value
     let mut data = session
         .request(&route, Some(bytes))
         .map_err(|e| match &rescue {
-            Some(id) => e.context(format!("已创建覆盖前备份 {id}，未收到导入成功回执。")),
+            Some(id) => e.context(tr_format!(
+                "已创建覆盖前备份 {id}，未收到导入成功回执。",
+                "Pre-overwrite backup {id} created. No import confirmation received."
+            )),
             None => e,
         })?;
     if data["uid"] != uid
@@ -111,7 +120,10 @@ fn import(session: &Session, args: &Args, uid: &str, mode: &str) -> Result<Value
         || (apply && data["existed"] != rescue.is_some())
     {
         if let Some(id) = rescue {
-            bail!("已创建覆盖前备份 {id}，导入回执不符，请刷新核对。");
+            bail!(tr_format!(
+                "已创建覆盖前备份 {id}，导入回执不符，请刷新核对。",
+                "Pre-overwrite backup {id} created. The import receipt does not match. Refresh to verify."
+            ));
         }
         bail!("导入回执与目标不符，请刷新核对。");
     }

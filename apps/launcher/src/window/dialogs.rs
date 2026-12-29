@@ -86,13 +86,13 @@ impl Desktop {
                     cx.refresh_windows();
                 }
             }
-            Err(e) => self.notice(tr_format!("无法保存设置 · {e:#}", "Could not save preferences · {e:#}"), true, cx),
+            Err(e) => self.notice(tr_format!("无法保存设置 · {}", "Could not save preferences · {}", error_text(&e)), true, cx),
         }
     }
 
     pub(super) fn appearance(&mut self, theme: Appearance, cx: &mut Context<Self>) {
         if let Err(e) = save(&self.repo, "appearance.json", &theme) {
-            return self.notice(tr_format!("无法保存主题 · {e:#}", "Could not save theme · {e:#}"), true, cx);
+            return self.notice(tr_format!("无法保存主题 · {}", "Could not save theme · {}", error_text(&e)), true, cx);
         }
         self.theme = theme;
         theme.apply(cx);

@@ -37,7 +37,7 @@ impl Args {
                 .to_ascii_lowercase();
             ensure!(
                 !key.is_empty() && !options.contains_key(&key),
-                "无效或重复的参数 {token}"
+                tr_format!("无效或重复的参数 {token}", "Invalid or duplicate argument {token}")
             );
             let value = match key.as_str() {
                 "verify"
@@ -47,7 +47,9 @@ impl Args {
                 | "initialmaterialization"
                 | "rewards"
                 | "usestartingroster" => None,
-                _ => Some(args.next().with_context(|| format!("缺少 {token} 的值"))?),
+                _ => Some(args.next().with_context(|| {
+                    tr_format!("缺少 {token} 的值", "Missing value for {token}")
+                })?),
             };
             options.insert(key, value);
         }
@@ -62,7 +64,7 @@ impl Args {
     }
     fn req(&self, key: &str) -> Result<&str> {
         self.get(key)
-            .with_context(|| format!("桌面任务缺少参数 {key}"))
+            .with_context(|| tr_format!("桌面任务缺少参数 {key}", "Missing desktop task argument {key}"))
     }
     fn flag(&self, key: &str) -> bool {
         matches!(self.options.get(&key.to_ascii_lowercase()), Some(None))
@@ -88,7 +90,9 @@ fn execute() -> Result<Value> {
     if name == "desktop-update" {
         return update::run(tokens);
     }
-    let args = Args::parse(crate::find_repo()?, tokens)?;
+    let root = crate::find_repo()?;
+    crate::window::load_locale(&root);
+    let args = Args::parse(root, tokens)?;
     let run = job(&name).context("未知桌面任务")?;
     run(&args)
 }
@@ -106,7 +110,7 @@ pub(super) fn entry() -> i32 {
         }
         eprintln!(
             "DTNEXT-ERROR {}",
-            dtnext_log::sanitize(&format!("{error:#}")).replace(['\r', '\n'], " ")
+            dtnext_log::sanitize(&crate::window::error_text(&error)).replace(['\r', '\n'], " ")
         );
         1
     } else {

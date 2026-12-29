@@ -58,7 +58,7 @@ impl Fields {
             return;
         }
         if let Err(error) = fields.apply(&mut editor.value, cx) {
-            return app.notice(error.to_string(), true, cx);
+            return app.notice(error_text(&error), true, cx);
         }
         fields.selected = Some(id.to_owned());
         fields.load(&fields.section.entries(&editor.value)[id], w, cx);

@@ -30,8 +30,7 @@ pub(super) fn response(request: reqwest::blocking::RequestBuilder, limit: u64) -
     let reply = request.send()?;
     ensure!(
         reply.status() == reqwest::StatusCode::OK,
-        "版本或状态请求失败，HTTP {}",
-        reply.status()
+        tr_format!("版本或状态请求失败，HTTP {}", "Version or status request failed, HTTP {}", reply.status())
     );
     let mut data = Vec::new();
     reply.take(limit + 1).read_to_end(&mut data)?;
@@ -146,7 +145,7 @@ fn remote(args: &Args, game: &Path) -> Result<Value> {
             && version["resVersion"]
                 .as_str()
                 .is_some_and(|s| s.len() <= 80 && crate::history_key(s)),
-        "第三方服未返回匹配 PC {pc} 的版本。"
+        tr_format!("第三方服未返回匹配 PC {pc} 的版本。", "The third-party server returned no version matching PC {pc}.")
     );
     let mut result = json!({"kind":"third-party-preflight","endpoint":origin,"clientVersion":pc,"resourceVersion":version["resVersion"]});
     if args.flag("CheckOnly") {
@@ -399,7 +398,7 @@ fn local_service(args: &Args, game: &Path) -> Result<(PathBuf, u16, os::Process)
     let pc = args.req("ClientVersion")?;
     ensure!(
         client::version(game)? == pc,
-        "当前游戏版本不匹配所选发布 {pc}。"
+        tr_format!("当前游戏版本不匹配所选发布 {pc}。", "The installed game version does not match release {pc}.")
     );
     let resource = args.req("ResourceVersion")?;
     let server = os::Process::server(args.repo(), pid)
@@ -435,7 +434,10 @@ fn local_service(args: &Args, game: &Path) -> Result<(PathBuf, u16, os::Process)
             ServiceStartupProgress::Expired if initial => {
                 bail!("首次初始化存档等待超时（5分钟）。本机服务可能仍在运行，请查看服务器日志。")
             }
-            ServiceStartupProgress::Expired => bail!("本机服务未就绪，请检查游戏端口 {port}。"),
+            ServiceStartupProgress::Expired => bail!(tr_format!(
+                "本机服务未就绪，请检查游戏端口 {port}。",
+                "The local server is not ready. Check game port {port}."
+            )),
             ServiceStartupProgress::Materializing if !announced => {
                 eprintln!("DTNEXT-PHASE 正在首次初始化存档，进程仍在运行（最长等待5分钟）…");
                 announced = true;

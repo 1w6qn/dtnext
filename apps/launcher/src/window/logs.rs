@@ -430,7 +430,7 @@ impl Desktop {
                         cx.reveal_path(&PathBuf::from(crate::path_text(&path)));
                         this.notice(tr("已导出筛选后的日志"), false, cx);
                     }
-                    Err(e) => this.notice(tr_format!("导出日志失败 · {e}", "Log export failed · {e}"), true, cx),
+                    Err(e) => this.notice(tr_format!("导出日志失败 · {}", "Log export failed · {}", error_text(&e)), true, cx),
                 },
             ))
     }
@@ -479,7 +479,7 @@ impl Desktop {
                 cx,
                 |this, _, cx| match this.source_dir() {
                     Ok(path) => cx.open_with_system(&PathBuf::from(crate::path_text(&path))),
-                    Err(e) => this.notice(tr_format!("打开日志目录失败 · {e}", "Could not open log folder · {e}"), true, cx),
+                    Err(e) => this.notice(tr_format!("打开日志目录失败 · {}", "Could not open log folder · {}", error_text(&e)), true, cx),
                 },
             )))
             .child(self.log_tabs(p, compact, cx))

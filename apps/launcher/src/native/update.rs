@@ -6,6 +6,7 @@ use crate::{
         DESKTOP_INVENTORY_FIELD, DESKTOP_INVENTORY_VERSION, DESKTOP_VENDOR_DIR, DesktopBundle,
         RELEASE_CHECKSUMS as SUMS, RELEASE_MANIFEST as MANIFEST,
     },
+    window::{error_text, tr},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -84,7 +85,7 @@ fn identity(info: &Value, platform: &str) -> Result<()> {
                 && r["release"] == release
                 && r["dirty"] == false
                 && r["sha256"].as_str().is_some_and(hex64)),
-            "缺少配套组件或版本不符：{id}"
+            tr_format!("缺少配套组件或版本不符：{id}", "Missing or incompatible component: {id}")
         );
     }
     Ok(())
@@ -130,22 +131,26 @@ fn bundle(root: &Path, platform: &str, expected: Option<&str>, fresh: bool) -> R
         let (hash, name) = line.split_once("  ").context("校验单格式错误")?;
         ensure!(
             hex64(hash) && checksums.insert(name, hash).is_none(),
-            "重复或无效的包文件：{name}"
+            tr_format!("重复或无效的包文件：{name}", "Duplicate or invalid package file: {name}")
         );
     }
     let mut required = manifest_files(platform, &info, (!fresh).then_some(&checksums))?;
     required.remove(SUMS);
     let mut files = BTreeMap::new();
     for (name, hash) in checksums {
-        ensure!(required.remove(name), "无效的包文件：{name}");
+        ensure!(
+            required.remove(name),
+            tr_format!("无效的包文件：{name}", "Invalid package file: {name}")
+        );
         if LEGACY_CONFIG_FILES.contains(&name) {
             // The old publisher listed these, but installed settings are local and never backed up.
             continue;
         }
+        let file = File::open(path(root, name)?)
+            .with_context(|| tr_format!("缺少文件 {name}", "Missing file: {name}"))?;
         ensure!(
-            digest(File::open(path(root, name)?).with_context(|| format!("缺少文件 {name}"))?)?
-                == hash,
-            "文件校验失败：{name}"
+            digest(file)? == hash,
+            tr_format!("文件校验失败：{name}", "File verification failed: {name}")
         );
         files.insert(name.to_owned(), hash.to_owned());
     }
@@ -153,7 +158,10 @@ fn bundle(root: &Path, platform: &str, expected: Option<&str>, fresh: bool) -> R
     files.insert(SUMS.into(), inventory.clone());
     for row in info["components"].as_array().unwrap() {
         let name = row["file"].as_str().unwrap();
-        ensure!(row["sha256"] == files[name], "组件校验和不匹配：{name}");
+        ensure!(
+            row["sha256"] == files[name],
+            tr_format!("组件校验和不匹配：{name}", "Component checksum mismatch: {name}")
+        );
     }
     // 额外的 DLL 等本机改动不得跟随新程序一起生效。
     let mut stack = vec![root.join("target"), root.join(DESKTOP_VENDOR_DIR)];
@@ -171,7 +179,13 @@ fn bundle(root: &Path, platform: &str, expected: Option<&str>, fresh: bool) -> R
                     .strip_prefix(root)?
                     .to_string_lossy()
                     .replace('\\', "/");
-                ensure!(files.contains_key(&rel), "请先另存额外程序文件：{rel}");
+                ensure!(
+                    files.contains_key(&rel),
+                    tr_format!(
+                        "请先另存额外程序文件：{rel}",
+                        "Move this extra program file elsewhere first: {rel}"
+                    )
+                );
             }
         }
     }
@@ -243,7 +257,7 @@ fn archive(
         let name = f.name().to_owned();
         ensure!(
             required.remove(&name) && f.is_file() && f.size() <= 1024 * MIB,
-            "不允许的包文件：{name}"
+            tr_format!("不允许的包文件：{name}", "Package file not allowed: {name}")
         );
         total += f.size();
         ensure!(total <= 4096 * MIB, "解压体积过大");
@@ -289,7 +303,7 @@ fn copy_verified(from: &Path, to: &Path, hash: &str) -> Result<()> {
 fn install(from: &Path, to: &Path, b: &Bundle) -> Result<()> {
     for (name, hash) in &b.files {
         copy_verified(&path(from, name)?, &path(to, name)?, hash)
-            .with_context(|| format!("无法替换 {name}"))?;
+            .with_context(|| tr_format!("无法替换 {name}", "Could not replace {name}"))?;
     }
     bundle(
         to,
@@ -304,7 +318,10 @@ fn require_compatible_settings(root: &Path, info: &Value) -> Result<()> {
     if !current_inventory(info) {
         ensure!(
             path(root, LEGACY_SERVICE_CONFIG)?.is_file(),
-            "旧版桌面需要原有服务配置，未切换版本：{LEGACY_SERVICE_CONFIG}"
+            tr_format!(
+                "旧版桌面需要原有服务配置，未切换版本：{LEGACY_SERVICE_CONFIG}",
+                "The previous launcher requires the original server configuration. The version was not changed: {LEGACY_SERVICE_CONFIG}"
+            )
         );
     }
     Ok(())
@@ -313,7 +330,10 @@ fn require_compatible_settings(root: &Path, info: &Value) -> Result<()> {
 fn check_notice_replacement(root: &Path, current: &Bundle, next: &Bundle) -> Result<()> {
     for name in ADDITIONAL_NOTICES {
         if next.files.contains_key(name) && !current.files.contains_key(name) {
-            ensure!(!path(root, name)?.try_exists()?, "请先另存本地文件：{name}");
+            ensure!(
+                !path(root, name)?.try_exists()?,
+                tr_format!("请先另存本地文件：{name}", "Move this local file elsewhere first: {name}")
+            );
         }
     }
     Ok(())
@@ -431,7 +451,7 @@ fn apply(root: &Path, vault: &Path, launcher: u32) -> Result<()> {
     };
     if journal.try_exists()? {
         restore()?;
-        message("上次升级中断，已核验并恢复原程序。请重新打开。");
+        message(tr("上次升级中断，已核验并恢复原程序。请重新打开。"));
         return Ok(());
     }
     let plan: Plan = serde_json::from_value(read_json(&pending, MIB)?)?;
@@ -457,16 +477,20 @@ fn apply(root: &Path, vault: &Path, launcher: u32) -> Result<()> {
             } else {
                 remove(&pending)?;
             }
-            bail!("切换未完成，已保留原版本。{e:#}")
+            bail!(tr_format!(
+                "切换未完成，已保留原版本。{}",
+                "The update failed. The previous version was kept. {}",
+                error_text(&e)
+            ))
         }
         Ok(visible) => {
             save(&previous, &plan.backup)?;
             remove(&pending)?;
             remove(&journal)?;
             if !visible {
-                message(
+                message(tr(
                     "新版仍在运行，尚未确认窗口。若无法显示，正常退出后按住 Shift 双击原入口退回。",
-                );
+                ));
             }
         }
     }
@@ -486,6 +510,7 @@ pub(super) fn run(tokens: impl Iterator<Item = String>) -> Result<Value> {
         } else {
             crate::find_repo()?
         };
+        crate::window::load_locale(&root);
         let args = Args::parse(root, tokens)?;
         let root = args.repo();
         ensure!(
@@ -512,7 +537,11 @@ pub(super) fn run(tokens: impl Iterator<Item = String>) -> Result<Value> {
         prepare(&args, &vault, action)
     })();
     if worker && let Err(e) = &result {
-        message(&format!("桌面切换失败，请保留原目录。\n{e:#}"));
+        message(&tr_format!(
+            "桌面切换失败，请保留原目录。\n{}",
+            "Could not switch launcher versions. Keep the original folder.\n{}",
+            error_text(e)
+        ));
     }
     result
 }

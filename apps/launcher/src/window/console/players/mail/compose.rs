@@ -114,7 +114,7 @@ impl Console {
         let id = form.id;
         let draft = match form.parse(cx) {
             Ok(d) => d,
-            Err(e) => return self.notice(e.to_string(), true, cx),
+            Err(e) => return self.notice(error_text(&e), true, cx),
         };
         let route = self.players.route("mails/preview");
         let body = json!({"draft":draft});

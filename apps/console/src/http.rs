@@ -132,7 +132,7 @@ async fn dispatch<B: Backend>(
     let resp = request
         .route(path, incoming)
         .await
-        .unwrap_or_else(|err| err.into_response(&rid));
+        .unwrap_or_else(|err| err.into_response(&rid, console::locale(&parts.headers)));
     // 静态资源允许短缓存，API 一律 no-store（管理面数据不可缓存）。
     let cache = if resp.status().is_success() && path.starts_with("/console/static/") {
         "public, max-age=60"

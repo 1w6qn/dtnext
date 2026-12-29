@@ -16,7 +16,7 @@ pub(super) struct Client {
     pub(super) resource_tools_missing: bool,
     bridge_status: Option<BridgeStatus>,
     bridge_artifact: Option<BridgeArtifact>,
-    pub(super) bridge_compatibility: Option<String>,
+    bridge_recorded_version: Option<String>,
     #[serde(default)]
     pub(super) bridge_version_mismatch: bool,
     #[serde(default)]
@@ -96,6 +96,13 @@ impl Client {
 
     pub(super) fn installed(&self) -> bool {
         self.bridge_status == Some(BridgeStatus::Registered)
+    }
+
+    pub(super) fn bridge_compatibility(&self) -> Option<String> {
+        Some(self.bridge_status?.compatibility(
+            self.version.as_deref(),
+            self.bridge_recorded_version.as_deref(),
+        ))
     }
 
     pub(super) fn can_edit_plugins(&self) -> bool {
@@ -275,7 +282,7 @@ impl Desktop {
                         } else {
                             tr("已读取插件配置")
                         };
-                        app.notice(tr_format!("{action} · 客户端检测失败 · {error:#}", "{action} · Client check failed · {error:#}"), true, cx);
+                        app.notice(tr_format!("{action} · 客户端检测失败 · {}", "{action} · Client check failed · {}", error_text(&error)), true, cx);
                     }
                 }
                 if app.dialog.revision == dialog {

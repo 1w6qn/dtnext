@@ -16,6 +16,7 @@ use crate::{
     path_text,
     tool_catalog::{self, Tool},
     version_stamp::{self, STORE, digest},
+    window::error_text,
 };
 
 mod build;
@@ -96,7 +97,10 @@ fn fingerprint(group: &str, files: &[Artifact]) -> String {
 fn object(path: &Path) -> Result<Value> {
     no_links(path)?;
     let value = read_json(path, 128 * 1024)?;
-    ensure!(value.is_object(), "无法读取版本对象：{}", path_text(path));
+    ensure!(
+        value.is_object(),
+        tr_format!("无法读取版本对象：{}", "Could not read version metadata: {}", path_text(path))
+    );
     Ok(value)
 }
 
@@ -233,15 +237,13 @@ impl Group {
             let meta = path.metadata()?;
             ensure!(
                 meta.is_file() && meta.len() == file.size,
-                "归档文件大小不匹配：{}",
-                tool.name()
+                tr_format!("归档文件大小不匹配：{}", "Archived file size mismatch: {}", tool.name())
             );
             if verify {
                 let (size, hash) = digest(&path)?;
                 ensure!(
                     hash == file.sha256 && size == file.size,
-                    "归档文件哈希不匹配：{}",
-                    tool.name()
+                    tr_format!("归档文件哈希不匹配：{}", "Archived file hash mismatch: {}", tool.name())
                 );
             }
         }
@@ -267,7 +269,10 @@ impl Group {
                 };
                 match self.archived(repo, &id, false) {
                     Ok(manifest) => results.push(manifest),
-                    Err(e) => eprintln!("已跳过归档 {id}：{e:#}"),
+                    Err(e) => eprintln!(
+                        "{}",
+                        tr_format!("已跳过归档 {id}：{}", "Skipped archive {id}: {}", error_text(&e))
+                    ),
                 }
             }
             results.sort_by(|a, b| a.build_id.cmp(&b.build_id));
@@ -372,7 +377,7 @@ fn catalogue(repo: &Path) -> Result<Value> {
             .as_ref()
             .err()
             .or_else(|| archived.as_ref().err())
-            .map(|e| format!("{e:#}"));
+            .map(error_text);
         let active = if issue.is_some() {
             None
         } else {

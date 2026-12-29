@@ -81,7 +81,7 @@ struct HttpError(StatusCode);
 
 impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "管理查询失败：HTTP {}", self.0.as_u16())
+        f.write_str(&tr_format!("管理查询失败：HTTP {}", "Admin request failed: HTTP {}", self.0.as_u16()))
     }
 }
 impl std::error::Error for HttpError {}
@@ -421,7 +421,10 @@ fn friends(session: &Session, args: &Args) -> Result<Value> {
             {
                 bail!("{msg}");
             }
-            bail!("{WRITE_UNCONFIRMED}（HTTP {}）", code.as_u16());
+            bail!(tr_format!(
+                "{}（HTTP {}）", "{} (HTTP {})",
+                crate::window::tr(WRITE_UNCONFIRMED), code.as_u16()
+            ));
         }
     }
     let snapshot = match session.get(&route) {
@@ -472,7 +475,7 @@ fn stronghold(session: &Session, args: &Args) -> Result<Value> {
         Ok(view) => {
             let saved = view["saved"] == true && view["uid"] == "1";
             let notice = if saved {
-                format!("卫戍协议存档已保存，{}", session.sync_save("1"))
+                tr_format!("卫戍协议存档已保存，{}", "Stronghold Protocol saved. {}", crate::window::tr(session.sync_save("1")))
             } else {
                 uncertain.to_owned()
             };

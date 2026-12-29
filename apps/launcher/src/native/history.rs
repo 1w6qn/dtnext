@@ -256,7 +256,9 @@ pub(super) fn run(args: &Args) -> Result<Value> {
     let mut session = match start {
         Ok(s) => s,
         Err(e) => {
-            stop(&mut child).context(format!("漫游启动失败：{e}"))?;
+            stop(&mut child).with_context(|| {
+                tr_format!("漫游启动失败：{}", "Historical event failed to start: {}", crate::window::error_text(&e))
+            })?;
             return Err(e);
         }
     };

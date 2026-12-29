@@ -108,7 +108,7 @@ impl Catalog {
             ),
         }
         serde_json::from_slice(&backend::read_limit(&path, self.limit)?)
-            .with_context(|| format!("无法解析 {}", self.name))
+            .with_context(|| tr_format!("无法解析 {}", "Could not parse {}", self.name))
     }
 
     fn update<T: Default + DeserializeOwned + Serialize>(

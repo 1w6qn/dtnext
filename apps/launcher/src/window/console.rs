@@ -72,7 +72,7 @@ impl Desktop {
         let launcher_window = window.window_handle();
         let art = match art::console(cx) {
             Ok(art) => art,
-            Err(e) => return self.notice(tr_format!("无法加载控制台插画 · {e:#}", "Could not load console artwork · {e:#}"), true, cx),
+            Err(e) => return self.notice(tr_format!("无法加载控制台插画 · {}", "Could not load console artwork · {}", error_text(&e)), true, cx),
         };
         let preferred = size(px(1050.), px(728.));
         let initial = cx.primary_display().map_or(preferred, |display| {
@@ -107,7 +107,7 @@ impl Desktop {
             Ok(handle) => {
                 self.consoles.insert(pid, handle);
             }
-            Err(e) => self.notice(tr_format!("无法打开管理控制台 · {e:#}", "Could not open the admin console · {e:#}"), true, cx),
+            Err(e) => self.notice(tr_format!("无法打开管理控制台 · {}", "Could not open the admin console · {}", error_text(&e)), true, cx),
         }
     }
 }
@@ -137,7 +137,7 @@ impl TaskWindow for Console {
             {
                 self.logout(w, cx);
             }
-            self.notice(tr(&format!("{error:#}")), true, cx);
+            self.notice(error_text(&error), true, cx);
         }
     }
 }

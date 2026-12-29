@@ -89,11 +89,8 @@ impl Desktop {
                     )
                     .child(
                         label(
-                            info.bridge_compatibility
-                                .as_deref()
-                                .map(tr)
-                                .unwrap_or(tr("请先选择游戏安装目录"))
-                                .to_owned(),
+                            info.bridge_compatibility()
+                                .unwrap_or_else(|| tr("请先选择游戏安装目录").to_owned()),
                             15.,
                             p.muted,
                         )
