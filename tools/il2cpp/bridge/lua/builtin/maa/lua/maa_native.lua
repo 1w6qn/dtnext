@@ -619,8 +619,13 @@ function A:_perform(action,bindings,ctx,ticket)
   if kind=='Skill' then
     local skill=get(entry.unit,'skill')
     if not skill then return 'wait','目标没有可手动释放的技能' end
-    -- 弹药技能生效时也能手动触发，此时再次按下会提前结束技能。
-    if ticket.auto and get(skill,'isAffecting')==true then return 'wait','等待当前技能结束' end
+    if ticket.auto then
+      -- 离场时先核对技能归属，避免在原生就绪查询中访问空引用。
+      if not same(get(skill,'owner'),entry.unit) then return 'wait','等待技能绑定' end
+      -- 弹药技能再次触发会提前结束。
+      if get(skill,'isAffecting')==true then return 'wait','等待当前技能结束' end
+      if get(skill,'spEnough')~=true then return 'wait','等待技能就绪' end
+    end
     local ready=skill:IsOpTriggerable(ctx.side)
     if type(ready)~='boolean' then fail('无法核实技能原生就绪状态') end
     if not ready then return 'wait','等待技能就绪' end

@@ -157,11 +157,7 @@ pub(crate) fn battle_runes(state: &mut PlayerState, pkg: &Package, zone: i64) ->
     for buff in event.into_buffs().filter(|b| matches!(b.key.as_str(),
         "char_attribute_mul" | "char_attribute_add" | "level_char_limit_add" |
         "global_buff_normal" | "global_buff_stack" | "enemy_attribute_add" | "enemy_attribute_mul")) {
-        // This theme's original wire contract preserves nullable numbers on
-        // label entries; blackboard order and independent items are untouched.
-        let board: Vec<_> = buff.entries.into_iter().map(|(key,value,text)|
-            json!({"key":key,"value":value,"valueStr":text})).collect();
-        runes.push(json!({"key":buff.key,"blackboard":board}));
+        runes.push(buff.into_theme_rune(THEME));
     }
     for (effect, prefab, attr, selector, percent) in [
         ("ep", "rogue_2_ep_damage_scale", "ep_damage_scale", None, true),

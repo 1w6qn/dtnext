@@ -89,7 +89,8 @@ impl RelicBuff {
     pub(crate) fn into_theme_rune(self, theme: &str) -> Value {
         let blackboard: Vec<_> = self.entries.into_iter().map(|(key, value, text)| {
             match (value,text) {
-                (Some(value),None) if theme == "rogue_1" => json!({"key":key,"value":value}),
+                (Some(value),None) if matches!(theme, "rogue_1" | "rogue_2") => json!({"key":key,"value":value}),
+                (None,Some(text)) if theme == "rogue_2" => json!({"key":key,"valueStr":text}),
                 (Some(value),text) => json!({"key":key,"value":value,"valueStr":text}),
                 (None,text) => json!({"key":key,"value":0,"valueStr":text}),
             }

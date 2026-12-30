@@ -269,6 +269,10 @@ pub fn build_settle_outer(
             })
             .collect::<Vec<_>>();
         result[key] = json!(unlocked);
+        if field == "copper" {
+            // 通宝页即使没有新增里程碑点数也会读取完整的积分区间。
+            result["copperBp"] = bp_entry(point_after, point_after);
+        }
     }
     result
 }

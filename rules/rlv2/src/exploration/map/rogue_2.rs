@@ -10,12 +10,8 @@ pub(super) fn opening(cols: &ColumnMaps, detail: &Record<'_>, seed: u64, rules: 
             String::from("rogue_2_variation_3"),
         ];
     }
-    let normal = stage_pool(detail, "ro2_n_1_");
-    let mut rng = Rng::new(seed, "map|normal_stage|rogue_2|1|0|0");
     grid.set_type(0, 0, BATTLE_NORMAL);
-    if let Some(stage) = pick_stage(&mut rng, &normal) {
-        grid.set_stage(0, 0, stage);
-    }
+    assign_battle_stage(&mut grid, detail, "rogue_2", 1, seed, 0, 0, BATTLE_NORMAL);
     let mut shop_used = false;
     for x in 1..=3 {
         for y in 0..grid.columns[x].len() {
@@ -27,12 +23,12 @@ pub(super) fn opening(cols: &ColumnMaps, detail: &Record<'_>, seed: u64, rules: 
             } else {
                 pick_weighted(&mut rng, table, rules)
             };
-            if ty == BATTLE_SHOP {
-                shop_used = true;
-            }
             grid.set_type(x, y, ty);
             if ty == BATTLE_SHOP {
+                shop_used = true;
                 assign_shop_stage(cols, &mut grid, detail, "rogue_2", 1, x, y);
+            } else {
+                assign_battle_stage(&mut grid, detail, "rogue_2", 1, seed, x, y, ty);
             }
         }
     }
