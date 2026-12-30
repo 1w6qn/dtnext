@@ -38,6 +38,10 @@ const GROUPS: &[Group] = &[
     },
     Group {
         managed: true,
+        members: &[("checkin", "账号自动化")],
+    },
+    Group {
+        managed: true,
         members: &[("battle-plan", "离线战斗规划器")],
     },
     Group {

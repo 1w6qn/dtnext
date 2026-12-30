@@ -15,7 +15,7 @@ use std::{
 use zeroize::Zeroizing;
 
 mod service;
-pub(crate) use service::{Host, control, directory};
+pub(crate) use service::{Host, control};
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

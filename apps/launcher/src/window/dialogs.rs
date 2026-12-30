@@ -75,7 +75,7 @@ pub(super) enum Dialog {
 }
 
 impl Desktop {
-    pub(super) fn preferences(&mut self, prefs: Preferences, cx: &mut Context<Self>) {
+    fn preferences(&mut self, prefs: Preferences, cx: &mut Context<Self>) {
         match save(&self.repo, "desktop.json", &prefs) {
             Ok(()) => {
                 let language_changed = self.prefs.locale != prefs.locale;

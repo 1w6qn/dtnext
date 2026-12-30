@@ -119,7 +119,6 @@ struct Preferences {
     start: Page,
     minimize: bool,
     custom: CustomColors,
-    checkin_dir: Option<String>,
 }
 
 struct LocaleChanged;

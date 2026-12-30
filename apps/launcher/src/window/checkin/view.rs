@@ -6,7 +6,7 @@ impl Action {
         match self {
             Self::Start(dir) => (
                 tr("启动账号自动化"),
-                body.child(dir.clone()).child(tr("将运行此目录里的 checkin。原有计划会立即检查，可能补跑错过的任务。关闭启动器后仍会定时运行。")),
+                body.child(dir.clone()).child(tr("以上为本地数据目录。启动时会检查已有计划，可能补跑错过的任务。关闭启动器后仍会定时运行。")),
                 tr("启动服务"),
             ),
             Self::Stop(_) => (
@@ -61,14 +61,6 @@ impl Desktop {
         let host = state.host.as_ref();
         let running = host.is_some_and(|h| h.pid != 0);
         let title = heading(tr("账号自动化"), p)
-            .when(!running, |d| {
-                d.child(click(
-                    "checkin-dir",
-                    ghost("folder", tr("更改目录"), p.accent),
-                    cx,
-                    Self::checkin_folder,
-                ))
-            })
             .child(click(
                 "checkin-refresh",
                 ghost("refresh", tr("刷新状态"), p.accent),
@@ -81,7 +73,7 @@ impl Desktop {
             ));
         let mut page = col().w_full().child(title);
         let mut service = panel(p).p(px(18.)).gap(px(12.));
-        let path = host.map(|h| h.root.clone()).unwrap_or_else(|| self.checkin_dir());
+        let path = host.map(|h| h.data_dir.clone()).unwrap_or_else(|| tr("正在读取本机自动化服务…").into());
         let mut summary = col().flex_1().min_w_0().gap(px(5.));
         if let Some(h) = host {
             let name = if running {
@@ -110,7 +102,7 @@ impl Desktop {
             let request = if let Some(id) = &h.id {
                 Action::Stop(id.clone())
             } else {
-                Action::Start(h.root.clone())
+                Action::Start(h.data_dir.clone())
             };
             top = top.child(click(
                 "checkin-switch",
@@ -131,8 +123,8 @@ impl Desktop {
             return page.child(service)
                 .child(section(tr("外部账号"), p))
                 .child(panel(p).p(px(20.)).gap(px(10.))
-                    .child(tr("支持官服、B 服、国际服、日服、韩服和森空岛。账号、排班、养成目标、任务编排和通知均沿用 checkin 配置。"))
-                    .child(div().text_color(p.muted).child(tr("请选择已安装依赖的 checkin 目录，需 Node.js 22 或更高版本。启动时会检查已有定时计划。"))));
+                    .child(tr("支持官服、B 服和森空岛，国际服、日服及韩服为实验性支持。可按账号配置排班、养成目标和任务顺序。"))
+                    .child(div().text_color(p.muted).child(tr("启动后可在本机控制台管理外部账号和定时计划。自动化与私服存档相互独立。"))));
         }
         let mut links = row().flex_wrap().gap(px(9.));
         for (route, key, title) in [
@@ -174,7 +166,7 @@ impl Desktop {
                     .child(
                         div()
                             .text_color(p.muted)
-                            .child(tr("使用 checkin 控制台账号。游戏账号和密码只在原版控制台管理。")),
+                            .child(tr("使用本机自动化控制台账号登录。请在控制台单独设置游戏账号和密码。")),
                     )
                     .child(
                         row()

@@ -38,7 +38,7 @@ impl Automation {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Desktop>) -> Self {
         Self {
             host: None,
-            account: localized_input("checkin 用户名", w, cx, |s| s),
+            account: localized_input("控制台管理用户名", w, cx, |s| s),
             password: password(w, cx),
             panel: None,
             loading: false,
@@ -54,7 +54,7 @@ impl Automation {
 }
 
 fn password(w: &mut Window, cx: &mut Context<Desktop>) -> Entity<InputState> {
-    let input = localized_input("checkin 管理员或成员口令", w, cx, |s| s.masked(true));
+    let input = localized_input("控制台管理密码", w, cx, |s| s.masked(true));
     cx.subscribe_in(
         &input,
         w,
@@ -69,43 +69,6 @@ fn password(w: &mut Window, cx: &mut Context<Desktop>) -> Entity<InputState> {
 }
 
 impl Desktop {
-    fn checkin_dir(&self) -> String {
-        api::directory(&self.repo, self.prefs.checkin_dir.as_deref())
-    }
-
-    fn checkin_folder(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let request = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(tr("选择 checkin 根目录").into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = request.await else {
-                return;
-            };
-            let Some(path) = paths.first() else { return };
-            let _ = this.update(cx, |app, cx| {
-                if app.jobs.busy()
-                    || app.checkin.loading
-                    || app.checkin.host.as_ref().is_some_and(Host::online)
-                {
-                    return;
-                }
-                app.preferences(
-                    Preferences {
-                        checkin_dir: Some(path_text(path)),
-                        ..app.prefs.clone()
-                    },
-                    cx,
-                );
-                app.checkin.host = None;
-                app.checkin_refresh(cx);
-            });
-        })
-        .detach();
-    }
-
     pub(super) fn checkin_tick(&mut self, cx: &mut Context<Self>) {
         if self.dialog.current.is_some() {
             return;
@@ -123,7 +86,6 @@ impl Desktop {
         }
         self.checkin.loading = true;
         let session = self.checkin.panel.as_ref().map(|p| p.session.clone());
-        let dir = self.checkin_dir();
         let repo = self.repo.clone();
         enum Update {
             Service(Host),
@@ -133,7 +95,7 @@ impl Desktop {
             if let Some(session) = session {
                 session.dashboard().map(Update::Summary)
             } else {
-                api::control(&repo, &dir, "status", None).map(Update::Service)
+                api::control(&repo, "status", None).map(Update::Service)
             }
         });
         cx.spawn(async move |this, cx| {
@@ -185,8 +147,8 @@ impl Desktop {
         }
         let user = self.checkin.account.read(cx).value().trim().to_owned();
         let secret = Zeroizing::new(self.checkin.password.read(cx).value().to_string());
-        if secret.is_empty() {
-            return self.notice(tr("请输入 checkin 口令"), true, cx);
+        if user.is_empty() || secret.is_empty() {
+            return self.notice(tr("请输入控制台管理用户名和密码"), true, cx);
         }
         self.checkin.password = password(w, cx);
         self.run(
@@ -275,16 +237,12 @@ impl Desktop {
                     cx,
                 );
             }
-            Action::Start(dir) => self.checkin_control(dir, None, w, cx),
-            Action::Stop(id) => {
-                if let Some(host) = &self.checkin.host {
-                    self.checkin_control(host.root.clone(), Some(id), w, cx);
-                }
-            }
+            Action::Start(_) => self.checkin_control(None, w, cx),
+            Action::Stop(id) => self.checkin_control(Some(id), w, cx),
         }
     }
 
-    fn checkin_control(&mut self, dir: String, stop: Option<String>, w: &mut Window, cx: &mut Context<Self>) {
+    fn checkin_control(&mut self, stop: Option<String>, w: &mut Window, cx: &mut Context<Self>) {
         let (cmd, title) = if stop.is_some() {
             ("stop", tr("正在停止 checkin…"))
         } else {
@@ -292,7 +250,7 @@ impl Desktop {
         };
         self.run(
             title,
-            move |repo| api::control(repo, &dir, cmd, stop.as_deref()),
+            move |repo| api::control(repo, cmd, stop.as_deref()),
             |app, host, w, cx| {
                 app.checkin.connected(host);
                 app.checkin.password = password(w, cx);

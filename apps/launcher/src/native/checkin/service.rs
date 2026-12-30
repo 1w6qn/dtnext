@@ -1,12 +1,12 @@
-use crate::{backend, native, path_text};
+use crate::{backend, native, toolchain::Workspace};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use std::{env, path::Path};
+use std::path::Path;
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Host {
-    pub(crate) root: String,
+    pub(crate) data_dir: String,
     pub(crate) version: String,
     pub(crate) port: u16,
     pub(crate) pid: u32,
@@ -21,42 +21,31 @@ impl Host {
     }
 
     pub(crate) fn url(&self, page: &str) -> String {
-        format!("http://127.0.0.1:{}/#/{page}", self.port)
+        format!("http://127.0.0.1:{}/{page}", self.port)
     }
 }
 
-pub(crate) fn directory(repo: &Path, selected: Option<&str>) -> String {
-    selected
-        .map(str::to_owned)
-        .or_else(|| env::var("DTNEXT_CHECKIN_DIR").ok().filter(|v| !v.is_empty()))
-        .unwrap_or_else(|| path_text(&repo.parent().unwrap_or(repo).join("checkin")))
-}
-
-pub(crate) fn control(repo: &Path, root: &str, action: &str, instance: Option<&str>) -> Result<Host> {
-    let root = backend::local(root).context(tr_format!(
-        "请选择本机的 checkin 根目录。",
-        "Select the local checkin project folder."
-    ))?;
-    let node = env::split_paths(&env::var_os("PATH").unwrap_or_default())
-        .filter(|dir| backend::safe_path(dir))
-        .map(|dir| dir.join("node.exe"))
-        .find(|path| path.is_file())
-        .context(tr_format!(
-            "未找到 Node.js，请安装 Node.js 22 或更高版本。",
-            "Install Node.js 22 or later and add it to PATH."
-        ))?;
-    let dir = backend::subdirs(repo, &["run", "native-gpui"])?;
-    ensure!(dir == repo.join("run/native-gpui"), "桌面配置目录被重定向");
-    // 与 xtask 共用同一入口。发布版没有开发仓库，脚本随桌面程序嵌入。
-    let bridge = dir.join("checkin.cjs");
-    native::atomic(&bridge, include_bytes!("../../../../../tools/checkin/main.cjs"))?;
-    let mut cmd = backend::command(&node, repo);
-    cmd.arg(path_text(&bridge))
-        .args([action, "--json", "--dir", &path_text(&root)]);
+pub(crate) fn control(repo: &Path, action: &str, instance: Option<&str>) -> Result<Host> {
+    let program = backend::tool_binary(repo, "checkin")?;
+    if !program.is_file() && repo.join("tools/checkin/Cargo.toml").is_file() {
+        let root = std::path::PathBuf::from(crate::path_text(repo));
+        let workspace = Workspace::discover(&root);
+        let mut build = backend::command(&workspace.cargo, repo);
+        workspace.configure(&mut build)?;
+        build.env("CARGO_TARGET_DIR", root.join("target"));
+        ensure!(
+            build.args(["build", "--offline", "--locked", "-p", "dtnext-checkin"]).status()?.success(),
+            tr_format!("账号自动化工具构建失败", "Could not build the automation tool.")
+        );
+    }
+    let mut cmd = backend::command(&program, repo);
+    cmd.args([action, "--json"]);
     if let Some(id) = instance {
         cmd.args(["--instance", id]);
     }
-    let output = cmd.output()?;
+    let output = cmd.output().context(tr_format!(
+        "无法启动账号自动化工具，请检查安装文件。", "Could not launch the automation tool. Check the installation."
+    ))?;
     ensure!(
         output.status.success(),
         "{}",

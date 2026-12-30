@@ -32,6 +32,7 @@ members = [
     "tools/battle-plan",
     "tools/battle-plan/stream",
     "tools/bench",
+    "tools/checkin",
     "tools/contract-gen",
     "tools/data-package",
     "tools/il2cpp/bridge",

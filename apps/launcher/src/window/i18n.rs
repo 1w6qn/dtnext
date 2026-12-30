@@ -46,16 +46,16 @@ pub(crate) fn tr(zh: &str) -> &str {
         "账号自动化" => "Automation",
         "启动账号自动化" => "Start automation",
         "停止账号自动化" => "Stop automation",
-        "将运行此目录里的 checkin。原有计划会立即检查，可能补跑错过的任务。关闭启动器后仍会定时运行。" => {
-            "This starts checkin from the selected folder. It checks schedules immediately and may catch up on missed runs. The scheduler stays active after you close the launcher."
+        "以上为本地数据目录。启动时会检查已有计划，可能补跑错过的任务。关闭启动器后仍会定时运行。" => {
+            "This is the local automation data folder. It checks schedules immediately and may catch up on missed runs. The scheduler stays active after you close the launcher."
         }
         "将同时关闭实时会话、中断正在执行的任务并暂停定时计划。再次启动后恢复调度。" => {
             "This closes live sessions, interrupts active runs and pauses schedules until the next start."
         }
-        "checkin 用户名" => "checkin username",
-        "checkin 管理员或成员口令" => "checkin password",
-        "选择 checkin 根目录" => "Select the checkin project folder",
-        "请输入 checkin 口令" => "Enter your checkin password",
+        "控制台管理用户名" => "Console administrator username",
+        "控制台管理密码" => "Console administrator password",
+        "正在读取本机自动化服务…" => "Checking the local automation service…",
+        "请输入控制台管理用户名和密码" => "Enter your console administrator username and password",
         "正在登录 checkin…" => "Signing in to checkin…",
         "正在退出 checkin…" => "Signing out of checkin…",
         "正在启动 checkin…" => "Starting checkin…",
@@ -69,11 +69,11 @@ pub(crate) fn tr(zh: &str) -> &str {
         "将真实登录并按账号配置执行所选任务，可能消耗游戏资源或导致账号受限。请确认已获得账号授权。" => {
             "This signs in and performs the selected tasks according to account settings. It may spend resources or result in account restrictions. Confirm you have permission to use these accounts."
         }
-        "支持官服、B 服、国际服、日服、韩服和森空岛。账号、排班、养成目标、任务编排和通知均沿用 checkin 配置。" => {
-            "Use checkin settings for accounts, shifts, progression goals, task sequences and notifications across CN, Bilibili, Global, JP, KR and Skland."
+        "支持官服、B 服和森空岛，国际服、日服及韩服为实验性支持。可按账号配置排班、养成目标和任务顺序。" => {
+            "Supports CN, Bilibili and Skland, with experimental support for Global, JP and KR. Set shifts, progression goals and task order per account."
         }
-        "请选择已安装依赖的 checkin 目录，需 Node.js 22 或更高版本。启动时会检查已有定时计划。" => {
-            "Select a checkin folder with its dependencies installed. Requires Node.js 22 or later. Existing schedules are checked at startup."
+        "启动后可在本机控制台管理外部账号和定时计划。自动化与私服存档相互独立。" => {
+            "Use the local console to manage external accounts and schedules. Automation is separate from local saves."
         }
         "确认演练" => "Confirm dry run",
         "确认正式运行" => "Confirm live run",
@@ -92,8 +92,8 @@ pub(crate) fn tr(zh: &str) -> &str {
         }
         "打开初始化向导" => "Open setup",
         "登录 checkin" => "Sign in to checkin",
-        "使用 checkin 控制台账号。游戏账号和密码只在原版控制台管理。" => {
-            "Use your checkin console credentials here. Manage game credentials in the original console."
+        "使用本机自动化控制台账号登录。请在控制台单独设置游戏账号和密码。" => {
+            "Sign in with your local automation account. Manage game credentials separately in the console."
         }
         "登录" => "Sign in",
         "未启用" => "Disabled",
