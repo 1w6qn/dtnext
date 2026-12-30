@@ -1,8 +1,10 @@
+mod analysis;
 mod atlas;
 mod batch;
 mod commands;
 mod output;
 mod practice;
+mod receipt;
 mod session;
 mod workshop;
 use crate::{
@@ -23,6 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const PLAN_FILE_LIMIT: u64 = 16 * 1024 * 1024;
 const INPUT_LIMIT: u64 = 2 * 1024 * 1024;
 const DEFAULT_STAGE: &str = "H8-4";
 const PROTECTED: &str = "protected_or_unharmful_target";
@@ -41,7 +44,7 @@ fn explain(err: anyhow::Error) -> anyhow::Error {
 #[command(
     name = "dtnext-planner",
     version,
-    about = "DTNext 离线战斗规划。默认运行 solve --stage H8-4；仅在本地模型中复验，不连接客户端或服务器。"
+    about = "离线逐帧战斗分析和战术搜索。默认运行 solve --stage H8-4。复演结果只代表本地模型。"
 )]
 struct Cli {
     /// 资源库（含 releases 目录）
@@ -56,6 +59,15 @@ struct Cli {
     /// 可选：已安装 PC 游戏目录，仅补读与所选发布匹配的资源
     #[arg(long, global = true)]
     game: Option<PathBuf>,
+    /// 使用 motions 生成的同发布动作时标索引。未提供时只分析显式阵容及已核对的专用动作
+    #[arg(long, global = true)]
+    motion_index: Option<PathBuf>,
+    /// 试算用的出场时钟假设，随局面和方案绑定。distill 始终评估全部时钟
+    #[arg(long, global = true, value_enum, default_value_t=crate::SpawnClock::default())]
+    spawn_clock: crate::SpawnClock,
+    /// 试算用的胜利结算时钟。随局面和方案绑定，独立于出场时钟
+    #[arg(long,global=true,value_enum,default_value_t=crate::FinishClock::default())]
+    finish_clock: crate::FinishClock,
     /// 自有干员列表或已脱敏的 troop.chars 快照；不传则使用基础属性满级池
     #[arg(long, global = true)]
     roster: Option<PathBuf>,
@@ -65,6 +77,15 @@ struct Cli {
     /// 额外读取集成战略静态地图，不套用当局藏品、难度或主题加成
     #[arg(long, global = true)]
     rogue: bool,
+    /// 加载集成战略、活动、生息演算等模式的内容索引，额外效果仍需 --context
+    #[arg(long, global = true)]
+    modes: bool,
+    /// 局内随机种子，独立于搜索用的 --seed。不能与 --variant 同用
+    #[arg(long, global = true, allow_negative_numbers = true)]
+    battle_seed: Option<i32>,
+    /// 局内生效条件 JSON
+    #[arg(long,global=true,long_help=crate::context::HELP)]
+    context: Option<PathBuf>,
     #[command(subcommand)]
     action: Option<Action>,
 }
@@ -79,6 +100,11 @@ impl Cli {
             roster: self.roster.as_deref(),
             maxed: self.maxed,
             rogue: self.rogue,
+            modes: self.modes
+                || matches!(
+                    self.action,
+                    Some(Action::Coverage { .. } | Action::Distill { .. })
+                ),
         }
     }
 }
@@ -164,6 +190,111 @@ struct Solve {
 
 #[derive(Subcommand)]
 enum Action {
+    /// 从当前版本本地资源提取原速动作事件与弹速。输出只保存数值和来源，不包含素材
+    Motions {
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// 按录像本体对作战归档去重，核对版本、关卡和可还原的开局输入
+    Archives {
+        #[arg(long)]
+        input: PathBuf,
+        /// 用所选内容包解析养成和操作，保留原始时刻及生效帧假设
+        #[arg(long)]
+        normalize: bool,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// 审阅原始作战归档、演习输入、逐帧记录或 battle-truth 目录，列出证据缺口
+    Audit {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// 离线核对已有原生演习和录像复验结果，按提交时的原始字节检查方案标识
+    Receipt {
+        /// 提交给演习桥的原始方案文件或含 practice 的完整复验报告
+        #[arg(long)]
+        practice: PathBuf,
+        /// client-solver status 保存的原始 JSON
+        #[arg(long)]
+        status: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// 流式核对两条逐帧记录，报告首个不同的逻辑帧、字段及双方值
+    #[command(after_long_help=crate::evidence::FORMAT_HELP)]
+    Compare {
+        #[arg(long)]
+        reference: PathBuf,
+        #[arg(long)]
+        simulation: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// 按完整场次划分实测样本和留出样本，与本地资源核对出怪和伤害
+    Distill {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// 逐项登记内容和机制，关联同局对照证据，可对比上个发布的覆盖清单
+    Coverage {
+        #[arg(long)]
+        previous: Option<PathBuf>,
+        /// 按机制参数边界、同帧交互和独立样本登记适用范围
+        #[arg(long,long_help=crate::coverage::MATRIX_HELP)]
+        matrix: Option<PathBuf>,
+        /// 可重复指定比对报告或本地方案
+        #[arg(long)]
+        evidence: Vec<PathBuf>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// 独立复演一局战斗，可将每一帧的状态、事件和随机结果写入 JSONL
+    #[command(after_long_help=crate::frames::INPUT_HELP)]
+    Simulate(analysis::Run),
+    /// 固定同版同种子的操作，逐项撤去动作或碰撞信息，报告首个变化及其对战果的影响
+    Sensitivity {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// 分别把同一次主动开技提前一帧、保持不变和推迟一帧，核对最早差异
+    Timing {
+        #[arg(long, required_unless_present = "input", conflicts_with = "input")]
+        plan: Option<PathBuf>,
+        /// 使用已有有序操作，无需先经过搜索
+        #[arg(long, required_unless_present = "plan")]
+        input: Option<PathBuf>,
+        /// 从整场第一次开技开始计数，包含锁定开局里的操作
+        #[arg(long, default_value_t = 1)]
+        skill: usize,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// 复演一批独立输入，逐个报告战果与无法执行的原因
+    Batch {
+        /// 每次指定一个与 simulate 相同的输入文件，可以重复
+        #[arg(long, required = true)]
+        input: Vec<PathBuf>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// 同一批方案对照串行、并行、从头复演和复用开局的战果与耗时
+    Bench {
+        #[arg(long, required = true)]
+        plan: Vec<PathBuf>,
+        #[arg(long,default_value_t=2,value_parser=clap::value_parser!(u32).range(1..=64))]
+        jobs: u32,
+        #[arg(long,default_value_t=3,value_parser=clap::value_parser!(u32).range(1..))]
+        repeats: u32,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// 统计实际资源覆盖，按需列出关卡或支持的干员
     Catalog {
         #[arg(long)]
@@ -176,12 +307,14 @@ enum Action {
         #[arg(long, default_value = DEFAULT_STAGE)]
         stage: String,
     },
-    /// 搜索一份固定时序，逐一复验全部假设分支，不能证实就不返回计划
+    /// 用一套固定操作搜索和复验指定战斗种子组，未给种子组时枚举假设分支
     Robust {
         #[arg(long, default_value = DEFAULT_STAGE)]
         stage: String,
         #[arg(long,default_value_t=8,value_parser=clap::value_parser!(u32).range(1..=1024))]
         rounds: u32,
+        #[command(flatten)]
+        seeds: analysis::Seeds,
         /// 所有轮次与所有复验共享一个截止时间
         #[arg(long)]
         budget_ms: Option<u64>,
@@ -200,11 +333,13 @@ enum Action {
     Verify {
         #[command(flatten)]
         plan: PlanSource,
+        #[command(flatten)]
+        seeds: analysis::Seeds,
         /// 不信任原报告，在同一模型下重新枚举并验证每个分支
-        #[arg(long)]
+        #[arg(long, conflicts_with = "battle_seeds")]
         all_variants: bool,
         /// 从已验证的本机存档方案生成普通演习输入，不连接或启动游戏
-        #[arg(long, conflicts_with = "all_variants")]
+        #[arg(long, conflicts_with_all = ["all_variants","battle_seeds"])]
         practice: bool,
     },
     /// 严格复验并在终端显示部署图与按帧操作表
@@ -284,7 +419,6 @@ fn get_obs(path: Option<&Path>) -> Result<Observation> {
     )?)
 }
 fn load_plan(path: &Path) -> Result<Plan> {
-    const PLAN_FILE_LIMIT: u64 = 16 * 1024 * 1024;
     let bytes = read_file(path, PLAN_FILE_LIMIT)?;
     let mut v: Value =
         dtnext_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))?;
@@ -299,6 +433,8 @@ fn load_plan(path: &Path) -> Result<Plan> {
 struct Solved {
     scope: &'static str,
     client_verified: bool,
+    search_seed: Option<u64>,
+    battle_seed: Option<i32>,
     stage: String,
     code: String,
     name: String,
@@ -357,9 +493,14 @@ impl Solved {
         Ok(())
     }
     fn use_plan(&mut self, stage: &Stage, plan: Plan) -> Result<()> {
+        self.battle_seed = stage.identity.battle_seed;
         let tier = plan.outcome.end.quality();
         self.quality = Some(quality(tier));
-        self.model_clear = tier.is_complete();
+        self.model_clear = tier.is_complete() && plan.assessment.gaps.is_empty();
+        if !plan.assessment.gaps.is_empty() {
+            self.quality = Some("incomplete");
+            self.reason = Some(plan.assessment.gaps.join(", "));
+        }
         let mut guide = Vec::with_capacity(plan.actions.len());
         for action in &plan.actions {
             let op = stage.operator(&action.operator)?;
@@ -397,6 +538,8 @@ fn solve(
     let start = Instant::now();
     let b = budget(start, ms)?;
     let mut out = Solved::empty(e);
+    out.battle_seed = c.battle_seed;
+    out.search_seed = Some(limits.seed);
     out.max_base = c.roster().max_base;
     out.maxed = c.roster().maxed;
     let job = match c.prepare(e, variant, &b) {
@@ -417,8 +560,9 @@ fn solve(
                     out.hint = Some(PROTECTED_HINT);
                     // Preview raw terrain only. Never remove the protected units or
                     // treat this board as a playable simulation or a validated plan.
-                    if let Ok((row, _, _)) = c.root(e)
-                        && let Ok(board) = crate::map::Board::load(row, &mut Default::default())
+                    if let Ok((row, bytes, _)) = c.root(e)
+                        && let Ok(board) =
+                            crate::map::Board::load(&c.pkg, row, bytes, &mut Default::default())
                     {
                         out.map = board_map(&board);
                     }
@@ -503,26 +647,69 @@ fn board_map(board: &crate::map::Board) -> Vec<String> {
 }
 
 fn inspect(s: &Stage, obs: &Observation) -> Result<Value> {
-    let world = World::observe(s, obs, &Budget::unlimited())?;
+    let world = World::inspect(s, obs, &Budget::unlimited())?;
+    let devices=s.rules.devices.iter().map(|(&cell,d)|{
+        let mut device=json!({"position":s.board.rc(cell),"id":d.id,"skill":d.skill_id,"ready":d.ready,"cost":d.cost});
+        match &d.effect {
+            crate::rules::DeviceEffect::Emp{attack,stun,mask}=>{
+                device["attack"]=json!(attack);
+                device["stun_frames"]=json!(stun);
+                device["cells"]=json!(mask.cells().map(|p|s.board.rc(p)).collect::<Vec<_>>());
+            }
+            crate::rules::DeviceEffect::Support{formation}=>{
+                device["formation"]=json!(formation.iter().map(|p|json!({"member":s.ops[p.op].member,
+                    "position":s.board.rc(p.cell),"facing":p.dir})).collect::<Vec<_>>());
+            }
+        }
+        device
+    }).collect::<Vec<_>>();
     let map = board_map(&s.board);
+    let areas=s.board.tiles.iter().enumerate().filter(|(_,t)| t.fortification||t.stairs||!t.blowers.is_empty()||t.terrain.reed.is_some())
+        .map(|(index,t)|json!({"position":s.board.rc(index as u16),"fortification":t.fortification,"stairs":t.stairs,
+        "wind_sources":t.blowers.iter().map(|&(i,_)|s.board.rc(i)).collect::<Vec<_>>(),
+        "reed":t.terrain.reed,"initial_camouflage":t.camouflage()})).collect::<Vec<_>>();
     let waves = s
         .waves
         .iter()
         .map(|w| {
             json!({
-                "spawns":w.spawns.len(),"earliest":w.earliest,"post":w.post,"max_wait":w.max_wait,
+                "spawns":w.spawns.len(),"schedule":w.spawns,"actions":w.actions,"cues":w.cues,"earliest":w.earliest,"post":w.post,"max_wait":w.max_wait,
             })
         })
         .collect::<Vec<_>>();
-    Ok(
-        json!({"identity":s.identity,"name":s.name,"code":s.code,"warnings":s.warnings,
+    let mut result = json!({"identity":s.identity,"name":s.name,"code":s.code,"warnings":s.warnings,
         "scope":DISCLAIMER,"client_verified":false,"frames_per_second":FPS,
-        "map":map,"legend":"从上到下显示，坐标原点在左下；R 入口 B 目标 g 近战 h 高台 + 两用 . 路 # 不可通行",
+        "map":map,"legend":"从上到下显示，坐标原点在左下。R 入口 B 目标 g 近战 h 高台 + 两用 . 路 # 不可通行",
+        "devices":devices,"hangars":s.hangars.iter().map(|&p|s.board.rc(p)).collect::<Vec<_>>(),"predefined_devices":s.rules.predefined_devices,"roadblocks":s.rules.roadblocks,
+        "environment":s.rules.environment,
+        "fixed_roster":s.fixed_roster,
+        "timings":s.ops.iter().zip(&s.timings).filter(|(_,a)|a.attack.is_some()||a.doll.is_some())
+            .map(|(op,a)|(&op.member.id,a)).collect::<std::collections::BTreeMap<_,_>>(),
+        "locked_cards":s.locked_cards.iter().map(|&i|&s.ops[i].member.id).collect::<Vec<_>>(),
+        "predeployed":s.predeployed.iter().map(|p|json!({
+            "member":s.ops[p.op].member,"position":s.board.rc(p.cell),"facing":p.dir,
+        })).collect::<Vec<_>>(),
+        "fixed_members":s.fixed_roster.then(||s.ops.iter().map(|op|&op.member).collect::<Vec<_>>()),
+        "draws":s.draws,"assessment":crate::frames::Assessment::new(s,&world),
         "initial_dp":s.rules.dp,"dp_cap":s.rules.cap,"dp_interval":s.rules.interval,"on_kill":s.rules.on_kill,
         "squad":s.rules.squad,"slots":s.rules.limit,"lives":s.rules.hp,"operators":s.ops.len(),
-        "max_base":s.max_base,"expected":s.expected,"tracks":s.tracks.len(),"waves":waves,
-        "enemy_types":s.enemies,"observed":world.view(s)}),
-    )
+        "max_base":s.max_base,"steering":s.rules.steering,"map_seed":s.map_seed,"expected":s.expected,"tracks":s.tracks.len(),"paths":s.tracks,"waves":waves,
+        "enemy_types":s.enemies,"observed":world.view(s)});
+    result["ground_routes_for_crates"] = json!(
+        s.ground_routes
+            .iter()
+            .map(|&(a, b)| [s.board.rc(a), s.board.rc(b)])
+            .collect::<Vec<_>>()
+    );
+    result["dp_cap_ceiling"] = s.rules.cap_ceiling.into();
+    result["obstacles"] = json!(s.rules.obstacles);
+    result["obstacle_presets"] = json!(s.rules.obstacle_presets);
+    result["crate_card"] = json!(s.rules.crate_card);
+    result["sandbox"] = json!(s.sandbox);
+    result["area_effects"] = Value::Array(areas);
+    result["opening_summons"] = json!(s.trees);
+    result["no_manual_withdraw"] = json!(s.rules.no_manual_withdraw);
+    Ok(result)
 }
 
 #[derive(Deserialize)]
@@ -598,7 +785,8 @@ fn stream(prep: Arc<Prepared>, limits: Options) -> Result<()> {
                 Event::Snapshot(v) => json!({"event":"result","revision":v.revision,
                     "improvements":v.improvements,"stop":v.stop.map(stop),"elapsed_us":micros(v.elapsed),
                     "quality":v.best.as_ref().map(|p|quality(p.quality)),
-                    "model_clear":v.best.as_ref().is_some_and(|p|p.quality.is_complete()),
+                    "model_clear":v.best.as_ref().is_some_and(|p|p.quality.is_complete() && p.plan.assessment.gaps.is_empty()),
+                    "search_seed":limits.seed,
                     "verified_us":v.best.as_ref().map(|p|micros(p.elapsed)),
                     "client_verified":false,"plan":v.best.as_ref().map(|p|&p.plan)}),
             };
@@ -610,8 +798,32 @@ fn stream(prep: Arc<Prepared>, limits: Options) -> Result<()> {
 
 pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()> {
     let cli = Cli::parse_from(args);
+    if let Some(action) = &cli.action
+        && let Some(result) = action.without_catalog()
+    {
+        return result;
+    }
     let started = Instant::now();
-    let catalog = Catalog::open(cli.settings())?;
+    let source = match (&cli.action, cli.motion_index.as_deref()) {
+        (Some(Action::Motions { .. }), Some(_)) => {
+            anyhow::bail!("提取时不能读取已有的 --motion-index")
+        }
+        (Some(Action::Motions { .. }), None) => crate::MotionSource::All,
+        (_, Some(path)) => crate::MotionSource::Index(path),
+        _ => crate::MotionSource::Selected,
+    };
+    let mut catalog = Catalog::open_with_motions(cli.settings(), source)?;
+    catalog.battle_seed = cli.battle_seed;
+    catalog.spawn_clock = if matches!(cli.action, Some(Action::Distill { .. })) {
+        crate::SpawnClock::Nominal
+    } else {
+        cli.spawn_clock
+    };
+    catalog.finish_clock = cli.finish_clock;
+    if let Some(path) = cli.context.as_deref() {
+        let context: crate::context::BattleContext = analysis::read_json(path)?;
+        catalog.context = context.resolved(&catalog.pkg)?;
+    }
     let catalog_us = micros(started.elapsed());
     let action = cli
         .action

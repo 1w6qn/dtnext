@@ -12,8 +12,13 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
         !s.max_base
             && !c.roster().maxed
             && !stage.predefined
+            && !s.fixed_roster
+            && s.predeployed.is_empty()
             && stage.topic.is_none()
+            && stage.mode.is_none()
             && matches!(stage.difficulty, 1 | 2)
+            && plan.identity.context.is_empty()
+            && plan.assessment.gaps.is_empty()
             && plan.identity.variant.is_none(),
         "演习仅接受自有阵容的普通或突袭单人方案"
     );
@@ -61,11 +66,19 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
         let (percent, phase) = crate::roster::favor(&c.pkg, points)?;
         let (slot, skill, rank) = if let Some(slot) = m.skill {
             let index = usize::from(slot.checked_sub(1).context("技能索引无效")?);
-            let row = owned.profile.skills().and_then(|rows| rows.get(index))
+            let row = owned
+                .profile
+                .skills()
+                .and_then(|rows| rows.get(index))
                 .with_context(|| format!("干员 {id} 缺少技能槽"))?;
             ensure!(
                 (row["unlock"] == 1 || row["unlock"] == true)
-                    && owned.profile.data.get("defaultSkillIndex").and_then(Value::as_u64) == Some(index as u64),
+                    && owned
+                        .profile
+                        .data
+                        .get("defaultSkillIndex")
+                        .and_then(Value::as_u64)
+                        == Some(index as u64),
                 "干员 {id} 未携带计划中选用的技能"
             );
             let skill = row["skillId"]

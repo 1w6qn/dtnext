@@ -6,12 +6,14 @@ mod repair;
 
 use draft::Focus;
 pub use jobs::{Job, Options, RollingInput};
-use pressure::{Lane, LANES, Pressure};
+use pressure::{LANES, Lane, Pressure};
 
 use crate::{
-    map::{Facing, HIDDEN, MAX_CELLS, Mask},
+    map::{Facing, HIDDEN, Mask},
     roster::{Effect, FPS, Operator},
-    sim::{ACTION_CAP, End, Observation, Outcome, Pick, Plan, World, committed_counts, damage},
+    sim::{
+        ACTION_CAP, End, Observation, Outcome, Pick, Plan, Tactics, World, committed_counts, damage,
+    },
     stage::{Spawn, Stage},
 };
 use anyhow::{Result, bail, ensure};
@@ -39,6 +41,7 @@ struct OptionRow {
 pub struct Prepared {
     pub stage: Stage,
     rows: Vec<OptionRow>,
+    escort: Mask,
     air: f32,
     threat: f32,
     lanes: Vec<Lane>,
@@ -57,7 +60,15 @@ impl Prepared {
                 op.tile,
                 op.air,
                 op.block,
-                op.effect == Effect::Heal,
+                op.effect.support(),
+                op.traits.near_damage.is_some()
+                    || matches!(
+                        op.skill,
+                        Some(
+                            crate::roster::Skill::Toggle { .. }
+                                | crate::roster::Skill::Window { range: Some(_), .. }
+                        )
+                    ),
             );
             if let std::collections::btree_map::Entry::Vacant(slot) = cached.entry(key) {
                 let poses = p.poses(&s, op, b)?;
@@ -73,7 +84,7 @@ impl Prepared {
                 let power = dps + tank;
                 let geo = w.sqrt() * power;
                 let opening = first.sqrt() * power;
-                if op.effect != Effect::Heal {
+                if !op.effect.support() {
                     max = max.max(geo);
                     early = early.max(opening)
                 }
@@ -102,6 +113,7 @@ impl Prepared {
         Ok(Self {
             stage: s,
             rows,
+            escort: p.escort,
             air: p.air_ratio,
             threat: p.damage,
             lanes: p.lanes,
@@ -112,19 +124,7 @@ impl Prepared {
     }
 }
 
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-    fn fraction(&mut self) -> f32 {
-        (self.next() >> 40) as f32 / 16_777_216.
-    }
-}
+use crate::rng::Rng;
 
 const ATTEMPTS_PER_EPOCH: u32 = 512;
 const SEEN_ORDER_LIMIT: usize = 8192;
@@ -136,7 +136,7 @@ fn local_objective(
     (quality, score): (Quality, i64),
 ) -> (Quality, i64, i64, i64) {
     let first = out.first_leak.map_or(out.tick, |hit| hit.tick);
-    let spare = out.first_leak.map_or(0, |hit| i64::from(hit.hp));
+    let spare = out.first_leak.map_or(0, |hit| hit.hp.raw());
     match epoch % 4 {
         0 => (quality, score, 0, 0),
         1 => (quality, i64::from(first / FPS), -spare, score),
@@ -149,7 +149,7 @@ pub struct Engine {
     rng: Rng,
     root_seed: u64,
     attempt: u32,
-    seen: HashSet<Vec<Pick>>,
+    seen: HashSet<(Vec<Pick>, Tactics)>,
     advice: repair::Advice,
     epoch_best: Option<(Quality, i64, i64, i64)>,
     hint: Vec<Pick>,

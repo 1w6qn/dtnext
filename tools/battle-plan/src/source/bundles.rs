@@ -1,6 +1,7 @@
 use super::{Inventory, Settings, read_file};
 use anyhow::{Context, Result, ensure};
 use dtnext_data::resources::{self, sha256};
+use md5::{Digest, Md5};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,8 +15,9 @@ const BUNDLE_LIMIT: u64 = 64 * 1024 * 1024;
 const LIST_LIMIT: u64 = 32 * 1024 * 1024;
 const MAX_BUNDLES: usize = 4096;
 
-pub(super) struct Bundles<'a> {
+pub(crate) struct Bundles<'a> {
     pub(super) entries: BTreeMap<String, Value>,
+    pub(crate) named: BTreeMap<String, Value>,
     install: Option<Installed>,
     cache: Option<PathBuf>,
     resources: &'a Path,
@@ -33,7 +35,8 @@ impl<'a> Bundles<'a> {
             .context("资源清单未绑定发布")?;
         let manifest = read_file(&release.root.join("hot_update_list.json"), LIST_LIMIT)?;
         ensure!(sha256(&manifest) == *active_hash, "资源清单未绑定发布");
-        let active = entries(&manifest)?;
+        let mut named = BTreeMap::new();
+        let active = entries(&manifest, Some(&mut named))?;
         drop(manifest);
         let install = settings.game.map(Installed::open).transpose()?;
         let cache = settings.cache.canonicalize().ok();
@@ -43,6 +46,7 @@ impl<'a> Bundles<'a> {
         );
         Ok(Self {
             entries: active,
+            named,
             install,
             cache,
             resources: settings.resources,
@@ -50,6 +54,39 @@ impl<'a> Bundles<'a> {
             active_hash,
             history: OnceLock::new(),
         })
+    }
+
+    pub(crate) fn motion(&self, name: &str, expected: Option<&str>) -> Result<Option<Vec<u8>>> {
+        let (Some(meta), Some(install)) = (self.named.get(name), &self.install) else {
+            return Ok(None);
+        };
+        for source in &install.sources {
+            let Some(installed) = source.named.get(name) else {
+                continue;
+            };
+            if !["hash", "md5", "abSize"]
+                .iter()
+                .all(|&k| !meta[k].is_null() && installed[k] == meta[k])
+            {
+                continue;
+            }
+            let path = source.dir.join(name);
+            if !path.try_exists()? {
+                continue;
+            }
+            let bytes = local(&install.root, &path, BUNDLE_LIMIT)?;
+            if Some(bytes.len() as u64) == meta["abSize"].as_u64()
+                && match expected {
+                    Some(digest) => sha256(&bytes) == digest,
+                    None => meta["md5"].as_str().is_some_and(|hash| {
+                        format!("{:x}", Md5::digest(&bytes)).eq_ignore_ascii_case(hash)
+                    }),
+                }
+            {
+                return Ok(Some(bytes));
+            }
+        }
+        Ok(None)
     }
 
     fn matches_history(&self, stem: &str, stamp: &str) -> bool {
@@ -100,7 +137,10 @@ fn local(root: &Path, path: &Path, limit: u64) -> Result<Vec<u8>> {
     read_file(&file, limit)
 }
 
-fn entries(bytes: &[u8]) -> Result<BTreeMap<String, Value>> {
+fn entries(
+    bytes: &[u8],
+    mut named: Option<&mut BTreeMap<String, Value>>,
+) -> Result<BTreeMap<String, Value>> {
     let mut value: Value = dtnext_json::from_slice(bytes)?;
     let mut entries = BTreeMap::new();
     let rows = value
@@ -108,6 +148,16 @@ fn entries(bytes: &[u8]) -> Result<BTreeMap<String, Value>> {
         .and_then(Value::as_array_mut)
         .context("热更新清单缺少 abInfos")?;
     for meta in std::mem::take(rows) {
+        if let Some(named) = named.as_mut()
+            && let Some(name) = meta["name"].as_str()
+            && crate::roster::timing::uses(name)
+        {
+            ensure!(
+                named.insert(name.to_owned(), meta).is_none(),
+                "动作资源清单重复"
+            );
+            continue;
+        }
         let Some(stem) = meta["name"].as_str().and_then(|s| s.strip_prefix("anon/")) else {
             continue;
         };
@@ -181,7 +231,9 @@ fn verified_history(
             continue;
         }
         seen.insert(hash.clone());
-        let Ok(old) = entries(&bytes) else { continue };
+        let Ok(old) = entries(&bytes, None) else {
+            continue;
+        };
         for (stem, meta) in old {
             if active.get(&stem).is_some_and(|now| same_bundle(&meta, now)) {
                 stamps
@@ -194,10 +246,16 @@ fn verified_history(
     stamps
 }
 
+struct Directory {
+    dir: PathBuf,
+    anonymous: BTreeMap<String, Value>,
+    named: BTreeMap<String, Value>,
+}
+
 struct Installed {
     root: PathBuf,
     // 安装目录下的基础包和热更包必须分别用各自的清单核对。
-    sources: Vec<(PathBuf, BTreeMap<String, Value>)>,
+    sources: Vec<Directory>,
 }
 
 impl Installed {
@@ -214,17 +272,27 @@ impl Installed {
                 continue;
             }
             let manifest = local(&root, &path, LIST_LIMIT)?;
-            sources.push((dir, entries(&manifest)?));
+            let mut named = BTreeMap::new();
+            let anonymous = entries(&manifest, Some(&mut named))?;
+            sources.push(Directory {
+                dir,
+                named,
+                anonymous,
+            });
         }
         ensure!(!sources.is_empty(), "游戏目录内缺少资源清单");
         Ok(Self { root, sources })
     }
     fn get(&self, stem: &str, meta: &Value) -> Result<Option<Vec<u8>>> {
-        for (dir, items) in &self.sources {
-            if !items.get(stem).is_some_and(|old| same_bundle(old, meta)) {
+        for source in &self.sources {
+            if !source
+                .anonymous
+                .get(stem)
+                .is_some_and(|old| installed_bundle(old, meta))
+            {
                 continue;
             }
-            let path = dir.join("anon").join(format!("{stem}.bin"));
+            let path = source.dir.join("anon").join(format!("{stem}.bin"));
             if !path.try_exists()? {
                 continue;
             }
@@ -237,6 +305,24 @@ impl Installed {
         }
         Ok(None)
     }
+}
+
+// 基础安装清单的 totalSize 是已展开的 bin 大小，热更清单为下载包大小。
+// 仅比较安装态文件时允许这一差异，内容标识、abSize 和其他属性仍须相同。
+fn installed_bundle(installed: &Value, released: &Value) -> bool {
+    if same_bundle(installed, released) {
+        return true;
+    }
+    if installed["abSize"].as_u64().is_none()
+        || installed["totalSize"] != installed["abSize"]
+        || !released["totalSize"].is_u64()
+        || !released["hash"].as_str().is_some_and(|s| !s.is_empty())
+    {
+        return false;
+    }
+    let mut unpacked = released.clone();
+    unpacked["totalSize"] = installed["abSize"].clone();
+    same_bundle(installed, &unpacked)
 }
 
 fn cached(

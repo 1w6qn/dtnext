@@ -1,6 +1,10 @@
 use super::*;
 
-pub(crate) fn committed_counts(actions: &[Deploy], skills: &[Activation], tick: u32) -> (usize, usize) {
+pub(crate) fn committed_counts(
+    actions: &[Deploy],
+    skills: &[Activation],
+    tick: u32,
+) -> (usize, usize) {
     (
         actions.partition_point(|action| action.tick <= tick),
         skills.partition_point(|skill| skill.tick <= tick),
@@ -23,12 +27,14 @@ impl Plan {
         skills: Vec<Activation>,
         outcome: Outcome,
     ) -> Result<Self> {
+        let assessment = frames::Assessment::for_plan(s, obs, &actions, &outcome);
         let mut p = Self {
             identity: s.identity.clone(),
             observation: obs.clone(),
             actions,
             skills,
             outcome,
+            assessment,
             fingerprint: String::new(),
         };
         p.fingerprint = p.digest()?;
@@ -41,6 +47,7 @@ impl Plan {
             &self.actions,
             &self.skills,
             &self.outcome,
+            &self.assessment,
         ))?))
     }
     /// Turn a verified suffix into a new prefix. Prior state corrections stay
@@ -99,13 +106,21 @@ impl Plan {
             prefix.is_none_or(|(obs, _)| &self.observation == obs) && self.identity == s.identity,
             "plan_identity_mismatch"
         );
-        ensure!(self.fingerprint == self.digest()?, "plan_fingerprint_mismatch");
+        ensure!(
+            self.fingerprint == self.digest()?,
+            "plan_fingerprint_mismatch"
+        );
         let mut w = match prefix {
             Some((_, world)) => world.clone(),
             None => World::observe(s, &self.observation, b)?,
         };
         let outcome = w.replay(s, &self.actions, &self.skills, b)?;
         ensure!(self.outcome == outcome, "replay_outcome_mismatch");
+        ensure!(
+            self.assessment
+                == frames::Assessment::for_plan(s, &self.observation, &self.actions, &outcome),
+            "replay_assessment_mismatch"
+        );
         Ok(())
     }
 }

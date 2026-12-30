@@ -1,5 +1,3 @@
-//! Model documented, unconditional flat attributes only. Complex parts,
-//! summons and modified talents require native validation.
 use super::{Member, Module};
 use anyhow::{Context, Result, ensure};
 use dtnext_data::{Package, Record};
@@ -11,6 +9,7 @@ pub(super) struct Bonus {
     pub defense: i32,
     pub res: i32,
     pub cost: i32,
+    pub respawn: i32,
     pub speed: i32,
     pub block: i32,
 }
@@ -26,23 +25,31 @@ impl Bonus {
             "DEF" | "def" => &mut self.defense,
             "MAGIC_RESISTANCE" | "magic_resistance" => &mut self.res,
             "COST" | "cost" => &mut self.cost,
+            "RESPAWN_TIME" | "respawn_time" => &mut self.respawn,
             "ATTACK_SPEED" | "attack_speed" => &mut self.speed,
             "BLOCK_CNT" | "block_cnt" => &mut self.block,
-            _ => return Ok(()),
+            _ => anyhow::bail!("unsupported_flat_attribute:{key}"),
         };
         *field = (*field).checked_add(value as i32).context("干员加成超限")?;
         Ok(())
     }
 
-    pub fn read(pkg: &Package, row: Record<'_>, m: &Member) -> Result<Self> {
+    pub fn read(
+        pkg: &Package,
+        row: Record<'_>,
+        m: &Member,
+        module: Option<Record<'_>>,
+        favor_phase: Option<i64>,
+        gaps: &mut Vec<String>,
+    ) -> Result<Self> {
         let mut bonus = Self::default();
-        if let Some(points) = m.favor_points {
-            let (_, phase) = favor(pkg, points)?;
+        if let Some(phase) = favor_phase {
             favor_bonus(row, phase, &mut bonus)?;
         }
-        for rank in row
+        for (index, rank) in row
             .records("PotentialRanks")
             .take(usize::from(m.potential_rank.unwrap_or(0)))
+            .enumerate()
         {
             let Some(attrs) = rank.table("Buff").and_then(|b| b.table("Attributes")) else {
                 continue;
@@ -57,6 +64,7 @@ impl Bonus {
                     || modifier.bool("LoadFromBlackboard") == Some(true)
                     || modifier.bool("FetchBaseValueFromSourceEntity") == Some(true)
                 {
+                    gaps.push(format!("potential:{}:formula", index + 1));
                     continue;
                 }
                 let key = pkg
@@ -68,17 +76,7 @@ impl Bonus {
                 bonus.record(key, modifier.f32("Value").unwrap_or_default())?;
             }
         }
-        if let Some(module) = &m.module
-            && module.advanced(pkg)?
-        {
-            let data = pkg
-                .record("battle_equip_table", "Equips", &module.id)
-                .and_then(|record| {
-                    record
-                        .records("Phases")
-                        .find(|phase| phase.i64("EquipLevel") == Some(module.level.into()))
-                })
-                .context("已选模组在当前发布中没有对应等级数据")?;
+        if let Some(data) = module {
             for pair in data.records("AttributeBlackboard") {
                 bonus.record(
                     pair.str("Key").context("缺少模组属性名")?,
@@ -91,10 +89,26 @@ impl Bonus {
 }
 /// FavorFrames map actual points to display percent and battle rank.
 /// Per-character FavorKeyFrames clamp by their own last level (not 200%).
+pub(crate) fn equivalent_points(pkg: &Package, phase: i64, required: Option<u32>) -> Result<u32> {
+    let root = pkg.root("favor_table").context("无法读取信赖表")?;
+    let max = root.i64("MaxFavor").context("缺少信赖上限")?;
+    let points = root
+        .records("FavorFrames")
+        .filter_map(|r| r.table("Data"))
+        .filter(|r| r.i64("BattlePhase").unwrap_or_default() == phase)
+        .filter_map(|r| u32::try_from(r.i64("FavorPoint").unwrap_or_default()).ok())
+        .min()
+        .context("信赖战斗档位不存在")?
+        .max(required.unwrap_or_default());
+    ensure!(
+        i64::from(points) <= max && favor(pkg, points)?.1 == phase,
+        "信赖战斗档位无法满足模组解锁条件"
+    );
+    Ok(points)
+}
+
 pub(crate) fn favor(pkg: &Package, points: u32) -> Result<(i64, i64)> {
-    let root = pkg
-        .root("favor_table")
-        .context("缺少信赖表")?;
+    let root = pkg.root("favor_table").context("缺少信赖表")?;
     let selected = root
         .records("FavorFrames")
         .filter_map(|frame| frame.table("Data"))
@@ -108,40 +122,30 @@ pub(crate) fn favor(pkg: &Package, points: u32) -> Result<(i64, i64)> {
 }
 
 fn favor_bonus(row: Record<'_>, phase: i64, bonus: &mut Bonus) -> Result<()> {
-    let frames = row.records("FavorKeyFrames");
-    let level = |r: &Record<'_>| r.i64("Level").unwrap_or_default();
-    let before = frames
-        .clone()
-        .filter(|f| level(f) <= phase)
-        .max_by_key(level)
-        .context("缺少信赖属性起点")?;
-    let after = frames
-        .filter(|f| level(f) >= phase)
-        .min_by_key(level)
-        .unwrap_or(before);
-    let (lo, hi) = (level(&before), level(&after));
-    let a = before.table("Data").context("缺少起始信赖属性")?;
-    let b = after.table("Data").context("缺少终止信赖属性")?;
-    let ratio = if hi == lo {
-        0.0
-    } else {
-        (phase - lo) as f64 / (hi - lo) as f64
-    };
+    let attrs = super::operators::Attributes::keyframes(row, "FavorKeyFrames", phase)?;
     for (key, attr) in [("MaxHp", "MAX_HP"), ("Atk", "ATK"), ("Def_", "DEF")] {
-        let (x, y) = (
-            a.i64(key).unwrap_or_default() as f64,
-            b.i64(key).unwrap_or_default() as f64,
-        );
-        bonus.record(attr, (x + (y - x) * ratio).round() as f32)?;
+        bonus.record(attr, attrs.integer(key).context("缺少信赖属性")? as f32)?;
     }
     Ok(())
 }
 
 impl Module {
+    pub(super) fn phase<'a>(&self, pkg: &'a Package) -> Result<Option<Record<'a>>> {
+        if !self.advanced(pkg)? {
+            return Ok(None);
+        }
+        pkg.record("battle_equip_table", "Equips", &self.id)
+            .and_then(|record| {
+                record
+                    .records("Phases")
+                    .find(|phase| phase.i64("EquipLevel") == Some(self.level.into()))
+            })
+            .map(Some)
+            .context("已选模组在当前发布中没有对应等级数据")
+    }
+
     pub(crate) fn advanced(&self, pkg: &Package) -> Result<bool> {
-        let data = pkg
-            .equipment(&self.id)
-            .context("所选模组不在当前发布中")?;
+        let data = pkg.equipment(&self.id).context("所选模组不在当前发布中")?;
         match pkg.enum_name(
             "enum__Torappu_UniEquipType",
             data.i64("Type").unwrap_or_default(),

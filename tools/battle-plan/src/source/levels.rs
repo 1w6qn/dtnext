@@ -1,6 +1,6 @@
-use super::{Entry, Inventory, LEVEL_HEADER_SIZE, LevelBlob, Settings, bundles::Bundles, record};
+use super::{Entry, Inventory, LEVEL_HEADER_SIZE, LevelBlob, bundles::Bundles, modes, record};
 use anyhow::{Context, Result, ensure};
-use dtnext_data::{Package, Record, resources};
+use dtnext_data::{Package, Record};
 use dtnext_unityfs::TextAsset;
 use std::{collections::BTreeMap, sync::OnceLock};
 
@@ -55,12 +55,10 @@ impl LevelIndex {
 }
 
 pub(super) fn load(
-    settings: &Settings<'_>,
-    release: &resources::Release,
+    bundles: &Bundles<'_>,
     pkg: &Package,
     inventory: &mut Inventory,
 ) -> Result<BTreeMap<String, LevelBlob>> {
-    let bundles = Bundles::open(settings, release)?;
     inventory.anonymous = bundles.entries.len();
     let mut index = LevelIndex::default();
     for (stem, meta) in &bundles.entries {
@@ -91,55 +89,73 @@ impl Inventory {
         self.playable_records += usize::from(!entry.script_only);
         self.indexed_records += usize::from(entry.available && !entry.script_only);
         self.rogue_records += usize::from(entry.topic.is_some() && !entry.script_only);
+        self.mode_records += usize::from(entry.mode.is_some() && !entry.script_only);
         self.challenges += usize::from(entry.difficulty > 1);
     }
 }
 
 impl Entry {
-    fn from_record(
-        id: &str,
-        row: Record<'_>,
-        topic: Option<&str>,
-        levels: &BTreeMap<String, LevelBlob>,
-    ) -> Self {
+    pub(crate) fn rogue_topic(&self) -> Option<&str> {
+        self.topic.as_deref().or_else(|| {
+            self.mode
+                .as_ref()?
+                .path
+                .strip_prefix("roguelike_topic_table/Details/")?
+                .split('/')
+                .next()
+        })
+    }
+
+    pub(super) fn from_record(id: &str, row: Record<'_>, topic: Option<&str>) -> Self {
         let level = row.str("LevelId").unwrap_or_default();
-        let script_only = row.bool("IsStoryOnly").unwrap_or_default() || level.is_empty();
-        let asset = level
-            .rsplit_once('/')
-            .map_or(level, |(_, file)| file)
-            .to_ascii_lowercase();
-        let available = levels.contains_key(&asset);
+        let script_only = row.bool("IsStoryOnly").unwrap_or_default();
         let difficulty = row.i64("Difficulty").unwrap_or(0);
         Self {
             id: id.to_owned(),
             code: row.str("Code").unwrap_or_default().to_string(),
             name: row.str("Name").unwrap_or_default().to_string(),
-            asset,
+            asset: asset_name(level),
             difficulty,
             slots: row.i64("MaxSlot").filter(|v| *v > 0).unwrap_or(12).min(12) as usize,
             predefined: row.bool("IsPredefined").unwrap_or_default()
                 || difficulty > 1 && row.bool("IsHardPredefined").unwrap_or_default(),
-            available,
+            available: false,
             script_only,
             topic: topic.map(str::to_owned),
+            mode: None,
         }
     }
+}
+
+pub(super) fn asset_name(level: &str) -> String {
+    level
+        .rsplit('/')
+        .next()
+        .unwrap_or(level)
+        .to_ascii_lowercase()
 }
 
 pub(super) fn index_stages(
     pkg: &Package,
     levels: &BTreeMap<String, LevelBlob>,
     rogue: bool,
+    include_modes: bool,
     inventory: &mut Inventory,
 ) -> Result<BTreeMap<String, Entry>> {
     let mut entries = BTreeMap::new();
-    for id in pkg.keys("stage_table", "Stages").context("缺少关卡表")? {
-        let row = pkg
-            .stage(&id)
-            .context("关卡记录无效")?;
-        let entry = Entry::from_record(&id, row, None, levels);
+    let mut insert = |mut entry: Entry| -> Result<()> {
+        entry.available = levels.contains_key(&entry.asset);
         inventory.count_stage(&entry);
-        entries.insert(id, entry);
+        let id = entry.id.clone();
+        ensure!(
+            entries.insert(id.clone(), entry).is_none(),
+            "关卡键冲突: {id}"
+        );
+        Ok(())
+    };
+    for id in pkg.keys("stage_table", "Stages").context("缺少关卡表")? {
+        let row = pkg.stage(&id).context("关卡记录无效")?;
+        insert(Entry::from_record(&id, row, None))?;
     }
     // 集成战略关卡独立于 stage_table，不能从显示编号推断资源。
     if rogue {
@@ -151,12 +167,25 @@ pub(super) fn index_stages(
             for rec in cfg.records("Stages") {
                 let id = rec.str("Key").context("缺少主题关卡 ID")?;
                 let row = rec.table("Value").context("主题关卡记录缺失")?;
-                let entry = Entry::from_record(id, row, Some(&theme), levels);
-                inventory.count_stage(&entry);
-                ensure!(
-                    entries.insert(id.to_owned(), entry).is_none(),
-                    "主题关卡键冲突: {id}"
-                );
+                let mut entry = Entry::from_record(id, row, Some(&theme));
+                // RoguelikeDataUtil.GetStageFinalLevelId 取替换列表末项，只有空表才用原图。
+                if let Some(alternatives) = row.list("LevelReplaceIds").filter(|v| !v.is_empty()) {
+                    let level = alternatives
+                        .str(alternatives.len() - 1)
+                        .filter(|s| !s.is_empty())
+                        .with_context(|| format!("无法读取主题关卡 {id} 的最终替换项"))?;
+                    entry.asset = asset_name(level);
+                }
+                insert(entry)?;
+            }
+        }
+    }
+    if include_modes {
+        for table in modes::tables() {
+            if let Some(records) = modes::read(pkg, pkg, table)? {
+                for entry in records {
+                    insert(entry)?;
+                }
             }
         }
     }

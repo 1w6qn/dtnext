@@ -13,13 +13,32 @@ impl Focus {
             .iter()
             .flat_map(|w| w.spawns.iter())
             .find(|a| a.ordinal == leak.index)?;
+        if s.enemies[spawn.enemy].civilian() {
+            return None;
+        }
         let mut mask = Mask::default();
-        for n in s.tracks[spawn.track].nodes.iter().rev().skip(1) {
+        for n in s.tracks[spawn.track].approach() {
             if n.cell != HIDDEN {
                 mask.add(n.cell)
             }
         }
         Some(Self { mask, spawn })
+    }
+}
+
+struct Obstacle {
+    cell: u16,
+    hp: f32,
+    assigned: f32,
+}
+
+impl Obstacle {
+    // 用常态攻击估计拆障速度，目标竞争、触发技能和实际拆除交给逐帧模拟。
+    fn rate(&self, s: &Stage, op: &Operator) -> f32 {
+        let wall = &s.rules.roadblocks[&self.cell];
+        let defense = wall.defense.saturating_sub(op.traits.defense_penetration);
+        let hit = damage(op.attack, defense, wall.res, op.effect).as_f32();
+        hit * f32::from(op.traits.hits) * FPS as f32 / op.interval as f32
     }
 }
 
@@ -40,6 +59,7 @@ pub(super) struct Draft<'a> {
     pub(super) target: usize,
     initial_dp: i32,
     cover: [f32; LANES],
+    obstacles: Vec<Obstacle>,
     projected: u32,
 }
 
@@ -64,9 +84,20 @@ impl<'a> Draft<'a> {
                 .rules
                 .squad
                 .min(ACTION_CAP)
-                .saturating_sub(world.units.len()),
+                .saturating_sub(world.units.iter().filter(|u| !u.preplaced).count()),
             initial_dp: world.dp,
             cover: [0.; LANES],
+            obstacles: world
+                .barriers
+                .iter()
+                .filter_map(|(&cell, &hp)| {
+                    (hp > 0 && prep.escort != Mask::default()).then_some(Obstacle {
+                        cell,
+                        hp: hp.as_f32(),
+                        assigned: 0.,
+                    })
+                })
+                .collect(),
             projected: world.tick,
         };
         for u in world.units.iter().filter(|u| u.hp > 0) {
@@ -79,7 +110,7 @@ impl<'a> Draft<'a> {
         self.blocked.add(p.cell);
         self.occupied.add(p.cell);
         let op = &self.prep.stage.ops[p.op];
-        if op.effect == Effect::Heal {
+        if op.effect.support() {
             self.heals += 1;
             for cell in mask.cells() {
                 self.medics.add(cell)
@@ -105,6 +136,11 @@ impl<'a> Draft<'a> {
             };
             for (i, l) in self.prep.lanes.iter().enumerate() {
                 self.cover[i] += l.strength(op, &pose)
+            }
+            for wall in &mut self.obstacles {
+                if mask.has(wall.cell) {
+                    wall.assigned += wall.rate(&self.prep.stage, op);
+                }
             }
             for cell in mask.cells() {
                 self.lanes.add(cell)
@@ -132,7 +168,13 @@ impl<'a> Draft<'a> {
             self.add(p, mask, true)
         }
     }
-    pub(super) fn choose(&mut self, attempt: u32, focus: Option<&Focus>, rng: &mut Rng, b: &Budget) -> bool {
+    pub(super) fn choose(
+        &mut self,
+        attempt: u32,
+        focus: Option<&Focus>,
+        rng: &mut Rng,
+        b: &Budget,
+    ) -> bool {
         let s = &self.prep.stage;
         let count = self.occupied.cells().count();
         let opener = count == 0;
@@ -184,7 +226,7 @@ impl<'a> Draft<'a> {
             if opener && op.cost > self.initial_dp && s.rules.interval >= crate::stage::MAX_TIME {
                 continue;
             }
-            let mut score = if op.effect == Effect::Heal {
+            let mut score = if op.effect.support() {
                 if count < 2 || self.heals >= 2 || (!need_medic && count < 5) {
                     continue;
                 }
@@ -280,13 +322,34 @@ impl<'a> Draft<'a> {
                     if !air || op.air {
                         let n = r.mask.overlap(f.mask) as f32;
                         let effective = damage(op.attack, enemy.defense, enemy.res, op.effect)
-                            as f32
+                            .as_f32()
                             / op.attack as f32;
                         v *= 1. + n.min(5.) * effective * 0.48;
                         if melee && !air && op.block >= enemy.block && f.mask.has(r.pick.cell) {
                             v *= 2.2
                         }
                     }
+                }
+                for wall in &self.obstacles {
+                    if !r.mask.has(wall.cell) {
+                        continue;
+                    }
+                    let rate = wall.rate(s, op);
+                    let demand = wall.hp / 10.;
+                    let gain = rate / (rate + demand) * demand / (demand + wall.assigned);
+                    let route = if self.prep.escort.has(wall.cell) {
+                        1.
+                    } else {
+                        0.35
+                    };
+                    let urgency = if matches!(mode, 1 | 5 | 9) && count < 2 {
+                        0.45
+                    } else if wall.assigned == 0. {
+                        2.5
+                    } else {
+                        0.75
+                    };
+                    v += route * urgency * gain;
                 }
                 v
             };

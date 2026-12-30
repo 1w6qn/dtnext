@@ -1,8 +1,8 @@
 //! Per-stage fairness: parallelism across stages, never across competing
 //! mutations of a single best solution. Output order follows stage IDs.
 use super::*;
-use dtnext_data::resources::sha256;
 use crate::{End, Outcome};
+use dtnext_data::resources::sha256;
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicUsize, Ordering},
@@ -50,17 +50,21 @@ struct Row {
     checkpoint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     outcome: Option<Outcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assessment: Option<crate::frames::Assessment>,
     warnings: Vec<String>,
 }
 fn checkpoint(c: &Catalog, e: &Entry) -> String {
     let key = sha256(
         format!(
-            "{}\0{}\0{}\0{}\0{}",
+            "{}\0{}\0{}\0{}\0{}\0{:?}\0{}",
             MODEL,
             c.release,
             c.package_hash(),
             c.roster().hash,
-            e.id
+            e.id,
+            c.battle_seed,
+            serde_json::to_string(&c.context).expect("serializable context")
         )
         .as_bytes(),
     );
@@ -90,7 +94,9 @@ fn load_checkpoint(path: &Path, e: &Entry) -> Result<Plan> {
     let p = load_plan(path)?;
     ensure!(p.identity.stage == e.id, "wrong_checkpoint_stage");
     ensure!(
-        p.outcome.end == End::Perfect && p.observation == Observation::default(),
+        p.outcome.end == End::Perfect
+            && p.observation == Observation::default()
+            && p.assessment.gaps.is_empty(),
         "invalid_checkpoint"
     );
     Ok(p)
@@ -137,6 +143,7 @@ fn one(c: &Catalog, e: &Entry, config: &Sweep) -> Result<Row> {
             return Ok(r);
         }
         r.warnings = checked?.into_iter().collect();
+        r.assessment = Some(p.assessment.clone());
         r.status = "resumed";
         r.checkpoint = Some(name.clone());
         r.outcome = Some(p.outcome);
@@ -165,6 +172,7 @@ fn one(c: &Catalog, e: &Entry, config: &Sweep) -> Result<Row> {
         r.variants = Some(report.variants);
         r.branch_replays = Some(report.replays);
         if let Some(cert) = &report.certificate {
+            r.assessment = report.plan.as_ref().map(|p| p.assessment.clone());
             ensure!(
                 cert.all_model_perfect && cert.checked == report.variants,
                 "incomplete_certificate"
@@ -194,7 +202,10 @@ fn one(c: &Catalog, e: &Entry, config: &Sweep) -> Result<Row> {
     r.rejected = v.rejected;
     r.status = v.stop;
     if let Some(p) = &v.plan {
-        if p.outcome.end == End::Perfect
+        r.assessment = Some(p.assessment.clone());
+        if !p.assessment.gaps.is_empty() {
+            r.status = "incomplete";
+        } else if p.outcome.end == End::Perfect
             && let Some((path, name)) = file
         {
             write_new(&path, &v)?;
@@ -208,7 +219,9 @@ fn one(c: &Catalog, e: &Entry, config: &Sweep) -> Result<Row> {
 }
 
 fn stages<'a>(c: &'a Catalog, prefix: &'a str) -> impl Iterator<Item = &'a Entry> {
-    c.entries.values().filter(move |e| !e.script_only && e.id.starts_with(prefix))
+    c.entries
+        .values()
+        .filter(move |e| !e.script_only && e.id.starts_with(prefix))
 }
 
 fn parallel<T: Send>(
@@ -283,14 +296,14 @@ pub(super) fn execute(c: &Catalog, config: Sweep) -> Result<Value> {
         }
         if let Some(o) = &r.outcome {
             expected += o.expected;
-            if o.end == End::Perfect {
+            if o.end == End::Perfect && r.status != "incomplete" {
                 perfect += 1;
                 clean += usize::from(r.warnings.is_empty());
                 if r.attempts == 1 {
                     no_leak_first += 1
                 }
             }
-            if o.end == End::Cleared {
+            if o.end == End::Cleared && r.status != "incomplete" {
                 cleared += 1
             }
         }
@@ -308,7 +321,8 @@ pub(super) fn execute(c: &Catalog, config: Sweep) -> Result<Value> {
         .filter(|r| r.certificate_digest.is_some())
         .collect();
     let mut v = json!({"scope":DISCLAIMER,"model":MODEL,"client_verified":false,"release":c.release,"package":c.package_hash(),
-        "roster_hash":c.roster().hash,"max_base":c.roster().max_base,"prefix":config.prefix,"seed":config.limits.seed,
+        "roster_hash":c.roster().hash,"max_base":c.roster().max_base,"prefix":config.prefix,"search_seed":config.limits.seed,
+        "battle_seed":c.battle_seed,"context":c.context,
         "robust_rounds":config.robust_rounds,"robust_assumption":crate::variants::ASSUMPTION,
         "all_branch_perfect":certified.len(),"certified_variants":certified.iter().filter_map(|r|r.variants).sum::<u64>(),
         "attempt_limit":config.limits.attempts,"budget_ms":config.budget_ms,"jobs":jobs,"records":rows.len(),"states":states,

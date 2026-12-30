@@ -1,5 +1,6 @@
-//! Each (wave, fragment, group) selects one alternative and its local pack.
-//! Coverage includes blank and zero-weight choices and makes no assumption about native RNG.
+//! 每个片段独立选组和删包。枚举时也保留空项和零权重项。
+mod sample;
+
 use crate::{
     Catalog, End, Entry, Observation, Options, Outcome, Plan, Stage, World, compact, rules::Rules,
     source::Identity,
@@ -10,7 +11,7 @@ use dtnext_plan_stream::Budget;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const ASSUMPTION: &str = "在每个波次的每个片段内，每组假定选一项，并带出同包动作。包含空项；不预测客户端随机数、概率、刷新条件或特殊装置。";
+pub const ASSUMPTION: &str = "每个片段内每组选一项。未选或空键动作会删除同包动作。枚举包含零权重选项，不预测客户端随机数、刷新条件或特殊装置。";
 pub const MAX_CASES: u64 = 4096;
 pub(crate) type Location = (usize, usize, usize);
 
@@ -18,6 +19,44 @@ pub(crate) type Location = (usize, usize, usize);
 pub struct Deck {
     pub groups: Vec<Group>,
     pub variants: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) shared_packs: Vec<Pack>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Pack {
+    pub wave: usize,
+    pub fragment: usize,
+    pub key: String,
+    pub anchors: Vec<usize>,
+    pub members: Vec<Card>,
+}
+
+impl Pack {
+    pub(crate) fn apply(&self, active: &mut BTreeSet<Location>) {
+        let loc = |action| (self.wave, self.fragment, action);
+        // 客户端对淘汰项记下包名，再从当前片段倒序删除同包的所有动作。
+        // 多个组共用一包时，只有所有锚点都入选，这包才会保留。
+        if self.anchors.iter().all(|&n| active.contains(&loc(n))) {
+            active.extend(self.members.iter().map(|a| loc(a.action)));
+        } else {
+            for &n in &self.anchors {
+                active.remove(&loc(n));
+            }
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct Draw {
+    pub wave: usize,
+    pub fragment: usize,
+    pub group: String,
+    pub bound: u64,
+    pub roll: u64,
+    pub sample: u32,
+    pub stream: &'static str,
+    // 肉鸽先抽槽位，所需箱型在该槽位没有匹配动作时仍消耗一次抽签。
+    pub action: Option<usize>,
 }
 #[derive(Debug, Serialize)]
 pub struct Group {
@@ -37,6 +76,13 @@ pub struct Choice {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub linked: Vec<Card>,
 }
+impl Choice {
+    pub(crate) fn cards(&self) -> impl Iterator<Item = &Card> {
+        std::iter::once(&self.source)
+            .chain(&self.linked)
+            .filter(|_| !self.source.key.is_empty())
+    }
+}
 #[derive(Debug, Clone, Serialize)]
 pub struct Card {
     pub action: usize,
@@ -55,13 +101,32 @@ impl Deck {
         rules: &Rules,
         b: &Budget,
     ) -> Result<Self> {
+        let mut deck = Self::weighted(c, row, buf, rules, b)?;
+        let mut count = 1u64;
+        for group in &mut deck.groups {
+            group.stride = count;
+            count = count
+                .checked_mul(group.options.len() as u64)
+                .context("variant_count_overflow")?;
+        }
+        deck.variants = count;
+        Ok(deck)
+    }
+
+    pub(crate) fn weighted(
+        c: &Catalog,
+        row: Record<'_>,
+        buf: &[u8],
+        rules: &Rules,
+        b: &Budget,
+    ) -> Result<Self> {
         let mut groups = vec![];
-        let mut total = 1u64;
+        let mut shared_packs = Vec::new();
         for (wave, w) in row.records("Waves").enumerate() {
             for (fragment, f) in w.records("Fragments").enumerate() {
                 let mut local = BTreeMap::<String, Vec<Choice>>::new();
                 let mut packs = BTreeMap::<&str, Vec<Card>>::new();
-                let mut anchors = BTreeSet::new();
+                let mut anchors = BTreeMap::<&str, Vec<usize>>::new();
                 for (action, a) in f.records("Actions").enumerate() {
                     if b.should_stop() {
                         bail!("interrupted")
@@ -73,11 +138,15 @@ impl Deck {
                     let key = a.str("Key").unwrap_or_default().to_owned();
                     let kind = match a.i64("ActionType").unwrap_or_default() {
                         0 if !key.is_empty() => "spawn",
+                        // 路径预览和图鉴提示沿用已选动作时标，不产生额外敌人。
+                        1 => "preview_cursor",
+                        5 => "display_enemy_info",
                         6 if !key.is_empty() => "device",
-                        0 | 6 | 13 => "empty",
+                        10 if !key.is_empty() => "withdraw_predefined",
+                        0 | 6 | 10 | 13 => "empty",
                         _ => bail!("unsupported_random_action"),
                     };
-                    let route = if kind == "spawn" {
+                    let route = if matches!(kind, "spawn" | "preview_cursor") {
                         Some(c.layout.route(buf, a)?.0)
                     } else {
                         None
@@ -93,9 +162,7 @@ impl Deck {
                     };
                     if let Some(name) = flags.group {
                         if let Some(pack) = flags.pack {
-                            // Ambiguous anchors could make two different groups
-                            // fire each other's choices. Reject, never flatten.
-                            ensure!(anchors.insert(pack), "ambiguous_random_pack");
+                            anchors.entry(pack).or_default().push(action);
                         }
                         local.entry(name.to_owned()).or_default().push(Choice {
                             weight: c.layout.weight(buf, a)?,
@@ -107,32 +174,57 @@ impl Deck {
                         packs.entry(pack).or_default().push(card);
                     }
                 }
-                for (key, mut options) in local {
-                    let stride = total;
-                    total = total
-                        .checked_mul(options.len() as u64)
-                        .context("variant_count_overflow")?;
+                let mut ordered: Vec<_> = local.into_iter().collect();
+                ordered.sort_by_key(|(_, items)| items[0].source.action);
+                for (key, mut options) in ordered {
                     for entry in &mut options {
-                        if let Some(pack) = entry.pack.as_deref() {
-                            entry.linked = packs.remove(pack).unwrap_or_default()
+                        if let Some(pack) = entry.pack.as_deref()
+                            && anchors[pack].len() == 1
+                        {
+                            entry.linked = packs.remove(pack).unwrap_or_default();
+                            anchors.remove(pack);
                         }
                     }
                     groups.push(Group {
                         wave,
                         fragment,
                         key,
-                        stride,
+                        stride: 0,
                         options,
                     });
                 }
-                ensure!(packs.is_empty(), "unlinked_random_pack");
+                for (key, indices) in anchors {
+                    shared_packs.push(Pack {
+                        wave,
+                        fragment,
+                        key: key.into(),
+                        anchors: indices,
+                        members: packs.remove(key).unwrap_or_default(),
+                    });
+                }
+                for (key, members) in packs {
+                    shared_packs.push(Pack {
+                        wave,
+                        fragment,
+                        key: key.into(),
+                        anchors: Vec::new(),
+                        members,
+                    });
+                }
             }
         }
         Ok(Self {
             groups,
-            variants: total,
+            shared_packs,
+            variants: 0,
         })
     }
+    pub(crate) fn apply_packs(&self, active: &mut BTreeSet<Location>) {
+        for pack in &self.shared_packs {
+            pack.apply(active);
+        }
+    }
+
     pub(crate) fn select(&self, index: u64) -> Result<BTreeSet<Location>> {
         ensure!(!self.groups.is_empty(), "stage_has_no_choice_groups");
         ensure!(
@@ -143,18 +235,30 @@ impl Deck {
         let mut active = BTreeSet::new();
         for g in &self.groups {
             let item = &g.options[((index / g.stride) % g.options.len() as u64) as usize];
-            for card in std::iter::once(&item.source).chain(&item.linked) {
+            for card in item.cards() {
                 active.insert((g.wave, g.fragment, card.action));
             }
         }
+        self.apply_packs(&mut active);
         Ok(active)
     }
 }
 impl Catalog {
     pub fn variants(&self, key: &str, b: &Budget) -> Result<(Identity, Deck)> {
+        ensure!(self.battle_seed.is_none(), "假设分支不能绑定战斗种子");
         let e = self.stage(key)?;
         let (row, bytes, id) = self.root(e)?;
-        let (_, _, rules) = Rules::load(e, row, &self.roster.ops, &mut BTreeSet::new())?;
+        self.context.check_basement(e, self, row, bytes)?;
+        let (_, _, rules) = Rules::load(
+            &self.pkg,
+            e,
+            row,
+            bytes,
+            &self.roster.ops,
+            &crate::stage::presets::read(&self.pkg, row, e.difficulty, e.predefined)?,
+            &self.context,
+            &mut BTreeSet::new(),
+        )?;
         Ok((id, Deck::read(self, row, bytes, &rules, b)?))
     }
 }
@@ -231,12 +335,14 @@ fn certify(
         if b.should_stop() {
             bail!("interrupted")
         }
+        let assessment = crate::frames::Assessment::new(&s, &w);
         proof.warnings.extend(s.warnings);
         proof.checked += 1;
         let o = match replay {
-            Ok(o) if o.end == End::Perfect => o,
+            Ok(o) if o.end == End::Perfect && assessment.gaps.is_empty() => o,
             result => {
                 let (reason, outcome) = match result {
+                    Ok(o) if !assessment.gaps.is_empty() => (assessment.gaps.join(", "), Some(o)),
                     Ok(o) => ("not_perfect".into(), Some(o)),
                     Err(err) => (err.to_string(), None),
                 };
@@ -352,7 +458,7 @@ pub fn robust(
             let heaviest = g.options.iter().enumerate().max_by_key(|(i, o)| {
                 let mut count = 0i64;
                 let mut last_spawn = 0u32;
-                for card in std::iter::once(&o.source).chain(&o.linked) {
+                for card in o.cards() {
                     if card.kind != "spawn" {
                         continue;
                     }
@@ -425,7 +531,9 @@ pub fn robust(
                 break;
             }
             compact(&prep.stage, &mut best.plan, b)?;
-            if seen.insert(timeline_key(&best.plan)?) && report.check(c, e, &best.plan, b, &mut early)? {
+            if seen.insert(timeline_key(&best.plan)?)
+                && report.check(c, e, &best.plan, b, &mut early)?
+            {
                 break;
             }
             focus = report

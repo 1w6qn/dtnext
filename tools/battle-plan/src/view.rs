@@ -28,12 +28,31 @@ pub fn sheet(s: &Stage, p: &Plan) -> Result<()> {
         End::Defeat => "未通关，仅供诊断",
         End::Timeout => "模拟超时",
         End::Stalled => "事件上限",
+        End::AwaitingInput => "缺少模式输入，结局未定",
     };
     writeln!(
         t,
         "{} · {} [{}]   {}",
-        s.code, s.name, s.identity.stage, status
+        s.code,
+        s.name,
+        s.identity.stage,
+        if p.assessment.gaps.is_empty() {
+            status
+        } else {
+            "有未实现机制，仅供诊断"
+        }
     )?;
+    if let Some(seed) = p.identity.battle_seed {
+        writeln!(t, "战斗种子 {seed}")?;
+    }
+    writeln!(
+        t,
+        "缺少逐帧实测的机制  {}",
+        p.assessment.unverified.join("、")
+    )?;
+    if !p.assessment.gaps.is_empty() {
+        writeln!(t, "计算缺口  {}", p.assessment.gaps.join("、"))?;
+    }
     writeln!(
         t,
         "{} / {} 击杀 · {} 漏敌 · {} 阵亡 · {} 帧 ({})",

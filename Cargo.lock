@@ -831,12 +831,14 @@ name = "dtnext-planner"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "clap",
  "dtnext-data",
  "dtnext-json",
  "dtnext-plan-stream",
  "dtnext-rules-core",
  "dtnext-unityfs",
+ "md-5",
  "serde",
  "serde_json",
  "zip",

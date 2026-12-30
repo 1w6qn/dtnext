@@ -15,7 +15,8 @@ fn continuation(old: &Plan, job: &Job) -> Option<Plan> {
     {
         return None;
     }
-    let (committed_actions, committed_skills) = committed_counts(&old.actions, &old.skills, now.tick);
+    let (committed_actions, committed_skills) =
+        committed_counts(&old.actions, &old.skills, now.tick);
     if !now.committed.iter().eq(before
         .committed
         .iter()
@@ -157,11 +158,29 @@ impl Engine {
         while d.picks.len() < d.target && d.choose(profile, focus, &mut self.rng, b) {}
         d.picks
     }
-    fn candidate(&mut self, order: Vec<Pick>, b: &Budget) -> Result<Option<Plan>> {
+    fn tactics(&mut self) -> Tactics {
+        let delay = |n: u64| [0, 1, FPS / 3, FPS / 2, FPS, 2 * FPS][n as usize % 6];
+        let r = self.rng.next();
+        Tactics {
+            deploy_gap: delay(r),
+            skill_delay: delay(r >> 8),
+            extra_targets: ((r >> 16) % 3) as u8,
+            stop_when_idle: (r >> 20) & 1 == 1,
+        }
+    }
+    fn candidate(
+        &mut self,
+        order: Vec<Pick>,
+        tactics: Tactics,
+        b: &Budget,
+    ) -> Result<Option<Plan>> {
         let s = &self.job.prep.stage;
         let mut w = self.job.world.clone();
-        let outcome = w.simulate(s, &order, b)?;
-        let rank = outcome.rank();
+        let outcome = w.try_tactics(s, &order, tactics, b)?;
+        let mut rank = outcome.rank();
+        if !crate::sim::frames::Assessment::new(s, &w).gaps.is_empty() {
+            rank.0 = Quality::Partial;
+        }
         let improves = self.verified_best.get().is_none_or(|best| rank > best);
         let epoch = (self.attempt - 1) / ATTEMPTS_PER_EPOCH;
         let objective = local_objective(&outcome, epoch, rank);
@@ -218,12 +237,21 @@ impl Search for Engine {
                 self.seen.clear()
             }
         }
-        let order = self.propose(b);
+        let retime = self.attempt % 5 == 3 && !self.elite.is_empty();
+        let order = if retime {
+            self.elite.clone()
+        } else {
+            self.propose(b)
+        };
         self.attempt += 1;
-        if b.should_stop() || !self.seen.insert(order.clone()) {
+        let mut tactics = Tactics::default();
+        if retime || self.seen.contains(&(order.clone(), tactics)) {
+            tactics = self.tactics();
+        }
+        if b.should_stop() || !self.seen.insert((order.clone(), tactics)) {
             return Step::Pending;
         }
-        match self.candidate(order, b) {
+        match self.candidate(order, tactics, b) {
             Ok(Some(p)) => Step::Candidate(p),
             Ok(None) => Step::Pending,
             Err(err) => {
@@ -239,8 +267,17 @@ impl Search for Engine {
         if p.check_from(&self.job.prep.stage, Some(prefix), b).is_err() {
             return Verdict::Reject;
         }
-        let (quality, score) = p.outcome.rank();
-        self.verified_best.set(Some((quality, score)));
+        let (mut quality, score) = p.outcome.rank();
+        if !p.assessment.gaps.is_empty() {
+            quality = Quality::Partial;
+        }
+        if self
+            .verified_best
+            .get()
+            .is_none_or(|old| (quality, score) > old)
+        {
+            self.verified_best.set(Some((quality, score)));
+        }
         match quality {
             Quality::Perfect => Verdict::Perfect(score),
             Quality::Complete => Verdict::Complete(score),

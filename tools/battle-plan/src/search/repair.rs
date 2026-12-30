@@ -124,7 +124,7 @@ impl Advice {
                 continue;
             }
             let op = &s.ops[p.op];
-            if op.effect == Effect::Heal || flight && !op.air {
+            if op.effect.support() || flight && !op.air {
                 continue;
             }
             let arrive = if index == 0 {
@@ -168,12 +168,15 @@ impl Advice {
                 enemy.defense,
                 enemy.res,
                 op.effect,
-            ) as f32;
+            )
+            .as_f32();
             let attacks = exposure.div_ceil(op.interval) as f32;
             let trade = if holds {
-                let taken = damage(enemy.attack, op.defense, op.res, enemy.effect).max(1);
-                let lifetime = (op.hp as f32 / taken as f32 * enemy.interval as f32)
-                    .min((12 * FPS) as f32);
+                let taken = damage(enemy.attack, op.defense, op.res, enemy.effect)
+                    .as_f32()
+                    .max(1.);
+                let lifetime =
+                    (op.hp as f32 / taken * enemy.interval as f32).min((12 * FPS) as f32);
                 (lifetime / op.interval as f32 + 1.) * hold_weight
             } else {
                 0.
@@ -192,8 +195,8 @@ impl Advice {
                 + durability
                 + 0.1 * row.value
                 + if flight && op.air_first { 0.15 } else { 0. };
-            let value = fit * (1. + variance * (rng.fraction() * 2. - 1.))
-                / (1. + op.cost as f32 * 0.012);
+            let value =
+                fit * (1. + variance * (rng.fraction() * 2. - 1.)) / (1. + op.cost as f32 * 0.012);
             if value > best {
                 best = value;
                 replacement = Some(p)

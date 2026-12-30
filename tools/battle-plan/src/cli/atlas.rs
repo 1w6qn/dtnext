@@ -37,7 +37,7 @@ pub(super) fn card(s: &Stage, p: &Plan, cert: Option<&Certificate>) -> Result<Va
     let warnings = cert.map_or(&s.warnings, |proof| &proof.warnings);
     Ok(
         json!({"id":s.identity.stage,"code":s.code,"name":s.name,"version":s.identity.version,
-        "variant":s.identity.variant,"branches":cert.map(|proof|proof.checked),
+        "variant":s.identity.variant,"battle_seed":s.identity.battle_seed,"context":s.identity.context,"assessment":p.assessment,"branches":cert.map(|proof|proof.checked),
         "minKills":cert.and_then(|proof|proof.min_kills),"maxKills":cert.and_then(|proof|proof.max_kills),
         "fingerprint":p.fingerprint,"cols":s.board.cols,"cells":cells,"ops":ops,
         "skills":p.skills,"warnings":warnings,"end":p.outcome.tick,

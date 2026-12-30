@@ -51,8 +51,7 @@ impl Observation {
                 && o.committed.len() <= s.rules.squad.min(ACTION_CAP)
                 && o.disabled.len() <= s.ops.len()
                 && o.blocked_tiles.len() <= s.board.tiles.len()
-                && o.operator_hp.len() <= s.rules.squad
-                && o.enemy_hp.len() <= s.expected,
+                && o.operator_hp.len() <= s.rules.squad + s.predeployed.len() + s.reserved.len(),
             "observation_too_large"
         );
         ensure!(o.history.len() <= 1024, "history_too_large");
@@ -76,31 +75,93 @@ impl Observation {
 }
 
 impl World {
-    pub fn observe(s: &Stage, o: &Observation, b: &Budget) -> Result<Self> {
-        o.validate(s)?;
-        let mut w = Self {
+    pub(super) fn initial(s: &Stage) -> Self {
+        Self {
             tick: 0,
             dp: s.rules.dp,
+            dp_cap: s.rules.cap,
             lives: s.rules.hp,
             units: Vec::with_capacity(s.rules.squad.min(ACTION_CAP)),
+            summons: Vec::new(),
+            explosions: Vec::new(),
+            projectiles: Vec::new(),
+            hostile_shots: Vec::new(),
+            obstacles: obstacles::Obstacles::initial(s),
+            pollution: pollution::Field::initial(s),
+            detours: Vec::new(),
+            barriers: s
+                .rules
+                .roadblocks
+                .iter()
+                .map(|(&cell, d)| (cell, d.hp.into()))
+                .collect(),
+            danger: s
+                .rules
+                .environment
+                .danger
+                .as_ref()
+                .map(danger::DangerClock::new),
+            has_dolls: s.ops.iter().any(|op| op.traits.doll.is_some()),
+            has_civilians: s.enemies.iter().any(|d| d.civilian()),
+            has_frost: s.enemies.iter().any(|d| d.abilities.frost.is_some()),
+            civilian_casualties: 0,
+            civilian_life_lost: 0,
             activations: Vec::new(),
-            disabled: vec![false; s.ops.len()],
+            disabled: (0..s.ops.len()).map(|i| s.reserved.contains(&i)).collect(),
+            locked_cards: s.locked_cards.clone(),
             blocked: Mask::default(),
             active: Vec::new(),
             wave: 0,
             base: 0,
             cursor: 0,
+            cue_cursor: 0,
+            fragment_delay: 0,
+            missing_base: false,
             events: 0,
+            triggered: frames::Triggered::default(),
+            journal: None,
+            rng: effects::Chance::new(s),
+            used_devices: Mask::default(),
+            sealed: Mask::default(),
+            vents: s
+                .board
+                .tiles
+                .iter()
+                .enumerate()
+                .filter(|(_, tile)| tile.terrain.volcano.is_some())
+                .map(|(i, _)| (i as u16, 0))
+                .collect(),
             kills: 0,
+            required_kills: 0,
+            last_required_kill: None,
+            tersia_win_at: None,
+            reinforcements: reinforcement::Reinforcements::new(s),
+            resolved_required: 0,
+            unharmful_exits: 0,
             spawned: 0,
             leaked: 0,
             deaths: 0,
+            withdrawn: 0,
             first_leak: None,
             leak_resources: None,
             review: None,
             first_death: None,
             trace: 0xcbf2_9ce4_8422_2325,
-        };
+        }
+    }
+
+    pub(crate) fn inspect(s: &Stage, o: &Observation, b: &Budget) -> Result<Self> {
+        if s.sandbox.is_some() && *o == Observation::default() {
+            let mut w = Self::initial(s);
+            w.run(s, Commands::Fixed(&[], &[]), Some(0), b)?;
+            return Ok(w);
+        }
+        Self::observe(s, o, b)
+    }
+
+    pub fn observe(s: &Stage, o: &Observation, b: &Budget) -> Result<Self> {
+        o.validate(s)?;
+        let mut w = Self::initial(s);
         let (mut actions, mut skills) = (&o.committed[..], &o.skills[..]);
         for correction in o.state_corrections() {
             let (deployed, activated) = committed_counts(actions, skills, correction.tick);
@@ -200,26 +261,23 @@ impl World {
     ) -> Result<()> {
         if let Some(dp) = dp {
             ensure!(
-                (0..=s.rules.cap).contains(&dp),
+                (0..=self.dp_cap).contains(&dp),
                 "observation_dp_out_of_bounds"
             );
             self.dp = dp;
         }
         ensure!(
-            ally.len() <= s.rules.squad && foe.len() <= s.expected,
+            ally.len() <= s.rules.squad + s.predeployed.len() + s.reserved.len()
+                && foe.len() <= self.active.len(),
             "correction_too_large"
         );
         for (id, &hp) in ally {
-            let u = self
-                .units
-                .iter_mut()
-                .find(|u| s.ops[u.pick.op].member.id == *id && u.hp > 0)
+            let index = self
+                .active_operator(s, id)?
                 .context("unknown_active_operator")?;
-            ensure!(
-                hp > 0 && hp <= s.ops[u.pick.op].hp,
-                "operator_hp_out_of_bounds"
-            );
-            u.hp = hp;
+            let u = &mut self.units[index];
+            ensure!(hp > 0 && hp <= u.max_hp, "operator_hp_out_of_bounds");
+            u.hp = hp.into();
         }
         for (&ordinal, &hp) in foe {
             if b.should_stop() {
@@ -230,11 +288,8 @@ impl World {
                 .iter_mut()
                 .find(|v| v.spawn.ordinal == ordinal)
                 .context("unknown_active_spawn")?;
-            ensure!(
-                hp > 0 && hp <= s.enemies[e.spawn.enemy].hp,
-                "enemy_hp_out_of_bounds"
-            );
-            e.hp = hp;
+            ensure!(hp > 0 && hp <= e.stats.max_hp, "enemy_hp_out_of_bounds");
+            e.hp = hp.into();
         }
         Ok(())
     }

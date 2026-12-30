@@ -33,7 +33,7 @@ impl Lane {
         self.res /= n;
     }
     pub(super) fn strength(&self, op: &Operator, pose: &Pose) -> f32 {
-        if op.effect == Effect::Heal || self.air && !op.air {
+        if op.effect.support() || self.air && !op.air {
             return 0.;
         }
         let n = pose.mask.overlap(self.mask);
@@ -48,7 +48,7 @@ impl Lane {
             } else {
                 0.
             };
-        let dps = damage(op.attack, self.defense as i32, self.res as i32, op.effect) as f32
+        let dps = damage(op.attack, self.defense as i32, self.res as i32, op.effect).as_f32()
             * FPS as f32
             / op.interval as f32;
         let rate = f32::from(op.traits.hits)
@@ -66,21 +66,52 @@ impl Lane {
 
 pub(super) struct Pressure {
     pub(super) lanes: Vec<Lane>,
-    pub(super) ground: [f32; MAX_CELLS],
-    pub(super) air: [f32; MAX_CELLS],
-    pub(super) first: [f32; MAX_CELLS],
+    pub(super) escort: Mask,
+    pub(super) ground: Vec<f32>,
+    pub(super) air: Vec<f32>,
+    pub(super) first: Vec<f32>,
     armor: Vec<f32>,
     pub(super) air_ratio: f32,
     pub(super) damage: f32,
+}
+
+fn requires_seed(op: &Operator) -> bool {
+    let stochastic = |p: f32| p > 0. && p < 1.;
+    let t = &op.traits;
+    let (physical, arts) = match op.skill {
+        Some(crate::roster::Skill::Toggle { physical_dodge, .. }) => (physical_dodge, 0.),
+        Some(crate::roster::Skill::Window {
+            physical_dodge,
+            arts_dodge,
+            ..
+        }) => (physical_dodge, arts_dodge),
+        _ => (0., 0.),
+    };
+    stochastic(t.physical_dodge)
+        || stochastic(t.arts_dodge)
+        || stochastic(physical)
+        || stochastic(arts)
+        || t.strike_proc.is_some_and(|p| stochastic(p.prob))
+        || t.afterimage.is_some_and(|a| stochastic(a.prob))
+        || t.extra_arts.is_some()
+        || t.shadow.as_ref().is_some_and(|s| s.sp_max - s.sp_min > 1)
+        || matches!(
+            op.skill,
+            Some(crate::roster::Skill::Window {
+                execute_scale: Some(_),
+                ..
+            })
+        )
 }
 
 impl Pressure {
     pub(super) fn build(s: &Stage, b: &Budget) -> Result<Self> {
         let mut p = Self {
             lanes: Vec::new(),
-            ground: [0.; MAX_CELLS],
-            air: [0.; MAX_CELLS],
-            first: [0.; MAX_CELLS],
+            escort: Mask::default(),
+            ground: vec![0.; s.board.tiles.len()],
+            air: vec![0.; s.board.tiles.len()],
+            first: vec![0.; s.board.tiles.len()],
             armor: vec![0.; s.enemies.len()],
             air_ratio: 0.,
             damage: 0.,
@@ -95,6 +126,14 @@ impl Pressure {
                 }
                 let t = &s.tracks[a.track];
                 let e = &s.enemies[a.enemy];
+                if e.civilian() {
+                    for n in &t.nodes {
+                        if n.cell != HIDDEN {
+                            p.escort.add(n.cell);
+                        }
+                    }
+                    continue;
+                }
                 let value = (e.hp as f32).sqrt().min(350.);
                 p.armor[a.enemy] += value;
                 weight += value;
@@ -107,10 +146,18 @@ impl Pressure {
             }
             base = base.saturating_add(w.earliest).saturating_add(w.post);
         }
-        p.air_ratio /= weight;
-        p.damage /= weight;
-        for w in &mut p.armor {
-            *w /= weight
+        if weight > 0. {
+            p.air_ratio /= weight;
+            p.damage /= weight;
+            for w in &mut p.armor {
+                *w /= weight
+            }
+        }
+        let mut distance = vec![i32::MAX; s.board.tiles.len()];
+        for cell in p.escort.cells() {
+            for (i, d) in distance.iter_mut().enumerate() {
+                *d = (*d).min(s.board.distance2(i as u16, cell));
+            }
         }
         urgency.sort_unstable_by_key(|r| (r.0, r.1));
         for (i, (first, _, a)) in urgency.into_iter().enumerate() {
@@ -119,15 +166,30 @@ impl Pressure {
             }
             let t = &s.tracks[a.track];
             let e = &s.enemies[a.enemy];
+            let guard = match e.neutral {
+                Some(crate::stage::enemy::NeutralRule::Guard {
+                    only_neutral,
+                    range,
+                    ..
+                }) if range > 0. => Some(((range + 0.1).powi(2), only_neutral)),
+                _ => None,
+            };
             let value = (e.hp as f32).sqrt().min(350.);
             let table = if t.air { &mut p.air } else { &mut p.ground };
             let mut seen = Mask::default();
-            for n in t.nodes.iter().rev().skip(1) {
+            for n in t.approach() {
                 if n.cell == HIDDEN || seen.has(n.cell) {
                     continue;
                 }
                 seen.add(n.cell);
-                let w = value * (0.55 + 0.45 / (1. + n.remaining as f32 / 4500.));
+                // 只提高能向护送路线开火的敌方路段权重，平民本身不是攻击目标。
+                let intercept = match guard {
+                    Some((radius2, only)) if distance[n.cell as usize] as f32 <= radius2 => {
+                        if only { 3. } else { 2. }
+                    }
+                    _ => 1.,
+                };
+                let w = value * (0.55 + 0.45 / (1. + n.remaining as f32 / 4500.)) * intercept;
                 table[n.cell as usize] += w;
                 p.first[n.cell as usize] += w / (1. + (i as f32).powi(2) * 0.25);
             }
@@ -159,13 +221,13 @@ impl Pressure {
         Ok(p)
     }
     pub(super) fn dps(&self, s: &Stage, op: &Operator) -> f32 {
-        let dps = if op.effect == Effect::Heal {
+        let dps = if op.effect.support() {
             op.attack as f32
         } else {
             self.armor
                 .iter()
                 .zip(&s.enemies)
-                .map(|(w, e)| w * damage(op.attack, e.defense, e.res, op.effect) as f32)
+                .map(|(w, e)| w * damage(op.attack, e.defense, e.res, op.effect).as_f32())
                 .sum()
         };
         let extra = op.traits.drone.map_or(0., |d| d.initial + d.step * 1.5) + op.traits.aftershock;
@@ -181,59 +243,31 @@ impl Pressure {
         .max(1.)
     }
     pub(super) fn rank(&self, s: &Stage, b: &Budget) -> Result<Vec<(usize, f32)>> {
-        // Keep several Pareto ends for each mechanical role. Cheap openers
-        // and high-defense blockers are not interchangeable with pure DPS.
-        let mut groups = BTreeMap::new();
+        let mut out = Vec::new();
         for (i, op) in s.ops.iter().enumerate() {
             if b.should_stop() {
                 bail!("interrupted")
             }
-            let family = (
-                op.tile,
-                op.effect,
-                op.air,
-                op.aoe,
-                op.income.is_some(),
-                op.hits > 1,
-                op.block >= 3,
-            );
-            groups
-                .entry(family)
-                .or_insert_with(Vec::new)
-                .push((i, self.dps(s, op)));
-        }
-        let mut out = Vec::new();
-        for mut row in groups.into_values() {
-            let mut selected = Vec::new();
-            for mode in 0..4 {
-                let rank = |(i, dps): &(usize, f32)| {
-                    let op = &s.ops[*i];
-                    let reach = (op.range.len() as f32).sqrt();
-                    let tank = op.defense as f32 + op.hp as f32 * 0.16;
-                    let cost = op.cost as f32 + 2.;
-                    match mode {
-                        0 => dps * (1. + reach * 0.08),
-                        1 => dps * (1. + reach * 0.1) / cost,
-                        2 => tank * (1. + 0.12 * f32::from(op.block)),
-                        _ => -cost + dps * 0.001,
-                    }
-                };
-                row.sort_by(|a, b| rank(b).total_cmp(&rank(a)).then(a.0.cmp(&b.0)));
-                for &(i, dps) in row.iter().take(if mode == 0 {
-                    4
-                } else if mode == 1 {
-                    3
-                } else {
-                    1
-                }) {
-                    if !selected.contains(&i) {
-                        selected.push(i);
-                        out.push((i, dps))
-                    }
-                }
+            if op.gaps.is_empty() && (s.identity.battle_seed.is_some() || !requires_seed(op)) {
+                out.push((i, self.dps(s, op)));
             }
         }
-        out.sort_by_key(|row| row.0);
+        if out.is_empty() {
+            let reasons = s
+                .ops
+                .iter()
+                .flat_map(|op| {
+                    op.gaps
+                        .iter()
+                        .map(|gap| format!("{}:{gap}", op.member.id))
+                        .chain(
+                            (s.identity.battle_seed.is_none() && requires_seed(op))
+                                .then(|| format!("{}:requires_battle_seed", op.member.id)),
+                        )
+                })
+                .collect::<Vec<_>>();
+            bail!("no_complete_operator: {}", reasons.join(", "))
+        }
         Ok(out)
     }
     pub(super) fn poses(&self, s: &Stage, op: &Operator, b: &Budget) -> Result<Vec<Pose>> {
@@ -248,7 +282,20 @@ impl Pressure {
             let mut unique = [Mask::default(); 4];
             for (j, dir) in Facing::ALL.into_iter().enumerate() {
                 let mask = s.board.mask(i as u16, dir, &op.range);
-                if unique[..j].contains(&mask) {
+                if unique[..j].contains(&mask)
+                    && op.traits.near_damage.is_none()
+                    && !matches!(
+                        op.skill,
+                        Some(
+                            crate::roster::Skill::Toggle { .. }
+                                | crate::roster::Skill::Window { range: Some(_), .. }
+                                | crate::roster::Skill::Window {
+                                    forward_extend: 1..,
+                                    ..
+                                }
+                        )
+                    )
+                {
                     continue;
                 }
                 unique[j] = mask;
@@ -277,7 +324,7 @@ impl Pressure {
             let mut early = 0.;
             for cell in p.mask.cells() {
                 let k = cell as usize;
-                let weight = if op.effect == Effect::Heal {
+                let weight = if op.effect.support() {
                     if s.board.tiles[k].deploy != 0 {
                         0.25
                     } else {
@@ -287,7 +334,7 @@ impl Pressure {
                     0.
                 };
                 let ground = self.ground[k];
-                let air = if op.air || op.effect == Effect::Heal {
+                let air = if op.air || op.effect.support() {
                     self.air[k]
                 } else {
                     0.
@@ -301,64 +348,8 @@ impl Pressure {
                 value += self.ground[p.cell as usize] * (1.8 + f32::from(op.block));
                 early += self.first[p.cell as usize] * 2.;
             }
-            if value > 0. {
-                rows.push((p, value, early))
-            }
+            rows.push((p, value, early));
         }
-        let mut shortlist = Vec::new();
-        for emergency in [false, true] {
-            let key = |r: &(Pose, f32, f32)| if emergency { r.2 } else { r.1 };
-            rows.sort_by(|a, b| key(b).total_cmp(&key(a)));
-            let mut occupied = Mask::default();
-            for &r in rows.iter() {
-                if occupied.has(r.0.cell) {
-                    continue;
-                }
-                occupied.add(r.0.cell);
-                if !shortlist
-                    .iter()
-                    .any(|v: &(Pose, f32, f32)| v.0.cell == r.0.cell && v.0.mask == r.0.mask)
-                {
-                    shortlist.push(r);
-                }
-                if occupied.cells().count() >= if emergency { 5 } else { 9 } {
-                    break;
-                }
-            }
-        }
-        // Preserve poses covering an infrequent or isolated path even when
-        // every global top-k placement clusters around the busiest exit.
-        if op.effect != Effect::Heal {
-            for l in &self.lanes {
-                if l.air && !op.air {
-                    continue;
-                }
-                if b.should_stop() {
-                    bail!("interrupted")
-                }
-                let mut first = 0;
-                let mut choice = None;
-                for &r in &rows {
-                    let n = r.0.mask.overlap(l.mask) * 2
-                        + if !l.air && op.block >= l.block && l.mask.has(r.0.cell) {
-                            6
-                        } else {
-                            0
-                        };
-                    if n > first {
-                        first = n;
-                        choice = Some(r)
-                    }
-                }
-                if let Some(r) = choice
-                    && !shortlist
-                        .iter()
-                        .any(|v: &(Pose, f32, f32)| v.0.cell == r.0.cell && v.0.mask == r.0.mask)
-                {
-                    shortlist.push(r)
-                }
-            }
-        }
-        Ok(shortlist)
+        Ok(rows)
     }
 }

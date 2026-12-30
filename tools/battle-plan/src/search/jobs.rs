@@ -9,7 +9,7 @@ pub struct Options {
         value_parser = clap::value_parser!(u32).range(1..=100_000)
     )]
     pub attempts: u32,
-    /// 固定种子保证相同输入和尝试上限下的可复现性
+    /// 搜索种子，只控制候选生成顺序。局内随机使用 --battle-seed
     #[arg(long, default_value_t = 0)]
     pub seed: u64,
 }
